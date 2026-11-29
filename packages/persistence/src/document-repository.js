@@ -278,25 +278,6 @@ export class PostgresDocumentRepository {
     });
   }
 
-  async storeSnapshot({ sessionId, documentId, transferId, update, snapshot, expectedSequence }) {
-    const key = this.#key(sessionId, documentId);
-    validateUpdate(transferId, new Uint8Array([1]));
-    validateTransferUpdate(update);
-    validateSnapshot(snapshot, expectedSequence);
-    const document = this.#documents.get(key);
-    if (!document) throw new Error("Document has not been initialized for this session.");
-    if (document.receipts.has(transferId)) {
-      const receipt = document.receipts.get(transferId);
-      assertSameHash(receipt.payloadHash, "sha256", update);
-      return { stored: false, duplicate: true, sequence: receipt.sequence };
-    }
-    if (document.sequence !== expectedSequence) throw new Error("Document replica is stale; reopen and synchronize before writing.");
-    document.snapshot = new Uint8Array(snapshot);
-    document.snapshotSequence = expectedSequence;
-    document.journal.clear();
-    document.receipts.set(transferId, { payloadHash: hashUpdate(update), sequence: expectedSequence });
-    return { stored: true, duplicate: false, sequence: expectedSequence };
-  }
 
   async deleteDocument({ sessionId, documentId }) {
     validateDocumentKey(sessionId, documentId);
@@ -392,6 +373,25 @@ export class InMemoryDocumentRepository {
     return { compacted: true, removedUpdates, sequence: throughSequence };
   }
 
+  async storeSnapshot({ sessionId, documentId, transferId, update, snapshot, expectedSequence }) {
+    const key = this.#key(sessionId, documentId);
+    validateUpdate(transferId, new Uint8Array([1]));
+    validateTransferUpdate(update);
+    validateSnapshot(snapshot, expectedSequence);
+    const document = this.#documents.get(key);
+    if (!document) throw new Error("Document has not been initialized for this session.");
+    if (document.receipts.has(transferId)) {
+      const receipt = document.receipts.get(transferId);
+      assertSameHash(receipt.payloadHash, "sha256", update);
+      return { stored: false, duplicate: true, sequence: receipt.sequence };
+    }
+    if (document.sequence !== expectedSequence) throw new Error("Document replica is stale; reopen and synchronize before writing.");
+    document.snapshot = new Uint8Array(snapshot);
+    document.snapshotSequence = expectedSequence;
+    document.journal.clear();
+    document.receipts.set(transferId, { payloadHash: hashUpdate(update), sequence: expectedSequence });
+    return { stored: true, duplicate: false, sequence: expectedSequence };
+  }
   async deleteDocument({ sessionId, documentId }) {
     return this.#documents.delete(this.#key(sessionId, documentId));
   }
