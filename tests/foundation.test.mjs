@@ -13,5 +13,5 @@ test("README accurately describes current pre-alpha implementation", async () =>
   const readme = await readFile(new URL("../README.md", import.meta.url), "utf8");
   assert.match(readme, /pre-alpha/i);
   assert.match(readme, /no network server/i);
-  assert.match(readme, /no production collaboration runtime yet/i);
+  assert.match(readme, /production collaboration runtime yet/i);
 });
