@@ -235,9 +235,10 @@ export class PostgresDocumentRepository {
     });
   }
 
-  async storeSnapshot({ sessionId, documentId, transferId, snapshot, expectedSequence }) {
+  async storeSnapshot({ sessionId, documentId, transferId, update, snapshot, expectedSequence }) {
     validateDocumentKey(sessionId, documentId);
     validateUpdate(transferId, new Uint8Array([1]));
+    validateTransferUpdate(update);
     validateSnapshot(snapshot, expectedSequence);
     return this.#transaction(async (client) => {
       const locked = await client.query(
@@ -277,9 +278,10 @@ export class PostgresDocumentRepository {
     });
   }
 
-  async storeSnapshot({ sessionId, documentId, transferId, snapshot, expectedSequence }) {
+  async storeSnapshot({ sessionId, documentId, transferId, update, snapshot, expectedSequence }) {
     const key = this.#key(sessionId, documentId);
     validateUpdate(transferId, new Uint8Array([1]));
+    validateTransferUpdate(update);
     validateSnapshot(snapshot, expectedSequence);
     const document = this.#documents.get(key);
     if (!document) throw new Error("Document has not been initialized for this session.");
