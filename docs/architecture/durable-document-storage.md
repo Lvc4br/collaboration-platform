@@ -12,6 +12,7 @@ Migrations `002_document_journal.sql` and `003_document_snapshots.sql` add:
 - `collaboration_document_updates`: immutable binary Yjs updates, idempotent by `update_id`.
 - A monotonic per-document journal sequence.
 - A binary Yjs snapshot and the sequence represented by that snapshot.
+- Compact idempotency receipts containing payload hashes, retained after journal compaction.
 - An index supporting ordered journal replay by sequence.
 - Foreign keys that cascade document data when its session is deleted.
 
@@ -26,7 +27,7 @@ Migrations `002_document_journal.sql` and `003_document_snapshots.sql` add:
 - `compactDocument({ sessionId, documentId, snapshot, throughSequence })`
 - `deleteDocument({ sessionId, documentId })`
 
-Appending locks the document row, verifies the caller's expected sequence, checks the idempotency key and enforces journal limits in a transaction. A stale replica is rejected instead of being allowed to overwrite or compact state it has not observed. Compaction locks the same row, requires its sequence to match the latest committed update, stores the snapshot and deletes only journal rows at or below that sequence in one transaction. A repeated update ID is accepted only when its binary payload is byte-for-byte identical; conflicting reuse fails closed. The update payload is binary and limited to 64 KiB.
+Appending locks the document row, verifies the caller's expected sequence, checks the durable idempotency receipt and enforces journal limits in a transaction. A stale replica is rejected instead of being allowed to overwrite state it has not observed. Compaction locks the same row, verifies that the supplied boundary is a committed update sequence, stores the snapshot and deletes only journal rows at or below that sequence in one transaction; newer updates remain in the journal. SHA-256 payload receipts survive compaction, so retries retain their idempotency guarantee without retaining the full update bytes. Existing journal entries are backfilled with legacy MD5 receipts during migration. A repeated update ID is accepted only when its payload hash matches; conflicting reuse fails closed. The update payload is binary and limited to 64 KiB.
 
 ## Realtime integration
 
@@ -87,6 +88,6 @@ The gateway automatically creates snapshots after 500 journal entries or 1 MiB o
 - Snapshot compaction bounds journal replay and retained update rows; snapshot and sync responses are still subject to transport-size limits.
 - CI now provisions PostgreSQL 16 and exercises migrations, journal replay, idempotency conflicts, and session-delete cascades when the integration database URL is present.
 - PostgreSQL snapshot/compaction tests are wired into the PostgreSQL 16 CI service but have not yet been observed passing on this stacked branch.
-- Multi-instance fan-out and cross-instance document coordination are not implemented.
+- Multi-instance fan-out is not implemented. Optimistic sequence checks reject stale cross-instance writers, but clients must reconnect/reload to synchronize after such a rejection.
 - Active permission changes are not yet propagated to already-connected sockets.
 - Filesystem writes, workspace path authorization, and editor-specific file lifecycle remain outside this milestone.
