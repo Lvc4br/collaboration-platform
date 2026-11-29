@@ -4,7 +4,7 @@
 
 An open-source collaborative development platform. The first editor adapter targets Visual Studio Code; protocol and domain packages remain editor-neutral.
 
-**Status: pre-alpha.** Session lifecycle, local HTTP API, first VS Code extension, and authenticated WebSocket presence are implemented on this feature line. Document synchronization, remote cursors, account identity, execution capabilities, and production deployment are not implemented.
+**Status: pre-alpha.** Session lifecycle, local HTTP API, first VS Code extension, and authenticated WebSocket presence are implemented on this feature line. Document synchronization is in an isolated Yjs engine spike; it is not yet connected to the WebSocket server or VS Code editor. Remote cursors, account identity, execution capabilities, and production deployment are not implemented.
 
 ## Implemented foundations
 
