@@ -25,7 +25,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       options: "-c search_path=" + schema
     });
 
-    assert.deepEqual(await runMigrations(scopedPool), ["001_initial.sql", "002_document_journal.sql"]);
+    assert.deepEqual(await runMigrations(scopedPool), ["001_initial.sql", "002_document_journal.sql", "003_document_snapshots.sql"]);
     assert.deepEqual(await runMigrations(scopedPool), []);
 
     const sessionId = randomUUID();
@@ -45,7 +45,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
         updateId: "update-1",
         update
       }),
-      { stored: true, duplicate: false }
+      { stored: true, duplicate: false, sequence: 1 }
     );
     assert.deepEqual(
       await documents.appendUpdate({
@@ -54,7 +54,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
         updateId: "update-1",
         update
       }),
-      { stored: false, duplicate: true }
+      { stored: false, duplicate: true, sequence: 1 }
     );
     await assert.rejects(
       documents.appendUpdate({
@@ -78,6 +78,35 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     const replay = await documents.getUpdates({ sessionId, documentId: "workspace-main" });
     assert.equal(replay.length, 1);
     assert.deepEqual([...replay[0].update], [...update]);
+
+    const snapshot = Uint8Array.from([7, 7, 7]);
+    assert.deepEqual(await documents.compactDocument({
+      sessionId, documentId: "workspace-main", snapshot, throughSequence: replay[0].sequence
+    }), { compacted: true, removedUpdates: 1, sequence: replay[0].sequence });
+    const restored = await documents.getDocumentSnapshot({ sessionId, documentId: "workspace-main" });
+    assert.deepEqual([...restored.snapshot], [...snapshot]);
+    assert.equal(restored.sequence, replay[0].sequence);
+    assert.deepEqual(await documents.getUpdates({ sessionId, documentId: "workspace-main" }), []);
+    assert.deepEqual(await documents.appendUpdate({
+      sessionId, documentId: "workspace-main", updateId: "update-1", update
+    }), { stored: false, duplicate: true, sequence: replay[0].sequence });
+    await assert.rejects(documents.appendUpdate({
+      sessionId, documentId: "workspace-main", updateId: "update-1",
+      update: Uint8Array.from([8, 8, 8]), expectedSequence: replay[0].sequence
+    }), /different payload/);
+
+    const nextUpdate = Uint8Array.from([5, 6]);
+    await assert.rejects(documents.appendUpdate({
+      sessionId, documentId: "workspace-main", updateId: "stale-update",
+      update: nextUpdate, expectedSequence: 0
+    }), /replica is stale/);
+    const next = await documents.appendUpdate({
+      sessionId, documentId: "workspace-main", updateId: "update-2", update: nextUpdate,
+      expectedSequence: replay[0].sequence
+    });
+    const afterSnapshot = await documents.getUpdates({ sessionId, documentId: "workspace-main" });
+    assert.equal(afterSnapshot.length, 1);
+    assert.equal(afterSnapshot[0].sequence, next.sequence);
 
     await scopedPool.query("DELETE FROM collaboration_sessions WHERE id = $1", [sessionId]);
     assert.deepEqual(await documents.getUpdates({ sessionId, documentId: "workspace-main" }), []);

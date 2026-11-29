@@ -6,6 +6,8 @@ import { InMemoryDocumentRepository } from "../../../packages/persistence/src/in
 
 const MAX_MESSAGE_BYTES = 96 * 1024;
 const MAX_DOCUMENTS_PER_SESSION = 64;
+const SNAPSHOT_COMPACT_UPDATE_THRESHOLD = 500;
+const SNAPSHOT_COMPACT_BYTES_THRESHOLD = 1024 * 1024;
 const HEARTBEAT_INTERVAL_MS = 30_000;
 const hashToken = (token) => createHash("sha256").update(token).digest("hex");
 
@@ -33,7 +35,7 @@ export function attachRealtime(server, {
   if (!repository || typeof repository.getAccessIdentity !== "function") {
     throw new TypeError("A session repository with getAccessIdentity is required.");
   }
-  for (const method of ["ensureDocument", "appendUpdate", "getUpdates"]) {
+  for (const method of ["ensureDocument", "getDocumentSnapshot", "appendUpdate", "getUpdates", "compactDocument"]) {
     if (typeof documentRepository?.[method] !== "function") {
       throw new TypeError(`A document repository with ${method} is required.`);
     }
@@ -108,10 +110,34 @@ export function attachRealtime(server, {
         const shared = createSharedDocument({ guid: key });
         try {
           await documentRepository.ensureDocument({ sessionId, documentId });
+          const snapshot = await documentRepository.getDocumentSnapshot({ sessionId, documentId });
+          if (snapshot?.snapshot) shared.applySnapshot(snapshot.snapshot);
           const updates = await documentRepository.getUpdates({ sessionId, documentId });
           for (const record of updates) shared.applyUpdate(record.update);
           if (isClosing) throw new Error("Realtime gateway is shutting down.");
-          const entry = { shared, subscribers: new Set(), writeQueue: Promise.resolve() };
+
+          const latestSequence = updates.at(-1)?.sequence ?? snapshot?.sequence ?? 0;
+          const replayBytes = updates.reduce((total, record) => total + record.update.byteLength, 0);
+          if (updates.length >= SNAPSHOT_COMPACT_UPDATE_THRESHOLD ||
+              replayBytes >= SNAPSHOT_COMPACT_BYTES_THRESHOLD) {
+            await documentRepository.compactDocument({
+              sessionId,
+              documentId,
+              snapshot: shared.encodeState(),
+              throughSequence: latestSequence
+            });
+          }
+
+          const entry = {
+            shared,
+            subscribers: new Set(),
+            writeQueue: Promise.resolve(),
+            updatesSinceSnapshot: updates.length >= SNAPSHOT_COMPACT_UPDATE_THRESHOLD ||
+              replayBytes >= SNAPSHOT_COMPACT_BYTES_THRESHOLD ? 0 : updates.length,
+            bytesSinceSnapshot: updates.length >= SNAPSHOT_COMPACT_UPDATE_THRESHOLD ||
+              replayBytes >= SNAPSHOT_COMPACT_BYTES_THRESHOLD ? 0 : replayBytes,
+            lastSequence: latestSequence
+          };
           documents.set(key, entry);
           return entry;
         } catch (error) {
@@ -220,13 +246,30 @@ export function attachRealtime(server, {
           candidate.destroy();
         }
 
-        await documentRepository.appendUpdate({
+        const stored = await documentRepository.appendUpdate({
           sessionId: socket.sessionId,
           documentId,
           updateId,
-          update
+          update,
+          expectedSequence: entry.lastSequence
         });
         entry.shared.applyUpdate(update, socket);
+        if (stored.stored) {
+          entry.lastSequence = stored.sequence;
+          entry.updatesSinceSnapshot += 1;
+          entry.bytesSinceSnapshot += update.byteLength;
+          if (entry.updatesSinceSnapshot >= SNAPSHOT_COMPACT_UPDATE_THRESHOLD ||
+              entry.bytesSinceSnapshot >= SNAPSHOT_COMPACT_BYTES_THRESHOLD) {
+            await documentRepository.compactDocument({
+              sessionId: socket.sessionId,
+              documentId,
+              snapshot: entry.shared.encodeState(),
+              throughSequence: entry.lastSequence
+            });
+            entry.updatesSinceSnapshot = 0;
+            entry.bytesSinceSnapshot = 0;
+          }
+        }
 
         broadcastDocument(entry, createEnvelope({
           type: "document.update",

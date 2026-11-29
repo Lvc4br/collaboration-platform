@@ -10,6 +10,8 @@ const required = [
   "packages/persistence/src/document-repository.js",
   "packages/persistence/migrations/001_initial.sql",
   "packages/persistence/migrations/002_document_journal.sql",
+  "packages/persistence/migrations/003_document_snapshots.sql",
+  "packages/persistence/src/migrate.js",
   "apps/server/src/index.js", "apps/server/src/main.js"
 ];
 
