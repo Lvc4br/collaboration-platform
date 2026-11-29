@@ -292,6 +292,15 @@ export function attachRealtime(server, {
           payload: { documentId, stateVectorBase64: encode(vector), updateBase64: encode(state) }
         }));
       }
+      for (const [participantId, awareness] of entry.awareness) {
+        if (participantId === participant.id) continue;
+        safeSend(socket, createEnvelope({
+          type: "document.awareness",
+          sessionId: socket.sessionId,
+          senderId: participantId,
+          payload: { documentId, state: awareness.state, displayName: awareness.displayName }
+        }));
+      }
       return;
     }
 
