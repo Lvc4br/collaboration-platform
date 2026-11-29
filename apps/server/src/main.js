@@ -70,13 +70,13 @@ async function start() {
     });
   });
   process.stdout.write("Collaboration Platform server listening on http://" + host +
-    ":" + port + " (storage: " + storageMode + ")\\n");
+    ":" + port + " (storage: " + storageMode + ")" + String.fromCharCode(10));
 }
 
 async function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
-  process.stdout.write("Received " + signal + "; shutting down.\\n");
+  process.stdout.write("Received " + signal + "; shutting down.\n");
   realtime?.close();
   if (server?.listening) {
     await new Promise((resolve) => server.close(resolve));
@@ -88,7 +88,7 @@ process.once("SIGINT", () => void shutdown("SIGINT").then(() => process.exit(0))
 process.once("SIGTERM", () => void shutdown("SIGTERM").then(() => process.exit(0)));
 
 start().catch(async (error) => {
-  process.stderr.write("Server startup failed: " + error.message + "\\n");
+  process.stderr.write("Server startup failed: " + error.message + String.fromCharCode(10));
   await pool?.end().catch(() => {});
   process.exitCode = 1;
 });
