@@ -305,6 +305,7 @@ test("failed durable append is not broadcast to document subscribers", { timeout
     getDocumentSnapshot: (input) => backing.getDocumentSnapshot(input),
     getUpdates: (input) => backing.getUpdates(input),
     compactDocument: (input) => backing.compactDocument(input),
+    storeSnapshot: (input) => backing.storeSnapshot(input),
     appendUpdate: async () => { throw new Error("database unavailable"); }
   };
   const env = await setup({ documentRepository });
@@ -384,6 +385,7 @@ test("chunked Yjs updates are permission-checked, persisted as snapshots, and re
     source.getText().insert(0, "large collaborative payload ".repeat(5000));
     const update = Buffer.from(source.encodeState());
     assert.ok(update.byteLength > 64 * 1024);
+    const outboundStartPromise = nextMessage(observer, "outbound transfer start");
     const transferId = randomUUID();
     const chunkSize = 48 * 1024;
     sendEnvelope(owner, "document.transfer.start", {
@@ -399,7 +401,7 @@ test("chunked Yjs updates are permission-checked, persisted as snapshots, and re
     }
     sendEnvelope(owner, "document.transfer.complete", { documentId: "large-doc", transferId }, host.sessionId);
 
-    const start = await nextMessage(observer, "outbound transfer start");
+    const start = await outboundStartPromise;
     assert.equal(start.type, "document.transfer.start");
     const received = Buffer.alloc(start.payload.totalBytes);
     for (let index = 0; index < Math.ceil(start.payload.totalBytes / start.payload.chunkSize); index += 1) {
