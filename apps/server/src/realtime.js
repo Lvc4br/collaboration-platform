@@ -85,6 +85,7 @@ export function attachRealtime(server, { repository }) {
     const online = [...(participantConnections.get(sessionId) ?? new Map())].map(([id, item]) => ({
       participantId: id,
       displayName: item.displayName,
+      role: item.role,
       state: "active"
     }));
 
