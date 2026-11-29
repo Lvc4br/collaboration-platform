@@ -37,14 +37,9 @@ function asBytes(value) {
   return new Uint8Array(value);
 }
 
-function sameBytes(left, right) {
-  const a = asBytes(left);
-  const b = asBytes(right);
-  return a.byteLength === b.byteLength && a.every((byte, index) => byte === b[index]);
-}
-
 function hashUpdate(update, algorithm = "sha256") {
-  return createHash(algorithm).update(update).digest("hex");
+  const input = algorithm === "md5" ? Buffer.from(update).toString("hex") : update;
+  return createHash(algorithm).update(input).digest("hex");
 }
 
 function assertSameHash(existingHash, algorithm, incoming) {
