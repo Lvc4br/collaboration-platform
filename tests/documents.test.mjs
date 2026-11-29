@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createSharedDocument, MAX_DOCUMENT_UPDATE_BYTES } from "../packages/documents/src/index.js";
+import {
+  createSharedDocument,
+  MAX_DOCUMENT_UPDATE_BYTES,
+  MAX_STATE_VECTOR_BYTES
+} from "../packages/documents/src/index.js";
 
 test("concurrent edits converge after exchanging Yjs updates", () => {
   const alice = createSharedDocument();
@@ -49,8 +53,18 @@ test("document update API rejects invalid and oversized payloads", () => {
       () => document.applyUpdate(new Uint8Array(MAX_DOCUMENT_UPDATE_BYTES + 1)),
       /size limit/
     );
+    assert.throws(
+      () => document.encodeUpdateSince(new Uint8Array(MAX_STATE_VECTOR_BYTES + 1)),
+      /state vector.*size limit/i
+    );
     assert.throws(() => document.getText("../secrets"), /safe identifier/);
   } finally {
     document.destroy();
   }
+});
+
+test("document GUID is validated before creating a shared document", () => {
+  assert.throws(() => createSharedDocument({ guid: "" }), /guid must be a non-empty string/i);
+  assert.throws(() => createSharedDocument({ guid: "x".repeat(129) }), /at most 128/i);
+  assert.throws(() => createSharedDocument({ guid: 42 }), /guid must be a non-empty string/i);
 });
