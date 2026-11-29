@@ -670,3 +670,111 @@ test("new document subscribers receive cached awareness and stale cursors are re
     await env.close();
   }
 });
+
+
+test("active websocket connections use the latest owner-assigned participant role", { timeout: 20000 }, async () => {
+  const env = await setup();
+  const source = createSharedDocument();
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const ownerSnapshot = nextMessage(owner, "role-refresh owner snapshot");
+    await once(owner, "open");
+    await ownerSnapshot;
+
+    const join = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Role changes", inviteToken: host.inviteToken })
+    });
+    const guest = await join.json();
+    const editor = connect(env.wsUrl, guest.accessToken);
+    const editorSnapshot = nextMessage(editor, "role-refresh editor snapshot");
+    await once(editor, "open");
+    await editorSnapshot;
+    assert.equal((await nextMessage(owner, "guest join presence")).type, "session.join");
+
+    sendEnvelope(owner, "document.open", { documentId: "role-refresh-doc" }, host.sessionId);
+    assert.equal((await nextMessage(owner, "owner role-refresh document open")).type, "document.sync.response");
+    sendEnvelope(editor, "document.open", { documentId: "role-refresh-doc" }, host.sessionId);
+    assert.equal((await nextMessage(editor, "editor role-refresh document open")).type, "document.sync.response");
+
+    const promote = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/participants/${guest.participantId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", authorization: `Bearer ${host.accessToken}` },
+      body: JSON.stringify({ role: "editor" })
+    });
+    assert.equal(promote.status, 200);
+
+    source.getText().insert(0, "editor write");
+    sendEnvelope(editor, "document.update", {
+      documentId: "role-refresh-doc",
+      updateBase64: Buffer.from(source.encodeState()).toString("base64"),
+      clientSequence: 1
+    }, host.sessionId);
+    const accepted = await nextMessage(owner, "write after editor promotion");
+    assert.equal(accepted.type, "document.update");
+
+    const demote = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/participants/${guest.participantId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", authorization: `Bearer ${host.accessToken}` },
+      body: JSON.stringify({ role: "viewer" })
+    });
+    assert.equal(demote.status, 200);
+
+    source.getText().insert(source.getText().length, " forbidden");
+    sendEnvelope(editor, "document.update", {
+      documentId: "role-refresh-doc",
+      updateBase64: Buffer.from(source.encodeState()).toString("base64"),
+      clientSequence: 2
+    }, host.sessionId);
+    const denied = await nextMessage(editor, "write after viewer demotion");
+    assert.equal(denied.type, "protocol.error");
+    assert.equal(denied.payload.code, "READ_ONLY");
+    await expectNoMessage(owner);
+    owner.close();
+    editor.close();
+  } finally {
+    source.destroy();
+    await env.close();
+  }
+});
+
+test("revoked participant access closes an already-established websocket on its next message", { timeout: 15000 }, async () => {
+  const env = await setup();
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const ownerSnapshot = nextMessage(owner, "revocation owner snapshot");
+    await once(owner, "open");
+    await ownerSnapshot;
+
+    const join = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Will leave", inviteToken: host.inviteToken })
+    });
+    const guest = await join.json();
+    const guestSocket = connect(env.wsUrl, guest.accessToken);
+    const guestSnapshot = nextMessage(guestSocket, "revocation guest snapshot");
+    await once(guestSocket, "open");
+    await guestSnapshot;
+    assert.equal((await nextMessage(owner, "revocation guest join")).type, "session.join");
+
+    const leave = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/participants/me`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${guest.accessToken}` }
+    });
+    assert.equal(leave.status, 200);
+
+    const closed = once(guestSocket, "close");
+    sendEnvelope(guestSocket, "presence.update", { state: "active" }, host.sessionId);
+    const [code] = await closed;
+    assert.equal(code, 1008);
+    const departure = await nextMessage(owner, "revoked participant leave event");
+    assert.equal(departure.type, "session.leave");
+    owner.close();
+  } finally {
+    await env.close();
+  }
+});
