@@ -1,9 +1,19 @@
 import * as Y from "yjs";
 
 export const MAX_DOCUMENT_UPDATE_BYTES = 64 * 1024;
+export const MAX_STATE_VECTOR_BYTES = 64 * 1024;
+const MAX_DOCUMENT_GUID_LENGTH = 128;
 
 export function createSharedDocument({ guid } = {}) {
-  const doc = new Y.Doc(guid ? { guid } : undefined);
+  if (guid !== undefined && (
+    typeof guid !== "string" ||
+    guid.length === 0 ||
+    guid.length > MAX_DOCUMENT_GUID_LENGTH
+  )) {
+    throw new TypeError("Document guid must be a non-empty string of at most 128 characters.");
+  }
+
+  const doc = new Y.Doc(guid === undefined ? undefined : { guid });
 
   return {
     doc,
@@ -22,6 +32,9 @@ export function createSharedDocument({ guid } = {}) {
     encodeUpdateSince(stateVector) {
       if (!(stateVector instanceof Uint8Array)) {
         throw new TypeError("A binary Yjs state vector is required.");
+      }
+      if (stateVector.byteLength > MAX_STATE_VECTOR_BYTES) {
+        throw new RangeError("State vector exceeds the configured size limit.");
       }
       return Y.encodeStateAsUpdate(doc, stateVector);
     },
