@@ -26,4 +26,3 @@ const serverPackage = JSON.parse(await readFile(new URL("../apps/server/package.
 if (serverPackage.name !== "@collaboration-platform/server") throw new Error("Server workspace metadata is invalid");
 
 console.log(`Foundation validation passed (${required.length} required files and 4 workspaces).`);
-}
