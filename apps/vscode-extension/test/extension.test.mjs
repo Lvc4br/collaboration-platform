@@ -1,0 +1,20 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+
+const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+
+test("extension manifest contributes an Activity Bar container", () => {
+  assert.equal(manifest.contributes.viewsContainers.activitybar[0].id, "collaborationPlatform");
+});
+test("extension manifest declares sessions and participants views", () => {
+  const views = manifest.contributes.views.collaborationPlatform.map(view => view.id);
+  assert.deepEqual(views, ["collaborationPlatform.sessions", "collaborationPlatform.participants"]);
+});
+test("extension commands and configuration are declared", () => {
+  const commands = manifest.contributes.commands.map(command => command.command);
+  assert.ok(commands.includes("collaborationPlatform.startSession"));
+  assert.ok(commands.includes("collaborationPlatform.joinSession"));
+  assert.ok(commands.includes("collaborationPlatform.leaveSession"));
+  assert.ok(manifest.contributes.configuration.properties["collaborationPlatform.serverUrl"]);
+});
