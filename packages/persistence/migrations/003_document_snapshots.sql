@@ -1,5 +1,7 @@
 ALTER TABLE collaboration_documents
-  ADD COLUMN snapshot_data BYTEA,
+  ADD COLUMN snapshot_data BYTEA CHECK (
+    snapshot_data IS NULL OR octet_length(snapshot_data) BETWEEN 1 AND 16777216
+  ),
   ADD COLUMN snapshot_sequence BIGINT NOT NULL DEFAULT 0
     CHECK (snapshot_sequence >= 0);
 
