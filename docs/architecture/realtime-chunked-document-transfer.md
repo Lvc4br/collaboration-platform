@@ -1,6 +1,6 @@
 # Realtime chunked document transfer
 
-The realtime gateway accepts large Yjs updates over the authenticated WebSocket connection without placing the full payload in one frame.
+The realtime gateway transfers Yjs document state over authenticated WebSocket connections without placing large payloads in a single frame.
 
 ## Inbound flow
 
@@ -8,13 +8,20 @@ The realtime gateway accepts large Yjs updates over the authenticated WebSocket 
 2. `document.transfer.start` reserves bounded per-connection memory and declares the transfer UUID, document ID, byte length, chunk size, and SHA-256 digest.
 3. `document.transfer.chunk` accepts canonical base64 chunks (maximum 48 KiB raw), including out-of-order arrival and identical retries.
 4. `document.transfer.complete` verifies the payload and digest. The gateway merges it into a temporary Yjs document, then atomically stores a full snapshot against the current durable sequence before mutating the live replica or notifying subscribers.
-5. `document.transfer.abort`, document close, disconnect, timeout, checksum failure, or gateway shutdown releases reserved memory.
+5. The completed update is relayed to other sockets subscribed to the same document using a separate outbound transfer.
+6. `document.transfer.abort`, document close, disconnect, timeout, checksum failure, or gateway shutdown releases reserved memory.
 
-Viewer participants cannot start, append, or complete document writes. Transfers are connection-scoped and bound to a document already subscribed by that connection.
+Viewer participants cannot start, append, or complete document writes. Client-originated transfer metadata containing the server-only sync state vector is rejected.
+
+## Outbound and reconnect synchronization
+
+Large `document.open` snapshots and `document.sync.request` responses use the same chunked transfer protocol. The `document.transfer.start` envelope can include a bounded `syncStateVectorBase64` value so the VS Code client can associate the completed update with the server state vector used for reconciliation.
+
+The VS Code transfer receiver verifies the complete payload before the document-sync manager applies it to Yjs. On reconnect, the manager compares local pending updates with the latest server state vector and retries unacknowledged local changes. Transfers do not resume across a new WebSocket connection; the client restarts synchronization from the current state.
 
 ## Persistence
 
-The repository `storeSnapshot` operation uses a row lock and expected sequence in PostgreSQL. It stores the full merged snapshot and removes represented journal rows in the same transaction. A transfer UUID is recorded as an idempotency receipt; retrying the same UUID with different snapshot bytes is rejected. The in-memory implementation mirrors these semantics for tests and development.
+The repository `storeSnapshot` operation uses a row lock and expected sequence in PostgreSQL. It stores the full merged snapshot and removes represented journal rows in the same transaction. A transfer UUID is recorded as an idempotency receipt; retrying the same UUID with different update bytes is rejected. The in-memory implementation mirrors these semantics for tests and development.
 
 ## Limits and backpressure
 
@@ -27,4 +34,4 @@ The repository `storeSnapshot` operation uses a row lock and expected sequence i
 
 ## Current boundaries
 
-This gateway can relay a large update to currently subscribed peers as chunked frames. Initial `document.open` and `document.sync.request` responses still use the existing 64 KiB response limit; reconnect-time large-state sync negotiation and resumable transfer across reconnects remain future work. Multi-instance pub/sub and distributed presence are also not implemented.
+The gateway and VS Code adapter currently operate as a single-process collaboration service. Distributed presence/document fan-out, transfer resume across reconnects, terminal/debug/port-forwarding capabilities, and production deployment hardening remain future work.
