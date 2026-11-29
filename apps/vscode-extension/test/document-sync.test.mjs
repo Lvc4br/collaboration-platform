@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
@@ -86,7 +85,7 @@ test("large local editor updates use bounded chunked transfer envelopes", async 
   controller.setConnected(true);
   const documentId = sent[0].payload.documentId;
   const remote = new Y.Doc();
-  controller.handleMessage({
+  await controller.handleMessage({
     type: "document.sync.response",
     payload: { documentId, updateBase64: Buffer.from(Y.encodeStateAsUpdate(remote)).toString("base64") }
   });
