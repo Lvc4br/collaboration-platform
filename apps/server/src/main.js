@@ -23,6 +23,11 @@ if (process.env.NODE_ENV === "production" && storageMode !== "postgres") {
   throw new Error("Production deployments must use PostgreSQL persistence.");
 }
 
+const poolMax = Number.parseInt(process.env.DATABASE_POOL_MAX ?? "10", 10);
+if (!Number.isInteger(poolMax) || poolMax < 1 || poolMax > 100) {
+  throw new Error("DATABASE_POOL_MAX must be an integer between 1 and 100.");
+}
+
 let pool;
 let server;
 let realtime;
@@ -38,7 +43,7 @@ async function start() {
     }
     pool = new Pool({
       connectionString: process.env.DATABASE_URL,
-      max: Number.parseInt(process.env.DATABASE_POOL_MAX ?? "10", 10),
+      max: poolMax,
       connectionTimeoutMillis: 5_000,
       idleTimeoutMillis: 30_000,
       application_name: "collaboration-platform-server"
@@ -65,13 +70,13 @@ async function start() {
       resolve();
     });
   });
-  process.stdout.write(`Collaboration Platform server listening on http://${host}:${port} (storage: ${storageMode})\\n`);
+  process.stdout.write(\`Collaboration Platform server listening on http://\${host}:\${port} (storage: \${storageMode})\n\`);
 }
 
 async function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
-  process.stdout.write(`Received ${signal}; shutting down.\\n`);
+  process.stdout.write(\`Received \${signal}; shutting down.\n\`);
   realtime?.close();
   if (server?.listening) {
     await new Promise((resolve) => server.close(resolve));
@@ -83,7 +88,7 @@ process.once("SIGINT", () => void shutdown("SIGINT").then(() => process.exit(0))
 process.once("SIGTERM", () => void shutdown("SIGTERM").then(() => process.exit(0)));
 
 start().catch(async (error) => {
-  process.stderr.write(`Server startup failed: ${error.message}\\n`);
+  process.stderr.write(\`Server startup failed: \${error.message}\n\`);
   await pool?.end().catch(() => {});
   process.exitCode = 1;
 });
