@@ -153,6 +153,8 @@ export function attachRealtime(server, {
     if (type === "document.open") {
       const entry = await getDocument(socket.sessionId, documentId, true);
       if (socket.readyState !== WebSocket.OPEN) return;
+      await entry.writeQueue;
+      if (socket.readyState !== WebSocket.OPEN) return;
       entry.subscribers.add(socket);
       socket.documentIds.add(documentId);
       const state = entry.shared.encodeState();
@@ -179,6 +181,7 @@ export function attachRealtime(server, {
     }
 
     if (type === "document.sync.request") {
+      await entry.writeQueue;
       const update = entry.shared.encodeUpdateSince(decode(payload.stateVectorBase64));
       const vector = entry.shared.encodeStateVector();
       if (update.byteLength > 64 * 1024 || vector.byteLength > 64 * 1024) {
