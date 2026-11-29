@@ -16,6 +16,7 @@ export const MESSAGE_TYPES = Object.freeze([
   "document.sync.response",
   "document.update",
   "document.awareness",
+  "document.awareness.remove",
   "document.close",
   "document.transfer.start",
   "document.transfer.chunk",
