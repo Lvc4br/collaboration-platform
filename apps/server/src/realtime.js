@@ -209,7 +209,7 @@ export function attachRealtime(server, { repository }) {
   return {
     close() {
       clearInterval(heartbeat);
-      for (const socket of wss.clients) socket.close(1001, "Server shutting down.");
+      for (const socket of wss.clients) socket.terminate();
       wss.close();
     }
   };
