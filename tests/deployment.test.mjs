@@ -51,3 +51,17 @@ test("self-host backup and restore commands use custom format and require destru
   assert.equal(packageJson.scripts["selfhost:backup"], "node scripts/selfhost-backup.mjs");
   assert.equal(packageJson.scripts["selfhost:restore"], "node scripts/selfhost-restore.mjs");
 });
+
+test("optional Caddy overlay terminates HTTPS and proxies to the private application service", async () => {
+  const compose = await readFile(new URL("../compose.proxy.yaml", import.meta.url), "utf8");
+  const caddy = await readFile(new URL("../Caddyfile", import.meta.url), "utf8");
+  const envExample = await readFile(new URL("../.env.example", import.meta.url), "utf8");
+  assert.match(compose, /80:80/);
+  assert.match(compose, /443:443/);
+  assert.match(compose, /caddy-data/);
+  assert.match(compose, /NET_BIND_SERVICE/);
+  assert.match(compose, /server:[\s\S]*condition: service_healthy/);
+  assert.match(caddy, /reverse_proxy server:4317/);
+  assert.match(caddy, /\{\$COLLABORATION_DOMAIN\}/);
+  assert.match(envExample, /COLLABORATION_DOMAIN=/);
+});
