@@ -19,7 +19,10 @@ class FakeDocument {
   getText() { return this.text; }
   get lineCount() { return this.text.split(/\r\n|\n|\r/).length; }
   lineAt(line) { return { text: this.text.split(/\r\n|\n|\r/)[line] ?? "" }; }
-  positionAt(offset) { return offset; }
+  positionAt(offset) {
+    const lines = this.text.slice(0, offset).split(/\r\n|\n|\r/);
+    return { line: lines.length - 1, character: lines.at(-1).length };
+  }
 }
 
 class FakeWorkspaceEdit {
@@ -315,20 +318,29 @@ test("shares local cursor and selection and renders remote collaborator decorati
   env.manager.start();
   env.setConnected(true);
   env.manager.openAll();
+  const entry = [...env.manager.entries.values()][0];
+  const empty = new Y.Doc();
+  await env.manager.handleMessage({
+    type: "document.sync.response",
+    payload: { documentId: entry.documentId, stateVectorBase64: "AA==",
+      updateBase64: Buffer.from(Y.encodeStateAsUpdate(empty)).toString("base64") }
+  });
+  empty.destroy();
   env.sentMessages.length = 0;
   env.fireSelection({
     anchor: { line: 0, character: 1 },
-    active: { line: 0, character: 4 }
+    active: { line: 0, character: 4 },
+    isEmpty: false
   });
   await new Promise((resolve) => setTimeout(resolve, 70));
-  const awareness = env.sentMessages.find((message) => message.type === "document.awareness");
-  assert.deepEqual(awareness.payload.state, {
-    cursor: { line: 0, character: 4 },
-    selection: { anchorLine: 0, anchorCharacter: 1, activeLine: 0, activeCharacter: 4 }
+  const awareness = env.sentMessages.filter((message) => message.type === "document.awareness").at(-1);
+  assert.deepEqual(awareness.payload.state.cursor, { line: 0, character: 4 });
+  assert.deepEqual(awareness.payload.state.selection, {
+    anchorLine: 0, anchorCharacter: 1, activeLine: 0, activeCharacter: 4
   });
+  assert.equal(typeof awareness.payload.state.relative.cursor, "string");
 
   env.manager.setParticipants([{ id: "peer-1", displayName: "Alice" }]);
-  const entry = [...env.manager.entries.values()][0];
   await env.manager.handleMessage({
     type: "document.awareness",
     senderId: "peer-1",
@@ -348,5 +360,75 @@ test("shares local cursor and selection and renders remote collaborator decorati
   env.manager.setParticipants([]);
   assert.equal(entry.remoteAwareness.size, 0);
   assert.equal(decoration.disposed, true);
+  env.manager.stop();
+});
+
+
+test("encodes Yjs relative cursor anchors and keeps remote cursors attached through concurrent insertions", async () => {
+  const env = fixture({ text: "hello world" });
+  env.manager.start();
+  env.setConnected(true);
+  env.manager.openAll();
+  const entry = [...env.manager.entries.values()][0];
+  const initial = new Y.Doc();
+  initial.getText("content").insert(0, "hello world");
+  await env.manager.handleMessage({
+    type: "document.sync.response",
+    payload: {
+      documentId: entry.documentId,
+      stateVectorBase64: Buffer.from(Y.encodeStateVector(initial)).toString("base64"),
+      updateBase64: Buffer.from(Y.encodeStateAsUpdate(initial)).toString("base64")
+    }
+  });
+
+  env.fireSelection({
+    anchor: { line: 0, character: 2 },
+    active: { line: 0, character: 6 },
+    isEmpty: false
+  });
+  await new Promise((resolve) => setTimeout(resolve, 70));
+  const sent = env.sentMessages.filter((message) => message.type === "document.awareness").at(-1);
+  assert.equal(typeof sent.payload.state.relative.cursor, "string");
+  const decoded = Y.decodeRelativePosition(Buffer.from(sent.payload.state.relative.cursor, "base64"));
+  const absolute = Y.createAbsolutePositionFromRelativePosition(decoded, entry.ydoc);
+  assert.equal(absolute.index, 6);
+
+  const cursorRelative = Buffer.from(Y.encodeRelativePosition(
+    Y.createRelativePositionFromTypeIndex(entry.text, 6)
+  )).toString("base64");
+  const anchorRelative = Buffer.from(Y.encodeRelativePosition(
+    Y.createRelativePositionFromTypeIndex(entry.text, 2)
+  )).toString("base64");
+  await env.manager.handleMessage({
+    type: "document.awareness",
+    senderId: "peer-relative",
+    payload: {
+      documentId: entry.documentId,
+      state: {
+        cursor: { line: 0, character: 6 },
+        selection: { anchorLine: 0, anchorCharacter: 2, activeLine: 0, activeCharacter: 6 },
+        relative: { cursor: cursorRelative, anchor: anchorRelative, active: cursorRelative }
+      }
+    }
+  });
+  const decoration = env.manager.decorations.get("peer-relative");
+  const before = env.editor.decorations.get(decoration).at(-1);
+  assert.equal(before.start.character, 6);
+
+  const peer = new Y.Doc();
+  Y.applyUpdate(peer, Y.encodeStateAsUpdate(entry.ydoc));
+  peer.getText("content").insert(0, "X");
+  const incremental = Y.encodeStateAsUpdate(peer, Y.encodeStateVector(entry.ydoc));
+  await env.manager.handleMessage({
+    type: "document.update",
+    payload: { documentId: entry.documentId, updateBase64: Buffer.from(incremental).toString("base64") }
+  });
+  await entry.applyQueue;
+  const after = env.editor.decorations.get(decoration).at(-1);
+  assert.equal(entry.text.toString(), "Xhello world");
+  assert.equal(after.start.character, 7);
+
+  initial.destroy();
+  peer.destroy();
   env.manager.stop();
 });
