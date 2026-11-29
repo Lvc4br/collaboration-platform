@@ -4,30 +4,35 @@
 
 An open-source collaborative development platform. The first editor adapter targets Visual Studio Code; protocol and domain packages remain editor-neutral.
 
-**Status: pre-alpha.** Session lifecycle, local HTTP API, first VS Code extension, and authenticated WebSocket presence are implemented on this feature line. Document synchronization is in an isolated Yjs engine spike; it is not yet connected to the WebSocket server or VS Code editor. Remote cursors, account identity, execution capabilities, and production deployment are not implemented.
+**Status: pre-alpha.** The current feature branch contains authenticated sessions and WebSocket presence, PostgreSQL-backed persistence, Yjs document synchronization, bounded large-document transfers, opt-in VS Code workspace text sharing, and collaborator cursor/selection awareness with Yjs relative anchors. These capabilities are still under draft pull requests (#14–#25); they are not merged into `main` and are not production-ready.
 
-## Implemented foundations
+## Implemented on the current feature line
 
-- `@collaboration-platform/protocol`: versioned envelopes and runtime message validation.
-- `@collaboration-platform/sessions`: session lifecycle and owner/editor/viewer authorization.
-- `@collaboration-platform/persistence`: in-memory repository plus PostgreSQL schema/adapter; bootstrap integration is tracked separately.
-- `@collaboration-platform/server`: loopback HTTP API and authenticated WebSocket presence transport.
-- `apps/vscode-extension`: Activity Bar, session lifecycle commands, SecretStorage, live connection state, participant list, and reconnect.
+- Versioned protocol envelopes and runtime message validation.
+- Session lifecycle with owner/editor/viewer authorization and bearer-token hashing.
+- In-memory and PostgreSQL repositories, migrations, runtime storage selection, document journal, snapshot compaction, and idempotent transfer receipts.
+- Authenticated WebSocket presence, document subscriptions, Yjs updates, state-vector synchronization, and subscriber-scoped fan-out.
+- Bounded chunked transfers: 16 MiB maximum payload, 48 KiB raw chunks, SHA-256 verification, per-connection transfer limits, timeouts, and outbound backpressure.
+- VS Code Activity Bar, session lifecycle commands, SecretStorage, participant list, and reconnect.
+- Opt-in workspace text synchronization, sensitive-path exclusions, local/remote edits, offline update reconciliation, and viewer read-only behavior.
+- Cursor and first-selection awareness, participant-colored decorations, and Yjs relative cursor anchors.
 
-## Realtime presence currently supported
+## Realtime and document synchronization
 
-- Authenticated WebSocket upgrade with bearer token in the Authorization header.
-- Server-side session/participant resolution.
-- Session-scoped online participant snapshots and join/leave events.
-- Multiple connections per participant.
-- Ping/pong heartbeat and 8 KiB frame limit.
-- VS Code participant list and bounded exponential reconnect.
+- WebSocket upgrades authenticate from the bearer token in the Authorization header; credentials are never placed in query strings.
+- Session and document broadcasts are scoped to authorized connections.
+- Document updates are validated and persisted before fan-out.
+- Large initial sync, incremental sync, and incoming edits use bounded chunk transfers.
+- Transfer operations are rate-limited and viewer writes are rejected.
+- Awareness is ephemeral and currently single-process; distributed presence/fan-out is not implemented.
 
-Presence is in-memory and single-process. This is not yet collaborative editing: document buffers, Yjs, remote cursors, and selections are not synchronized.
+## VS Code workspace sharing
 
-## Product direction
+Workspace file sharing requires explicit consent. The extension synchronizes eligible text documents from the active workspace and excludes common secret files and directories, binary files, and content outside the workspace. Sharing can be disabled again from the extension. This protection reduces accidental exposure but is not a substitute for reviewing the workspace before sharing.
 
-Collaborative editing, secure local capabilities, cloud/P2P/relay/self-hosting, web dashboard, editor-neutral SDK, and professional/enterprise features are planned. See the [roadmap](docs/roadmap/README.md).
+## Product direction and remaining work
+
+Secure local capabilities (shared terminal, debugging, and port forwarding), multi-instance fan-out, P2P/relay connectivity, self-hosted deployment guides, account identity, organizations, operational hardening, and additional editor adapters remain planned. See the [roadmap](docs/roadmap/README.md).
 
 ## Getting started
 
@@ -37,17 +42,22 @@ Requirements: Node.js 22+, npm 10+, Git.
 npm install
 npm run validate
 npm test
+npm run test:extension
 npm run start --workspace @collaboration-platform/server
 ```
 
-The local server binds to `127.0.0.1:4317`. The default server still uses in-memory storage. PostgreSQL is not yet selected by the bootstrap on this feature branch; its integration is tracked separately in the persistence pull request. Open `apps/vscode-extension` in VS Code and press `F5` to launch an Extension Development Host. Start the server, then create or join a session from the Collaboration Activity Bar.
+The development server binds to `127.0.0.1:4317`; the default server still uses in-memory storage in development. To use PostgreSQL, set `COLLABORATION_STORAGE=postgres` and `DATABASE_URL`; migrations run during startup. Production mode requires PostgreSQL and defaults to binding on `0.0.0.0`, so production deployments must be deliberately networked and protected.
 
-Do not expose the prototype server publicly or use it with sensitive production workspaces.
+Open `apps/vscode-extension` in VS Code and press `F5` to launch an Extension Development Host. Start the server, create a session, and invite a second development host. Accept the workspace-sharing consent prompt before sharing file contents.
+
+Do not expose this pre-alpha server to untrusted networks or use it with sensitive production workspaces.
 
 ## Documentation
 
 - [Architecture overview](docs/architecture/overview.md)
 - [Realtime transport](docs/architecture/realtime-design.md)
+- [Chunked document transfer](docs/architecture/realtime-chunked-document-transfer.md)
+- [VS Code cursor and selection awareness](docs/architecture/vscode-cursor-selection-awareness.md)
 - [Implementation log](docs/status/implementation-log.md)
 - [Visual identity](docs/design/visual-identity.md)
 - [Threat model](docs/security/threat-model.md)
