@@ -410,13 +410,16 @@ test("chunked Yjs updates are permission-checked, persisted as snapshots, and re
     const start = outcome.value;
     assert.equal(start.type, "document.transfer.start");
     const received = Buffer.alloc(start.payload.totalBytes);
-    for (let index = 0; index < Math.ceil(start.payload.totalBytes / start.payload.chunkSize); index += 1) {
+    const chunkCount = Math.ceil(start.payload.totalBytes / start.payload.chunkSize);
+    let completePromise;
+    for (let index = 0; index < chunkCount; index += 1) {
+      if (index === chunkCount - 1) completePromise = nextMessage(observer, "outbound transfer complete");
       const chunkMessage = await nextMessage(observer, "outbound transfer chunk");
       assert.equal(chunkMessage.type, "document.transfer.chunk");
       const chunk = Buffer.from(chunkMessage.payload.dataBase64, "base64");
       chunk.copy(received, chunkMessage.payload.chunkIndex * start.payload.chunkSize);
     }
-    const complete = await nextMessage(observer, "outbound transfer complete");
+    const complete = await completePromise;
     assert.equal(complete.type, "document.transfer.complete");
     assert.equal(createHash("sha256").update(received).digest("hex"), start.payload.sha256);
 
