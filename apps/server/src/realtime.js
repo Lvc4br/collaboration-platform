@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
 import { createEnvelope, validateEnvelope } from "../../../packages/protocol/src/index.js";
 import { createSharedDocument } from "../../../packages/documents/src/index.js";
-import { DocumentTransferAssembler, MAX_CHUNK_BYTES } from "../../../packages/protocol/src/document-transfer.js";
+import { DocumentTransferAssembler } from "../../../packages/protocol/src/document-transfer.js";
 import { InMemoryDocumentRepository } from "../../../packages/persistence/src/index.js";
 
 const MAX_MESSAGE_BYTES = 96 * 1024;
