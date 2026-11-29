@@ -4,14 +4,14 @@
 
 An open-source, real-time collaborative development platform for code editors. The initial implementation targets Visual Studio Code while keeping the collaboration protocol and core domain independent from any specific editor.
 
-**Status:** pre-alpha. The versioned protocol, session domain, local-only HTTP API, and persistence adapters are implemented. The default server still uses in-memory storage; PostgreSQL is not yet selected by the bootstrap.
+**Status:** pre-alpha. The versioned protocol, session domain, local-only HTTP API, in-memory and PostgreSQL persistence adapters, environment-based repository selection, and SQL migration runner are implemented. PostgreSQL is opt-in through `DATABASE_URL`.
 
 ## Implemented foundations
 
 - `@collaboration-platform/protocol`: versioned envelopes and runtime message validation.
 - `@collaboration-platform/sessions`: immutable session lifecycle and owner/editor/viewer authorization.
-- `@collaboration-platform/persistence`: repository contract, in-memory adapter, PostgreSQL adapter, and initial relational migration.
-- `@collaboration-platform/server`: loopback-only HTTP API using an injectable repository.
+- `@collaboration-platform/persistence`: in-memory and PostgreSQL adapters, repository bootstrap, and advisory-lock-protected migrations.
+- `@collaboration-platform/server`: loopback-only HTTP API using the configured repository.
 
 ## Product direction
 
@@ -72,7 +72,7 @@ npm test
 npm run start --workspace @collaboration-platform/server
 ```
 
-The local API binds to `127.0.0.1:4317`. It uses in-memory storage by default. Read [the server guide](apps/server/README.md) and [persistence guide](packages/persistence/README.md). Do not expose the prototype publicly.
+The local API binds to `127.0.0.1:4317`. It uses in-memory storage by default. To enable PostgreSQL, set `DATABASE_URL` and follow [the persistence guide](packages/persistence/README.md). Read [the server guide](apps/server/README.md). Do not expose the prototype publicly.
 
 ## Development workflow
 
@@ -84,7 +84,7 @@ The local API binds to `127.0.0.1:4317`. It uses in-memory storage by default. R
 
 ## Current milestone
 
-**M1 — Session protocol, API, and persistence boundary.** Next: PostgreSQL bootstrap integration, WebSocket transport, and realtime sync.
+**M1 — Session protocol, API, and persistence.** Next: durable PostgreSQL integration tests, hardened authentication, WebSocket transport, and realtime synchronization.
 
 See [the roadmap](docs/roadmap/README.md).
 
