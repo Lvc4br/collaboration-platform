@@ -122,5 +122,8 @@
   "scripts": {
     "lint": "node --check src/extension.js",
     "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
   }
 }
