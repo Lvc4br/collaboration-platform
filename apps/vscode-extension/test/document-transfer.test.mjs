@@ -62,7 +62,7 @@ test("identical chunk retries are idempotent and conflicting retries fail", () =
     transferId: f.transferId,
     documentId: f.documentId,
     chunkIndex: 0,
-    dataBase64: Buffer.from("different").toString("base64")
+    dataBase64: Buffer.from("different").subarray(0, 8).toString("base64")
   }), /Conflicting/);
   receiver.close();
 });
