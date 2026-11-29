@@ -1,0 +1,57 @@
+export const MAX_TRANSFER_BYTES: 16777216;
+export const MAX_CHUNK_BYTES: 49152;
+export const DEFAULT_TRANSFER_TIMEOUT_MS: 30000;
+export const DEFAULT_MAX_ACTIVE_TRANSFERS: 2;
+
+export interface DocumentTransferStart {
+  transferId: string;
+  documentId: string;
+  totalBytes: number;
+  chunkSize: number;
+  sha256: string;
+}
+
+export interface DocumentTransferChunk {
+  transferId: string;
+  documentId: string;
+  chunkIndex: number;
+  dataBase64: string;
+}
+
+export interface DocumentTransferReference {
+  transferId: string;
+  documentId: string;
+}
+
+export class DocumentTransferAssembler {
+  constructor(options?: {
+    maxTransferBytes?: number;
+    maxChunkBytes?: number;
+    maxActiveTransfers?: number;
+    timeoutMs?: number;
+  });
+  readonly limits: Readonly<{
+    maxTransferBytes: number;
+    maxChunkBytes: number;
+    maxActiveTransfers: number;
+    timeoutMs: number;
+  }>;
+  readonly activeCount: number;
+  readonly reservedBytes: number;
+  start(input: DocumentTransferStart): Readonly<{
+    transferId: string;
+    documentId: string;
+    totalChunks: number;
+    chunkSize: number;
+    totalBytes: number;
+  }>;
+  addChunk(input: DocumentTransferChunk): Readonly<{
+    accepted: true;
+    duplicate: boolean;
+    receivedChunks: number;
+  }>;
+  complete(input: DocumentTransferReference): Uint8Array;
+  abort(input: DocumentTransferReference): number;
+  abortDocument(documentId: string): void;
+  close(): void;
+}
