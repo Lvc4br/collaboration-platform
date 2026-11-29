@@ -45,6 +45,40 @@ jobs:
         run: docker compose config --quiet
       - name: Build production container image
         run: docker build --tag collaboration-platform:ci .
+      - name: Start self-hosted stack
+        run: docker compose up -d --build
+      - name: Verify health and PostgreSQL persistence across restart
+        shell: bash
+        run: |
+          set -euo pipefail
+          wait_for_health() {
+            for attempt in {1..30}; do
+              if curl --fail --silent http://127.0.0.1:4317/health >/dev/null; then
+                return 0
+              fi
+              sleep 2
+            done
+            docker compose logs
+            return 1
+          }
+          wait_for_health
+          response="$(curl --fail --silent --show-error \
+            -H 'content-type: application/json' \
+            -d '{"displayName":"CI Self-host Test"}' \
+            http://127.0.0.1:4317/v1/sessions)"
+          session_id="$(jq -r '.sessionId' <<< "$response")"
+          access_token="$(jq -r '.accessToken' <<< "$response")"
+          test -n "$session_id"
+          test -n "$access_token"
+          docker compose restart server
+          wait_for_health
+          curl --fail --silent --show-error \
+            -H "Authorization: Bearer $access_token" \
+            "http://127.0.0.1:4317/v1/sessions/$session_id" \
+            | jq -e --arg id "$session_id" '.id == $id'
+      - name: Stop self-hosted stack
+        if: always()
+        run: docker compose down -v
       - name: Run tests
         run: npm test
       - name: Validate VS Code extension
