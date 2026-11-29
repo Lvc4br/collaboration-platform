@@ -22,7 +22,7 @@ Migration `002_document_journal.sql` adds:
 - `getUpdates({ sessionId, documentId })`
 - `deleteDocument({ sessionId, documentId })`
 
-Appending locks the document row, checks the idempotency key and enforces journal limits in a transaction. The update payload is binary and limited to 64 KiB.
+Appending locks the document row, checks the idempotency key and enforces journal limits in a transaction. A repeated update ID is accepted only when its binary payload is byte-for-byte identical; conflicting reuse fails closed. The update payload is binary and limited to 64 KiB.
 
 ## Safety limits
 
