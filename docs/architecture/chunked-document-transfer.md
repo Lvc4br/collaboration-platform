@@ -1,6 +1,6 @@
 # Chunked document transfer
 
-Status: bounded transfer/reassembly primitive, authenticated inbound WebSocket snapshot ingestion, and outbound chunked sync responses implemented; editor SDK transfer consumption and cross-instance streaming remain subsequent work.
+Status: bounded transfer/reassembly, authenticated inbound/outbound WebSocket transfer, and initial VS Code Yjs text-document synchronization implemented; production hardening and cross-instance streaming remain subsequent work.
 
 ## Why
 
@@ -44,4 +44,6 @@ Still outstanding: VS Code/editor client reassembly and application of outbound 
 
 The VS Code extension accepts server frames up to the gateway's 96 KiB frame ceiling and includes a bounded per-connection transfer receiver. It validates transfer identifiers, document identifiers, byte/chunk limits, canonical base64, duplicate consistency, exact reconstructed length, and SHA-256 before handing complete bytes to its callback. Partial transfer memory is released on timeout or socket close.
 
-This is transport reassembly only. The current callback records receipt; it does not yet bind reconstructed Yjs updates to an editor buffer or implement the editor-side document.open/update lifecycle. That editor synchronization layer remains a separate integration step and is tracked independently from transport reassembly.
+The VS Code extension now binds open text documents to stable session-scoped Yjs document IDs, opens and closes document subscriptions, applies remote sync responses/updates/transfers to the editor, and publishes local edits. Local changes made while the initial sync is pending are queued and reconciled after the initial state arrives. Large local Yjs updates use the same bounded chunk transfer protocol. Viewer clients do not publish local document edits.
+
+This is the first editor synchronization implementation, not a production-complete collaboration experience. Cursor/selection awareness, conflict-focused UX, robust offline edit queueing, transfer acknowledgements/retries, reconnect race testing, and multi-instance fan-out remain outstanding.
