@@ -500,3 +500,88 @@ test("large document.open response is streamed as verified outbound chunks", { t
     await env.close();
   }
 });
+
+
+test("large inbound document updates are fanned out to existing document subscribers", { timeout: 25000 }, async () => {
+  const documentRepository = new InMemoryDocumentRepository();
+  const env = await setup({ documentRepository });
+  const source = createSharedDocument();
+  const assembler = new DocumentTransferAssembler();
+  try {
+    const host = await createSession(env.baseUrl);
+    const writer = connect(env.wsUrl, host.accessToken);
+    const writerSnapshot = nextMessage(writer, "large fanout writer session snapshot");
+    await once(writer, "open");
+    await writerSnapshot;
+    const reader = connect(env.wsUrl, host.accessToken);
+    const readerSnapshot = nextMessage(reader, "large fanout reader session snapshot");
+    await once(reader, "open");
+    await readerSnapshot;
+
+    sendEnvelope(writer, "document.open", { documentId: "large-fanout-doc" }, host.sessionId);
+    assert.equal((await nextMessage(writer, "large fanout writer open")).type, "document.sync.response");
+    sendEnvelope(reader, "document.open", { documentId: "large-fanout-doc" }, host.sessionId);
+    assert.equal((await nextMessage(reader, "large fanout reader open")).type, "document.sync.response");
+
+    const queued = [];
+    const waiters = [];
+    reader.on("message", (raw) => {
+      const event = JSON.parse(raw.toString());
+      const waiter = waiters.shift();
+      if (waiter) waiter(event);
+      else queued.push(event);
+    });
+    const receive = () => queued.length
+      ? Promise.resolve(queued.shift())
+      : new Promise((resolve) => waiters.push(resolve));
+
+    const content = "fanout large shared text ".repeat(5000);
+    source.getText().insert(0, content);
+    const bytes = Buffer.from(source.encodeState());
+    assert.ok(bytes.byteLength > 64 * 1024);
+    const chunkSize = 48 * 1024;
+    const transferId = "5e9d8b90-4b3f-4d7b-9e9f-4f8f5e2c7a13";
+    sendEnvelope(writer, "document.transfer.start", {
+      documentId: "large-fanout-doc", transferId, totalBytes: bytes.byteLength,
+      chunkSize, sha256: createHash("sha256").update(bytes).digest("hex")
+    }, host.sessionId);
+    for (let offset = 0, chunkIndex = 0; offset < bytes.byteLength; offset += chunkSize, chunkIndex += 1) {
+      sendEnvelope(writer, "document.transfer.chunk", {
+        documentId: "large-fanout-doc", transferId, chunkIndex,
+        dataBase64: bytes.subarray(offset, Math.min(offset + chunkSize, bytes.byteLength)).toString("base64")
+      }, host.sessionId);
+    }
+    sendEnvelope(writer, "document.transfer.complete", {
+      documentId: "large-fanout-doc", transferId
+    }, host.sessionId);
+
+    const start = await receive();
+    assert.equal(start.type, "document.transfer.start");
+    assembler.start(start.payload);
+    let complete;
+    while (true) {
+      const event = await receive();
+      if (event.type === "document.transfer.chunk") {
+        assembler.addChunk(event.payload);
+        continue;
+      }
+      complete = event;
+      break;
+    }
+    assert.equal(complete.type, "document.transfer.complete");
+    const update = assembler.complete(complete.payload);
+    const replica = createSharedDocument();
+    try {
+      replica.applySnapshot(update);
+      assert.equal(replica.getText().toString(), content);
+    } finally {
+      replica.destroy();
+    }
+    writer.close();
+    reader.close();
+  } finally {
+    assembler.close();
+    source.destroy();
+    await env.close();
+  }
+});
