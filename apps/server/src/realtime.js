@@ -193,6 +193,17 @@ export function attachRealtime(server, {
     return result;
   }
 
+  function allowTransferOperation(socket, kind) {
+    const now = Date.now();
+    if (!socket.transferRate || now - socket.transferRate.startedAt >= 60_000) {
+      socket.transferRate = { startedAt: now, starts: 0, chunks: 0, controls: 0 };
+    }
+    const rate = socket.transferRate;
+    if (kind === "start") return ++rate.starts <= 8;
+    if (kind === "chunk") return ++rate.chunks <= 400;
+    return ++rate.controls <= 32;
+  }
+
   function sendProtocolError(socket, sessionId, code, message) {
     safeSend(socket, createEnvelope({
       type: "protocol.error",
@@ -310,6 +321,10 @@ export function attachRealtime(server, {
     }
 
     if (type === "document.transfer.start") {
+      if (!allowTransferOperation(socket, "start")) {
+        sendProtocolError(socket, socket.sessionId, "RATE_LIMITED", "Too many document transfers; retry later.");
+        return;
+      }
       if (participant.role === "viewer") {
         sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.");
         return;
@@ -319,6 +334,10 @@ export function attachRealtime(server, {
     }
 
     if (type === "document.transfer.chunk") {
+      if (!allowTransferOperation(socket, "chunk")) {
+        sendProtocolError(socket, socket.sessionId, "RATE_LIMITED", "Too many document chunks; retry later.");
+        return;
+      }
       if (participant.role === "viewer") {
         sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.");
         return;
@@ -328,11 +347,19 @@ export function attachRealtime(server, {
     }
 
     if (type === "document.transfer.abort") {
+      if (!allowTransferOperation(socket, "control")) {
+        sendProtocolError(socket, socket.sessionId, "RATE_LIMITED", "Too many transfer control messages; retry later.");
+        return;
+      }
       socket.transferAssembler.abort(payload);
       return;
     }
 
     if (type === "document.transfer.complete") {
+      if (!allowTransferOperation(socket, "control")) {
+        sendProtocolError(socket, socket.sessionId, "RATE_LIMITED", "Too many transfer control messages; retry later.");
+        return;
+      }
       if (participant.role === "viewer") {
         sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.");
         return;
