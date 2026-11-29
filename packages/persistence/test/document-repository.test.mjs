@@ -84,3 +84,26 @@ test("Postgres journal rolls back if a document is not initialized", async () =>
   }), /not been initialized/);
   assert.ok(calls.includes("ROLLBACK"));
 });
+
+test("Postgres journal rejects an update ID collision with different bytes", async () => {
+  const calls = [];
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql.includes("SELECT document_id FROM collaboration_documents")) {
+        return { rows: [{ document_id: "doc" }] };
+      }
+      if (sql.includes("SELECT update_data FROM collaboration_document_updates")) {
+        return { rows: [{ update_data: Buffer.from([1, 2]) }] };
+      }
+      return { rows: [] };
+    },
+    release() {}
+  };
+  const repository = new PostgresDocumentRepository({ async connect() { return client; } });
+  await assert.rejects(repository.appendUpdate({
+    sessionId: "session-a", documentId: "doc", updateId: "same-id", update: new Uint8Array([1, 3])
+  }), /different payload/);
+  assert.ok(calls.includes("ROLLBACK"));
+  assert.ok(!calls.some((sql) => sql.includes("INSERT INTO collaboration_document_updates")));
+});
