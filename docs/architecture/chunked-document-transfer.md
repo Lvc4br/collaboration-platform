@@ -1,6 +1,6 @@
 # Chunked document transfer
 
-Status: bounded transfer/reassembly primitive implemented; WebSocket routing and editor SDK integration remain subsequent work.
+Status: bounded transfer primitive and server WebSocket receive/relay integration implemented; editor SDK integration and large initial snapshot synchronization remain subsequent work.
 
 ## Why
 
@@ -29,7 +29,7 @@ Chunks may arrive out of order. Identical duplicates are idempotent; conflicting
 - Checksum failure, abort, timeout, and socket close release reserved memory.
 - No resume across reconnects in v1; sender restarts with a new transfer ID.
 
-The assembler is deliberately independent of WebSocket and Yjs. The gateway must enforce document subscription and editor role on every transfer operation, reject client-originated server sync messages, rate-limit starts/chunks, apply backpressure, and cap outbound queues before transport integration.
+The assembler remains transport-independent. The WebSocket gateway now requires an authenticated socket and an already-open document for every transfer event, rejects viewer writes, verifies complete payloads before Yjs application, persists before broadcasting, and releases reservations on abort, document close, timeout, or disconnect. Outbound update broadcasts use the same bounded chunk contract and a 1 MiB buffered-data ceiling; a client that cannot drain within five seconds is closed with code 1013. The journal accepts a single transfer update up to 16 MiB.
 
 ## Next integration
 
