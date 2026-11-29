@@ -62,3 +62,31 @@ test("createEnvelope rejects malformed document messages", () => {
     payload: { documentId: "doc-1", updateBase64: "!", clientSequence: 1 }
   }), /Invalid payload/);
 });
+
+
+test("chunked document transfer lifecycle messages accept bounded payloads", () => {
+  const transferId = "123e4567-e89b-42d3-a456-426614174000";
+  const cases = [
+    ["document.transfer.start", { documentId: "doc-1", transferId, totalBytes: 1024, chunkSize: 48 * 1024, sha256: "a".repeat(64) }],
+    ["document.transfer.chunk", { documentId: "doc-1", transferId, chunkIndex: 0, dataBase64: Buffer.alloc(48 * 1024).toString("base64") }],
+    ["document.transfer.complete", { documentId: "doc-1", transferId }],
+    ["document.transfer.abort", { documentId: "doc-1", transferId }]
+  ];
+  for (const [type, payload] of cases) assert.equal(validateEnvelope(envelope(type, payload)).valid, true, type);
+});
+
+test("chunked transfer protocol rejects oversized or malformed declarations", () => {
+  const transferId = "123e4567-e89b-42d3-a456-426614174000";
+  assert.equal(validateEnvelope(envelope("document.transfer.start", {
+    documentId: "doc-1", transferId, totalBytes: 16 * 1024 * 1024 + 1, chunkSize: 1024, sha256: "a".repeat(64)
+  })).valid, false);
+  assert.equal(validateEnvelope(envelope("document.transfer.start", {
+    documentId: "doc-1", transferId: "not-a-uuid", totalBytes: 1024, chunkSize: 1024, sha256: "a".repeat(64)
+  })).valid, false);
+  assert.equal(validateEnvelope(envelope("document.transfer.chunk", {
+    documentId: "doc-1", transferId, chunkIndex: -1, dataBase64: "AQ=="
+  })).valid, false);
+  assert.equal(validateEnvelope(envelope("document.transfer.chunk", {
+    documentId: "doc-1", transferId, chunkIndex: 0, dataBase64: Buffer.alloc(48 * 1024 + 1).toString("base64")
+  })).valid, false);
+});

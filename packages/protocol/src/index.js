@@ -2,6 +2,8 @@ export const PROTOCOL_VERSION = 1;
 
 export const MAX_DOCUMENT_UPDATE_BYTES = 64 * 1024;
 export const MAX_STATE_VECTOR_BYTES = 64 * 1024;
+export const MAX_DOCUMENT_TRANSFER_BYTES = 16 * 1024 * 1024;
+export const MAX_DOCUMENT_TRANSFER_CHUNK_BYTES = 48 * 1024;
 export const MAX_DOCUMENT_PATH_LENGTH = 2048;
 
 export const MESSAGE_TYPES = Object.freeze([
@@ -15,6 +17,10 @@ export const MESSAGE_TYPES = Object.freeze([
   "document.update",
   "document.awareness",
   "document.close",
+  "document.transfer.start",
+  "document.transfer.chunk",
+  "document.transfer.complete",
+  "document.transfer.abort",
   "permission.changed",
   "protocol.error"
 ]);
@@ -45,6 +51,8 @@ const isBase64WithinLimit = (value, maxBytes) => {
 };
 
 const isDocumentRef = (p) => isRecord(p) && isSafeIdentifier(p.documentId);
+const isTransferId = (value) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+const isSha256 = (value) => typeof value === "string" && /^[a-f0-9]{64}$/i.test(value);
 
 const payloadValidators = {
   "session.join": (p) =>
@@ -91,6 +99,17 @@ const payloadValidators = {
         Number.isInteger(p.state.activeLine) && p.state.activeLine >= 0 &&
         Number.isInteger(p.state.activeCharacter) && p.state.activeCharacter >= 0)),
   "document.close": isDocumentRef,
+  "document.transfer.start": (p) =>
+    isDocumentRef(p) && isTransferId(p.transferId) &&
+    Number.isSafeInteger(p.totalBytes) && p.totalBytes > 0 && p.totalBytes <= MAX_DOCUMENT_TRANSFER_BYTES &&
+    Number.isSafeInteger(p.chunkSize) && p.chunkSize > 0 && p.chunkSize <= MAX_DOCUMENT_TRANSFER_CHUNK_BYTES &&
+    isSha256(p.sha256),
+  "document.transfer.chunk": (p) =>
+    isDocumentRef(p) && isTransferId(p.transferId) &&
+    Number.isSafeInteger(p.chunkIndex) && p.chunkIndex >= 0 &&
+    isBase64WithinLimit(p.dataBase64, MAX_DOCUMENT_TRANSFER_CHUNK_BYTES),
+  "document.transfer.complete": (p) => isDocumentRef(p) && isTransferId(p.transferId),
+  "document.transfer.abort": (p) => isDocumentRef(p) && isTransferId(p.transferId),
   "permission.changed": (p) =>
     isRecord(p) &&
     isNonEmptyString(p.participantId, 128) &&
