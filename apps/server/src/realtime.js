@@ -194,6 +194,7 @@ export function attachRealtime(server, {
           const entry = {
             shared,
             subscribers: new Set(),
+            awareness: new Map(),
             writeQueue: Promise.resolve(),
             updatesSinceSnapshot: updates.length >= SNAPSHOT_COMPACT_UPDATE_THRESHOLD ||
               replayBytes >= SNAPSHOT_COMPACT_BYTES_THRESHOLD ? 0 : updates.length,
@@ -213,12 +214,26 @@ export function attachRealtime(server, {
     return loading;
   }
 
+  function removeDocumentAwareness(entry, sessionId, documentId, participantId) {
+    const stillSubscribed = [...entry.subscribers].some(
+      (peer) => peer.participantId === participantId && peer.readyState === WebSocket.OPEN
+    );
+    if (stillSubscribed || !entry.awareness.delete(participantId)) return;
+    broadcastDocument(entry, createEnvelope({
+      type: "document.awareness.remove",
+      sessionId,
+      senderId: "server",
+      payload: { documentId, participantId }
+    }));
+  }
+
   function closeSocketDocuments(socket) {
     socket.transferAssembler?.close();
     for (const documentId of socket.documentIds ?? []) {
       const entry = documents.get(documentKey(socket.sessionId, documentId));
       if (!entry) continue;
       entry.subscribers.delete(socket);
+      removeDocumentAwareness(entry, socket.sessionId, documentId, socket.participantId);
     }
     socket.documentIds?.clear();
   }
@@ -280,6 +295,15 @@ export function attachRealtime(server, {
           sessionId: socket.sessionId,
           senderId: "server",
           payload: { documentId, stateVectorBase64: encode(vector), updateBase64: encode(state) }
+        }));
+      }
+      for (const [participantId, state] of entry.awareness) {
+        if (participantId === socket.participantId) continue;
+        safeSend(socket, createEnvelope({
+          type: "document.awareness",
+          sessionId: socket.sessionId,
+          senderId: participantId,
+          payload: { documentId, state }
         }));
       }
       return;
@@ -455,7 +479,13 @@ export function attachRealtime(server, {
       return;
     }
 
+    if (type === "document.awareness.remove") {
+      sendProtocolError(socket, socket.sessionId, "INVALID_AWARENESS_OPERATION", "Clients cannot remove another participant awareness state.");
+      return;
+    }
+
     if (type === "document.awareness") {
+      entry.awareness.set(participant.id, payload.state);
       broadcastDocument(entry, createEnvelope({
         type: "document.awareness",
         sessionId: socket.sessionId,
@@ -467,6 +497,7 @@ export function attachRealtime(server, {
 
     if (type === "document.close") {
       entry.subscribers.delete(socket);
+      removeDocumentAwareness(entry, socket.sessionId, documentId, participant.id);
       socket.transferAssembler.abortDocument(documentId);
       socket.documentIds.delete(documentId);
     }
