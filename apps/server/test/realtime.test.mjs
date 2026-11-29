@@ -235,6 +235,24 @@ test("document updates are replayed after the realtime gateway restarts", { time
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
     assert.equal(persisted.length, 1, "update must be committed before the gateway shuts down");
+
+    const compactedState = createSharedDocument();
+    try {
+      for (const record of persisted) compactedState.applyUpdate(record.update);
+      const compacted = await documentRepository.compactDocument({
+        sessionId: host.sessionId,
+        documentId: "restart-doc",
+        snapshot: compactedState.encodeState(),
+        throughSequence: persisted.at(-1).sequence
+      });
+      assert.equal(compacted.removedUpdates, 1);
+      assert.deepEqual(await documentRepository.getUpdates({
+        sessionId: host.sessionId,
+        documentId: "restart-doc"
+      }), []);
+    } finally {
+      compactedState.destroy();
+    }
   } finally {
     await env.close();
   }
@@ -266,7 +284,9 @@ test("failed durable append is not broadcast to document subscribers", { timeout
   const backing = new InMemoryDocumentRepository();
   const documentRepository = {
     ensureDocument: (input) => backing.ensureDocument(input),
+    getDocumentSnapshot: (input) => backing.getDocumentSnapshot(input),
     getUpdates: (input) => backing.getUpdates(input),
+    compactDocument: (input) => backing.compactDocument(input),
     appendUpdate: async () => { throw new Error("database unavailable"); }
   };
   const env = await setup({ documentRepository });
