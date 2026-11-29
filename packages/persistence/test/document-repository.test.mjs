@@ -36,13 +36,13 @@ test("in-memory journal rejects reuse of an update ID with different bytes", asy
   assert.deepEqual([...updates[0].update], [1, 2]);
 });
 
-test("in-memory document journal rejects invalid keys and oversized updates", async () => {
+test("in-memory document journal rejects invalid keys and updates above 16 MiB", async () => {
   const repository = new InMemoryDocumentRepository();
   await assert.rejects(repository.ensureDocument({ sessionId: "s", documentId: "../secret" }), /safe identifier/);
   await repository.ensureDocument({ sessionId: "s", documentId: "doc" });
   await assert.rejects(repository.appendUpdate({
-    sessionId: "s", documentId: "doc", updateId: "u1", update: new Uint8Array(65537)
-  }), /between 1 byte and 64 KiB/);
+    sessionId: "s", documentId: "doc", updateId: "u1", update: new Uint8Array(16 * 1024 * 1024 + 1)
+  }), /between 1 byte and 16 MiB/);
 });
 
 test("Postgres journal uses a transaction and stores binary updates idempotently", async () => {
@@ -179,4 +179,19 @@ test("in-memory journal rejects stale writers and preserves later updates during
     sessionId: "session-a", documentId: "doc", updateId: "first", update: new Uint8Array([9]),
     expectedSequence: 2
   }), /different payload/);
+});
+
+
+test("in-memory document journal accepts a validated large transfer update", async () => {
+  const repository = new InMemoryDocumentRepository();
+  await repository.ensureDocument({ sessionId: "session-a", documentId: "large-doc" });
+  const update = new Uint8Array(128 * 1024).fill(7);
+  const stored = await repository.appendUpdate({
+    sessionId: "session-a", documentId: "large-doc", updateId: "large-transfer", update,
+    expectedSequence: 0
+  });
+  assert.deepEqual(stored, { stored: true, duplicate: false, sequence: 1 });
+  const [record] = await repository.getUpdates({ sessionId: "session-a", documentId: "large-doc" });
+  assert.equal(record.update.byteLength, update.byteLength);
+  assert.deepEqual(record.update, update);
 });
