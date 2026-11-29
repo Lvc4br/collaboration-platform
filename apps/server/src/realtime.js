@@ -250,7 +250,8 @@ export function attachRealtime(server, {
           sessionId: socket.sessionId,
           documentId,
           updateId,
-          update
+          update,
+          expectedSequence: entry.lastSequence
         });
         entry.shared.applyUpdate(update, socket);
         if (stored.stored) {
