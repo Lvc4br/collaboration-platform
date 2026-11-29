@@ -25,6 +25,7 @@ test("self-host secrets are generated randomly and excluded from source/build co
   const initializer = await readFile(new URL("../scripts/init-selfhost-secrets.mjs", import.meta.url), "utf8");
   const gitignore = await readFile(new URL("../.gitignore", import.meta.url), "utf8");
   const dockerignore = await readFile(new URL("../.dockerignore", import.meta.url), "utf8");
+  const gitignore = await readFile(new URL("../.gitignore", import.meta.url), "utf8");
   assert.match(initializer, /randomBytes\(32\)/);
   assert.match(initializer, /chmod\(directory, 0o700\)/);
   assert.equal([...initializer.matchAll(/mode: 0o444/g)].length, 2);
@@ -32,6 +33,8 @@ test("self-host secrets are generated randomly and excluded from source/build co
   assert.match(initializer, /chmod\(databaseUrlPath, 0o444\)/);
   assert.match(gitignore, /\/secrets\//);
   assert.match(dockerignore, /secrets/);
+  assert.match(gitignore, /\/backups\//);
+  assert.match(dockerignore, /backups/);
 });
 
 test("self-host backup and restore commands use custom format and require destructive restore acknowledgements", async () => {
