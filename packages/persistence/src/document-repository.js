@@ -260,10 +260,14 @@ export class InMemoryDocumentRepository {
     }
     document.snapshot = new Uint8Array(snapshot);
     document.snapshotSequence = throughSequence;
+    let removedUpdates = 0;
     for (const [updateId, item] of document.journal) {
-      if (item.sequence <= throughSequence) document.journal.delete(updateId);
+      if (item.sequence <= throughSequence) {
+        document.journal.delete(updateId);
+        removedUpdates += 1;
+      }
     }
-    return { compacted: true, removedUpdates: [...document.journal.values()].filter((item) => item.sequence <= throughSequence).length, sequence: throughSequence };
+    return { compacted: true, removedUpdates, sequence: throughSequence };
   }
 
   async deleteDocument({ sessionId, documentId }) {
