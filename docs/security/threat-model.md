@@ -32,6 +32,7 @@
 - WebSocket authentication before session-room admission; credentials stay out of URLs.
 - Runtime schema validation, frame-size limits, 16 MiB transfer ceiling, 48 KiB chunks, SHA-256 verification, timeout cleanup, and transfer rate limits.
 - Per-address HTTP API rate limits with bounded in-memory bucket cardinality and Retry-After responses.
+- Per-connection presence/document event limits and a bounded pending-message queue; document transfers have separate start/chunk/control limits.
 - Document subscription checks and subscriber-scoped broadcasts.
 - Durable update journal, optimistic sequence checks, snapshot compaction, and idempotency receipts.
 - Active WebSocket grants are revalidated on inbound messages and heartbeat; revoked tokens/participants are disconnected.
