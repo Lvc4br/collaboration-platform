@@ -6,6 +6,7 @@ const { DocumentTransferReceiver } = require("./document-transfer");
 
 const TOKEN_KEY = "collaborationPlatform.accessToken";
 const SESSION_KEY = "collaborationPlatform.session";
+const WORKSPACE_SYNC_CONSENT_KEY = "collaborationPlatform.workspaceSyncConsent";
 
 function serverUrl() {
   return vscode.workspace.getConfiguration("collaborationPlatform").get("serverUrl", "http://127.0.0.1:4317").replace(/\/$/, "");
@@ -278,8 +279,31 @@ function activate(context) {
     setConnectionState("offline");
   }
 
-  function startRealtime(session, token) {
+  function enableDocumentSync(session) {
+    if (documentSync) return;
+    documentSync = new DocumentSyncManager({
+      vscode, session,
+      sendMessage: (type, payload) => realtime?.sendMessage(type, payload) ?? false,
+      sendDocumentUpdate: (documentId, update, sequence) =>
+        realtime?.sendDocumentUpdate(documentId, update, sequence) ?? Promise.resolve(false),
+      output
+    });
+    documentSync.start();
+    if (connectionState === "connected") documentSync.openAll();
+  }
+
+  async function startRealtime(session, token) {
     stopRealtime();
+    let consent = context.globalState.get(WORKSPACE_SYNC_CONSENT_KEY);
+    if (!consent || consent.sessionId !== session.sessionId) {
+      const choice = await vscode.window.showWarningMessage(
+        "Share text from files opened inside this workspace with participants in this collaboration session?",
+        { modal: true },
+        "Share workspace files"
+      );
+      consent = { sessionId: session.sessionId, enabled: choice === "Share workspace files" };
+      await context.globalState.update(WORKSPACE_SYNC_CONSENT_KEY, consent);
+    }
     realtime = new RealtimeConnection({
       session, token,
       onState: (state) => {
@@ -291,14 +315,7 @@ function activate(context) {
       onDocumentTransfer: (transfer) => documentSync?.handleTransfer(transfer),
       onTransferError: (error) => output.appendLine("Realtime document error: " + error.message)
     });
-    documentSync = new DocumentSyncManager({
-      vscode, session,
-      sendMessage: (type, payload) => realtime?.sendMessage(type, payload) ?? false,
-      sendDocumentUpdate: (documentId, update, sequence) =>
-        realtime?.sendDocumentUpdate(documentId, update, sequence) ?? Promise.resolve(false),
-      output
-    });
-    documentSync.start();
+    if (consent.enabled) enableDocumentSync(session);
     realtime.start();
   }
 
@@ -325,7 +342,7 @@ function activate(context) {
       displayName: name
     };
     await context.globalState.update(SESSION_KEY, session);
-    startRealtime(session, result.accessToken);
+    await startRealtime(session, result.accessToken);
     refresh();
   }
 
@@ -383,6 +400,7 @@ function activate(context) {
         stopRealtime();
         await context.secrets.delete(TOKEN_KEY);
         await context.globalState.update(SESSION_KEY, undefined);
+        await context.globalState.update(WORKSPACE_SYNC_CONSENT_KEY, undefined);
         refresh();
         void vscode.window.showInformationMessage("You left the session.");
       } catch (error) {
@@ -406,7 +424,7 @@ function activate(context) {
   void (async () => {
     const session = context.globalState.get(SESSION_KEY);
     const token = await context.secrets.get(TOKEN_KEY);
-    if (session && token) startRealtime(session, token);
+    if (session && token) await startRealtime(session, token);
   })();
 }
 
