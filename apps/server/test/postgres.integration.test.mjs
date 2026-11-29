@@ -87,6 +87,13 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     assert.deepEqual([...restored.snapshot], [...snapshot]);
     assert.equal(restored.sequence, replay[0].sequence);
     assert.deepEqual(await documents.getUpdates({ sessionId, documentId: "workspace-main" }), []);
+    assert.deepEqual(await documents.appendUpdate({
+      sessionId, documentId: "workspace-main", updateId: "update-1", update
+    }), { stored: false, duplicate: true, sequence: replay[0].sequence });
+    await assert.rejects(documents.appendUpdate({
+      sessionId, documentId: "workspace-main", updateId: "update-1",
+      update: Uint8Array.from([8, 8, 8]), expectedSequence: replay[0].sequence
+    }), /different payload/);
 
     const nextUpdate = Uint8Array.from([5, 6]);
     await assert.rejects(documents.appendUpdate({
