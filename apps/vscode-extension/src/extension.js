@@ -1,5 +1,7 @@
 const vscode = require("vscode");
 const WebSocket = require("ws");
+const { createHash, randomUUID } = require("node:crypto");
+const { DocumentSyncManager } = require("./document-sync");
 const { DocumentTransferReceiver } = require("./document-transfer");
 
 const TOKEN_KEY = "collaborationPlatform.accessToken";
@@ -20,14 +22,16 @@ async function api(path, options = {}) {
 }
 
 class RealtimeConnection {
-  constructor({ session, token, onState, onParticipants, onDocumentTransfer, onTransferError }) {
+  constructor({ session, token, onState, onParticipants, onDocumentMessage, onDocumentTransfer, onTransferError }) {
     this.session = session;
     this.token = token;
     this.onState = onState;
     this.onParticipants = onParticipants;
+    this.onDocumentMessage = onDocumentMessage;
     this.onDocumentTransfer = onDocumentTransfer;
     this.onTransferError = onTransferError;
     this.transferReceiver = new DocumentTransferReceiver();
+    this.sendQueue = Promise.resolve();
     this.socket = null;
     this.stopped = false;
     this.retry = 0;
@@ -104,11 +108,17 @@ class RealtimeConnection {
       } else if (event.type === "document.transfer.complete") {
         try {
           const transfer = this.transferReceiver.complete(event.payload);
-          this.onDocumentTransfer?.(transfer);
+          const result = this.onDocumentTransfer?.(transfer);
+          result?.catch?.((error) => this.onTransferError?.(error));
         } catch (error) { this.onTransferError?.(error); }
       } else if (event.type === "document.transfer.abort") {
         try { this.transferReceiver.abort(event.payload); }
         catch (error) { this.onTransferError?.(error); }
+      } else if (event.type.startsWith("document.") || event.type === "protocol.error") {
+        try {
+          const result = this.onDocumentMessage?.(event);
+          result?.catch?.((error) => this.onTransferError?.(error));
+        } catch (error) { this.onTransferError?.(error); }
       }
     });
     socket.on("error", () => {});
@@ -122,6 +132,57 @@ class RealtimeConnection {
     });
   }
 
+  createMessage(type, payload) {
+    return { protocolVersion: 1, messageId: randomUUID(), sessionId: this.session.sessionId,
+      senderId: this.session.participantId, sentAt: new Date().toISOString(), type, payload };
+  }
+
+  sendMessage(type, payload) {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN || this.socket.bufferedAmount > 2 * 1024 * 1024) return false;
+    this.socket.send(JSON.stringify(this.createMessage(type, payload)));
+    return true;
+  }
+
+  sendMessageAsync(type, payload) {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN || this.socket.bufferedAmount > 2 * 1024 * 1024) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(false), 5000);
+      this.socket.send(JSON.stringify(this.createMessage(type, payload)), (error) => {
+        clearTimeout(timer);
+        resolve(!error && this.socket?.readyState === WebSocket.OPEN);
+      });
+    });
+  }
+
+  sendDocumentUpdate(documentId, update, clientSequence) {
+    const operation = this.sendQueue.then(() => this.sendDocumentUpdateInternal(documentId, update, clientSequence));
+    this.sendQueue = operation.catch(() => false);
+    return operation;
+  }
+
+  async sendDocumentUpdateInternal(documentId, update, clientSequence) {
+    const bytes = Buffer.from(update);
+    if (bytes.byteLength < 1 || bytes.byteLength > 16 * 1024 * 1024) return false;
+    if (bytes.byteLength <= 64 * 1024) {
+      return this.sendMessageAsync("document.update", { documentId, updateBase64: bytes.toString("base64"), clientSequence });
+    }
+    const transferId = randomUUID();
+    const chunkSize = 48 * 1024;
+    const started = await this.sendMessageAsync("document.transfer.start", {
+      documentId, transferId, totalBytes: bytes.byteLength, chunkSize,
+      sha256: createHash("sha256").update(bytes).digest("hex")
+    });
+    if (!started) return false;
+    const totalChunks = Math.ceil(bytes.byteLength / chunkSize);
+    for (let index = 0; index < totalChunks; index += 1) {
+      const chunk = bytes.subarray(index * chunkSize, (index + 1) * chunkSize);
+      const sent = await this.sendMessageAsync("document.transfer.chunk", {
+        documentId, transferId, chunkIndex: index, dataBase64: chunk.toString("base64")
+      });
+      if (!sent) return false;
+    }
+    return this.sendMessageAsync("document.transfer.complete", { documentId, transferId });
+  }
   publishParticipants() { this.onParticipants([...this.participants.values()]); }
 
   stop() {
@@ -185,6 +246,7 @@ function activate(context) {
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
   const output = vscode.window.createOutputChannel("Collaboration Platform");
   let realtime = null;
+  let documentSync = null;
   let connectionState = "offline";
 
   const refresh = () => {
@@ -206,6 +268,8 @@ function activate(context) {
   }
 
   function stopRealtime() {
+    if (documentSync) documentSync.stop();
+    documentSync = null;
     if (realtime) realtime.stop();
     realtime = null;
     participants.setParticipants([]);
@@ -216,15 +280,23 @@ function activate(context) {
     stopRealtime();
     realtime = new RealtimeConnection({
       session, token,
-      onState: setConnectionState,
-      onParticipants: (items) => participants.setParticipants(items),
-      onDocumentTransfer: (transfer) => {
-        const sizeKb = (transfer.bytes.byteLength / 1024).toFixed(1);
-        const kind = transfer.syncStateVectorBase64 ? "document sync" : "document update";
-        output.appendLine(`Received ${kind} for ${transfer.documentId}: ${sizeKb} KiB (verified SHA-256).`);
+      onState: (state) => {
+        setConnectionState(state);
+        if (state === "connected") documentSync?.openAll();
       },
-      onTransferError: (error) => output.appendLine(`Transfer rejected: ${error.message}`)
+      onParticipants: (items) => participants.setParticipants(items),
+      onDocumentMessage: (event) => documentSync?.handleMessage(event),
+      onDocumentTransfer: (transfer) => documentSync?.handleTransfer(transfer),
+      onTransferError: (error) => output.appendLine("Realtime document error: " + error.message)
     });
+    documentSync = new DocumentSyncManager({
+      vscode, session,
+      sendMessage: (type, payload) => realtime?.sendMessage(type, payload) ?? false,
+      sendDocumentUpdate: (documentId, update, sequence) =>
+        realtime?.sendDocumentUpdate(documentId, update, sequence) ?? Promise.resolve(false),
+      output
+    });
+    documentSync.start();
     realtime.start();
   }
 
