@@ -39,6 +39,12 @@ jobs:
         run: npm install
       - name: Validate repository foundation
         run: npm run validate
+      - name: Initialize deployment test secrets
+        run: npm run selfhost:init
+      - name: Validate Docker Compose configuration
+        run: docker compose config --quiet
+      - name: Build production container image
+        run: docker build --tag collaboration-platform:ci .
       - name: Run tests
         run: npm test
       - name: Validate VS Code extension
