@@ -90,3 +90,16 @@ test("chunked transfer protocol rejects oversized or malformed declarations", ()
     documentId: "doc-1", transferId, chunkIndex: 0, dataBase64: Buffer.alloc(48 * 1024 + 1).toString("base64")
   })).valid, false);
 });
+
+
+test("chunked sync start optionally carries a bounded server state vector", () => {
+  const transferId = "123e4567-e89b-42d3-a456-426614174000";
+  assert.equal(validateEnvelope(envelope("document.transfer.start", {
+    documentId: "doc-1", transferId, totalBytes: 100000, chunkSize: 48 * 1024,
+    sha256: "a".repeat(64), syncStateVectorBase64: "AQ=="
+  })).valid, true);
+  assert.equal(validateEnvelope(envelope("document.transfer.start", {
+    documentId: "doc-1", transferId, totalBytes: 100000, chunkSize: 48 * 1024,
+    sha256: "a".repeat(64), syncStateVectorBase64: "not base64"
+  })).valid, false);
+});
