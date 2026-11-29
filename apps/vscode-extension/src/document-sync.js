@@ -75,7 +75,6 @@ class DocumentSyncManager {
         path: entry.path
       }) === true;
     }
-    this.sendAwarenessForVisibleDocuments();
   }
 
   openDocument(document, deferSend = false) {
@@ -118,8 +117,8 @@ class DocumentSyncManager {
     };
 
     ydoc.on("update", (update, origin) => {
-      if (origin !== LOCAL_ORIGIN) return;
-      this.queueLocalUpdate(entry, update);
+      if (origin === LOCAL_ORIGIN) this.queueLocalUpdate(entry, update);
+      else if (origin === REMOTE_ORIGIN) this.renderAwareness(entry);
     });
     text.observe((event) => {
       if (event.transaction.origin === REMOTE_ORIGIN && entry.initialized && !entry.initialSyncing) {
@@ -225,16 +224,10 @@ class DocumentSyncManager {
     const editor = event.textEditor;
     if (!editor?.document) return;
     const entry = this.byUri.get(editor.document.uri.toString());
-    if (!entry || !entry.openSent) return;
+    if (!entry || !entry.openSent || !entry.synced) return;
     const selection = event.selections?.[0] ?? editor.selection;
     if (!selection) return;
-    entry.pendingAwareness = {
-      cursor: { line: selection.active.line, character: selection.active.character },
-      selection: {
-        anchorLine: selection.anchor.line, anchorCharacter: selection.anchor.character,
-        activeLine: selection.active.line, activeCharacter: selection.active.character
-      }
-    };
+    entry.pendingAwareness = this.createAwarenessState(entry, selection);
     if (entry.awarenessTimer) return;
     entry.awarenessTimer = setTimeout(() => {
       entry.awarenessTimer = null;
@@ -244,9 +237,66 @@ class DocumentSyncManager {
     }, 50);
   }
 
-  sendAwarenessForVisibleDocuments() {
-    for (const editor of this.vscode.window?.visibleTextEditors ?? []) {
-      this.handleLocalSelection({ textEditor: editor, selections: editor.selections });
+  normalizedIndexAt(entry, position) {
+    const lines = normalizeText(entry.document.getText()).split("\n");
+    const line = Math.min(Math.max(position.line, 0), Math.max(0, lines.length - 1));
+    const character = Math.min(Math.max(position.character, 0), lines[line].length);
+    let index = character;
+    for (let current = 0; current < line; current += 1) index += lines[current].length + 1;
+    return Math.min(index, entry.text.length);
+  }
+
+  encodeRelativePosition(entry, position) {
+    const relative = Y.createRelativePositionFromTypeIndex(
+      entry.text,
+      this.normalizedIndexAt(entry, position)
+    );
+    return Buffer.from(Y.encodeRelativePosition(relative)).toString("base64");
+  }
+
+  createAwarenessState(entry, selection) {
+    return {
+      cursor: { line: selection.active.line, character: selection.active.character },
+      selection: {
+        anchorLine: selection.anchor.line, anchorCharacter: selection.anchor.character,
+        activeLine: selection.active.line, activeCharacter: selection.active.character
+      },
+      relative: {
+        cursor: this.encodeRelativePosition(entry, selection.active),
+        anchor: this.encodeRelativePosition(entry, selection.anchor),
+        active: this.encodeRelativePosition(entry, selection.active)
+      }
+    };
+  }
+
+  sendAwarenessForEntry(entry) {
+    const editor = this.vscode.window?.visibleTextEditors?.find(
+      (item) => item.document.uri.toString() === entry.uriKey
+    );
+    const selection = editor?.selections?.[0] ?? editor?.selection;
+    if (!selection || !entry.openSent || !entry.synced) return;
+    this.sendMessage("document.awareness", {
+      documentId: entry.documentId,
+      state: this.createAwarenessState(entry, selection)
+    });
+  }
+
+  resolveRelativePosition(entry, encoded) {
+    if (typeof encoded !== "string") return null;
+    try {
+      const relative = Y.decodeRelativePosition(Buffer.from(encoded, "base64"));
+      const absolute = Y.createAbsolutePositionFromRelativePosition(relative, entry.ydoc);
+      if (!absolute || absolute.type !== entry.text) return null;
+      const text = entry.text.toString();
+      const index = Math.min(Math.max(absolute.index, 0), text.length);
+      const prefix = text.slice(0, index);
+      const line = prefix.split("\n").length - 1;
+      const character = index - (prefix.lastIndexOf("\n") + 1);
+      const extraCarriageReturns = entry.document.eol === this.vscode.EndOfLine.CRLF
+        ? (prefix.match(/\n/g) ?? []).length : 0;
+      return entry.document.positionAt(index + extraCarriageReturns);
+    } catch {
+      return null;
     }
   }
 
@@ -282,13 +332,23 @@ class DocumentSyncManager {
         return new this.vscode.Position(safeLine, Math.min(Math.max(0, character), maxCharacter));
       };
       const ranges = [];
-      if (state.selection) {
+      const relativeAnchor = state.relative
+        ? this.resolveRelativePosition(entry, state.relative.anchor) : null;
+      const relativeActive = state.relative
+        ? this.resolveRelativePosition(entry, state.relative.active) : null;
+      const relativeCursor = state.relative
+        ? this.resolveRelativePosition(entry, state.relative.cursor) : null;
+      if (relativeAnchor && relativeActive) {
+        ranges.push(new this.vscode.Range(relativeAnchor, relativeActive));
+      } else if (state.selection) {
         ranges.push(new this.vscode.Range(
           toPosition(state.selection.anchorLine, state.selection.anchorCharacter),
           toPosition(state.selection.activeLine, state.selection.activeCharacter)
         ));
       }
-      if (state.cursor) {
+      if (relativeCursor) {
+        ranges.push(new this.vscode.Range(relativeCursor, relativeCursor));
+      } else if (state.cursor) {
         const cursor = toPosition(state.cursor.line, state.cursor.character);
         ranges.push(new this.vscode.Range(cursor, cursor));
       }
@@ -385,6 +445,7 @@ class DocumentSyncManager {
       }
     }
     entry.synced = true;
+    this.sendAwarenessForEntry(entry);
     await this.flushPending(entry);
   }
 
