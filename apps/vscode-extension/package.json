@@ -22,7 +22,9 @@
   "activationEvents": [
     "onView:collaborationPlatform.sessions",
     "onCommand:collaborationPlatform.startSession",
-    "onCommand:collaborationPlatform.joinSession"
+    "onCommand:collaborationPlatform.joinSession",
+    "onCommand:collaborationPlatform.enableWorkspaceSync",
+    "onCommand:collaborationPlatform.disableWorkspaceSync"
   ],
   "contributes": {
     "viewsContainers": {
@@ -72,6 +74,16 @@
         "command": "collaborationPlatform.leaveSession",
         "title": "Collaboration: Leave Session",
         "icon": "$(sign-out)"
+      },
+      {
+        "command": "collaborationPlatform.enableWorkspaceSync",
+        "title": "Collaboration: Share Workspace Files",
+        "icon": "$(file-code)"
+      },
+      {
+        "command": "collaborationPlatform.disableWorkspaceSync",
+        "title": "Collaboration: Stop Sharing Workspace Files",
+        "icon": "$(lock)"
       }
     ],
     "menus": {
@@ -93,6 +105,16 @@
         },
         {
           "command": "collaborationPlatform.leaveSession",
+          "when": "view == collaborationPlatform.sessions",
+          "group": "navigation"
+        },
+        {
+          "command": "collaborationPlatform.enableWorkspaceSync",
+          "when": "view == collaborationPlatform.sessions",
+          "group": "navigation"
+        },
+        {
+          "command": "collaborationPlatform.disableWorkspaceSync",
           "when": "view == collaborationPlatform.sessions",
           "group": "navigation"
         }
