@@ -375,6 +375,7 @@ export function attachRealtime(server, {
             sessionId: socket.sessionId,
             documentId,
             transferId: payload.transferId,
+            update: transferredUpdate,
             snapshot,
             expectedSequence: entry.lastSequence
           });
