@@ -414,6 +414,7 @@ test("encodes Yjs relative cursor anchors and keeps remote cursors attached thro
     type: "document.update",
     payload: { documentId: entry.documentId, updateBase64: Buffer.from(incremental).toString("base64") }
   });
+  await entry.applyQueue;
   const after = env.editor.decorations.get(decoration).at(-1);
   assert.equal(entry.text.toString(), "Xhello world");
   assert.equal(after.start.character, 7);
