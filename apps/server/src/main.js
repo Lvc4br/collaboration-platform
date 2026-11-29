@@ -50,8 +50,7 @@ async function start() {
     });
     await pool.query("SELECT 1");
     await runMigrations(pool);
-    // Both repositories share the same pool and database: document/session foreign keys
-    // must never point across separate persistence backends.
+    // Both repositories share the same pool and database because document rows reference sessions.
     repository = new PostgresSessionRepository(pool);
     documentRepository = new PostgresDocumentRepository(pool);
   } else {
@@ -70,13 +69,14 @@ async function start() {
       resolve();
     });
   });
-  process.stdout.write(\`Collaboration Platform server listening on http://\${host}:\${port} (storage: \${storageMode})\n\`);
+  process.stdout.write("Collaboration Platform server listening on http://" + host +
+    ":" + port + " (storage: " + storageMode + ")\\n");
 }
 
 async function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
-  process.stdout.write(\`Received \${signal}; shutting down.\n\`);
+  process.stdout.write("Received " + signal + "; shutting down.\\n");
   realtime?.close();
   if (server?.listening) {
     await new Promise((resolve) => server.close(resolve));
@@ -88,7 +88,7 @@ process.once("SIGINT", () => void shutdown("SIGINT").then(() => process.exit(0))
 process.once("SIGTERM", () => void shutdown("SIGTERM").then(() => process.exit(0)));
 
 start().catch(async (error) => {
-  process.stderr.write(\`Server startup failed: \${error.message}\n\`);
+  process.stderr.write("Server startup failed: " + error.message + "\\n");
   await pool?.end().catch(() => {});
   process.exitCode = 1;
 });
