@@ -1,35 +1,45 @@
 # @collaboration-platform/server
 
-Initial local-only HTTP API for session lifecycle experiments.
+Pre-alpha local collaboration API and realtime presence transport.
 
 ## Run
 
 From the repository root:
 
 ```bash
+npm install
 npm run start --workspace @collaboration-platform/server
 ```
 
 The server binds to `127.0.0.1:4317` by default. Set `PORT` to change the port.
 
-## Endpoints
+## HTTP endpoints
 
 - `GET /health`
 - `POST /v1/sessions` — JSON: `{ "displayName": "Host" }`
 - `POST /v1/sessions/:id/join` — JSON: `{ "displayName": "Guest", "inviteToken": "..." }`
-- `GET /v1/sessions/:id` — requires `Authorization: Bearer <accessToken>`
-- `PATCH /v1/sessions/:id/participants/:participantId` — owner token; JSON role `editor` or `viewer`
+- `GET /v1/sessions/:id` — bearer access token required
+- `PATCH /v1/sessions/:id/participants/:participantId` — owner token; role `editor` or `viewer`
 - `DELETE /v1/sessions/:id/participants/me` — leave session
 
-## Persistence boundary
+## WebSocket endpoint
 
-The server accepts a repository implementation through `createCollaborationServer({ repository })`. It defaults to in-memory storage. A PostgreSQL adapter and initial migration are available in `@collaboration-platform/persistence`, but the default bootstrap does not connect to PostgreSQL yet.
+Connect to `ws://127.0.0.1:4317/v1/realtime` after creating or joining a session. Send the access token in the HTTP Upgrade `Authorization: Bearer <token>` header. Do not put tokens in query strings.
 
-## Explicit limitations
+The server authenticates the token, derives the participant and session identity, and sends an initial `session.snapshot`. Other participants' online/offline transitions are broadcast as `session.join` and `session.leave` envelopes. Presence is in-memory, single-process, and not durable.
 
-This is a development prototype, not a production service:
-- Default state is in memory and disappears on restart.
-- There is no user account system, durable storage in the default bootstrap, TLS termination, distributed rate limiting, or audit persistence.
-- Invitations are bearer secrets; do not publish them.
+The initial transport has an 8 KiB frame limit, rejects binary frames, and uses ping/pong heartbeats. The VS Code extension manages connection status and bounded reconnect.
+
+## Persistence
+
+The default local entry point uses in-memory storage. A PostgreSQL adapter/schema exists; bootstrap and migration wiring is tracked in a separate pull request and must be reviewed before use.
+
+## Limitations and safety
+
+This is not a production service:
+- No collaborative document synchronization, Yjs, remote cursors, or selections.
+- No account system, refresh tokens, distributed rate limiting, or durable audit log.
+- Existing WebSocket connections are not yet actively invalidated on token revocation.
+- Realtime fan-out is in-process only and does not work across multiple server instances.
+- No terminal, filesystem, debugger, or remote execution endpoint exists.
 - Bind is loopback-only. Do not expose this server to a network or deploy it publicly.
-- No WebSocket, CRDT sync, terminal, filesystem, or remote execution endpoint exists.

@@ -1,88 +1,56 @@
-# Realtime Transport Design — Proposal
+# Realtime Transport Design
 
-Status: proposed design; implementation is tracked in the realtime milestone.
+Status: first authenticated WebSocket presence slice implemented on `feat/realtime-presence-websocket`. Document synchronization remains proposed and out of scope.
 
-## Goals
+## Implemented transport
 
-1. Authenticate every realtime connection with the existing session access token.
-2. Scope every connection and event to exactly one authorized session.
-3. Broadcast presence changes without exposing bearer tokens.
-4. Validate event names and payloads at the server boundary.
-5. Support multiple extension clients connected to one server process.
-6. Define heartbeat, disconnect cleanup, message limits, and reconnect semantics before document sync.
+- WebSocket endpoint: `/v1/realtime`.
+- Bearer token is sent in the HTTP Upgrade `Authorization` header, never in the URL.
+- Server hashes the supplied token and resolves the session/participant through the repository.
+- The server rejects invalid, revoked, inactive, or missing participant credentials before upgrading.
+- Connections are assigned to an in-process room based on the authenticated session identity.
+- A connection receives a `session.snapshot` with online participants.
+- First connection for a participant broadcasts `session.join`.
+- Last connection for a participant broadcasts `session.leave`.
+- Multiple connections for the same participant are reference-counted.
+- Server sends WebSocket ping frames and terminates peers that fail heartbeat checks.
+- Message payload size is limited to 8 KiB and binary frames are rejected.
 
-## First transport slice
-
-Use a WebSocket endpoint on the existing local server. The initial version is a single-process transport; it is not a horizontally scalable relay.
-
-The extension will connect only after it has created or joined a session and has a session access token in SecretStorage. Credentials must not be placed in query strings, URLs, logs, or telemetry. Prefer an authorization header during the WebSocket upgrade where supported by the chosen client implementation.
-
-## Proposed event envelope
-
-All server/client events carry:
-- `protocolVersion`: explicit version identifier.
-- `type`: allowlisted event type.
-- `eventId`: unique event identifier for diagnostics/deduplication.
-- `sessionId`: the target session.
-- `sentAt`: server/client timestamp with documented semantics.
-- `payload`: type-specific validated object.
-
-Never trust a client-supplied `participantId` as identity. The server derives participant identity from the authenticated access token.
-
-## Initial event types
-
-Client to server:
-- `presence:heartbeat`
-- `presence:update` (display metadata only; no privilege changes)
-- `session:sync-request` (metadata snapshot request)
+## Implemented event types
 
 Server to client:
-- `session:snapshot`
-- `presence:joined`
-- `presence:left`
-- `presence:updated`
-- `server:error`
+- `session.snapshot`: initial authoritative online participant snapshot.
+- `session.join`: participant became online.
+- `session.leave`: participant became offline.
+- `presence.update`: allowlisted presence state event.
 
-No document content, terminal input, filesystem data, or execution request is part of this first slice.
+Client to server:
+- `presence.update`: currently accepts `active`, `idle`, or `focused`; client identity is always derived from the authenticated socket, never from a supplied sender ID.
 
-## Authorization and validation
+## Extension behavior
 
-- Authenticate the token during connection establishment.
-- Resolve token hash to session and participant identity using the repository.
-- Reject a connection if the session/participant is missing or revoked.
-- Bind the socket to the resolved session; ignore or reject client attempts to switch session.
-- Validate every incoming message against a strict schema and allowlist.
-- Set maximum frame/message sizes and rate limits.
-- Do not broadcast access tokens, invite tokens, or other credentials.
-- Ensure one session cannot observe another session's events.
-- Close sockets when their participant leaves or their token is revoked.
+The VS Code extension:
+- Connects after session creation or join.
+- Uses the token from VS Code SecretStorage in the Upgrade Authorization header.
+- Displays connecting, connected, reconnecting, and offline status.
+- Populates the Participants view from the server snapshot and join/leave events.
+- Reconnects with exponential backoff capped at 30 seconds.
+- Restores the connection for a previously stored session after extension activation.
 
-## Presence lifecycle
+## Current boundaries and limitations
 
-- A successful authenticated connection marks the participant online.
-- Heartbeats refresh liveness.
-- A clean close or heartbeat timeout marks the participant offline.
-- Presence is ephemeral in the first iteration and rebuilt after server restart.
-- Multiple tabs/devices for one participant require connection counting before declaring offline.
+- Presence rooms are in-memory and single-process.
+- Presence is not persisted and is rebuilt after restart.
+- No Redis or multi-instance fan-out is implemented.
+- No document content, Yjs updates, cursor positions, terminal input, filesystem data, or execution requests are transported.
+- Rate limiting beyond message-size and heartbeat controls is not yet implemented.
+- Revocation of a token while a socket is already connected needs explicit active-connection invalidation in a later hardening pass.
+- Reconnect uses the existing token; account identity and refresh tokens do not exist yet.
 
-## Reconnect semantics
+## Next design steps
 
-- Client reconnect uses the same access token only while it remains valid.
-- On reconnect, server sends a fresh authoritative session/presence snapshot.
-- Client must treat the snapshot as authoritative rather than replaying stale local presence.
-- Backoff should be bounded with jitter; avoid tight reconnect loops.
-- Document synchronization and CRDT state recovery are explicitly out of scope for this slice.
-
-## Scaling boundary
-
-The first implementation uses in-process session rooms. A future multi-instance deployment will need a shared fan-out mechanism (for example Redis Pub/Sub) or a dedicated realtime gateway. Do not add Redis before a measured requirement exists.
-
-## Acceptance tests
-
-- Valid participant connects and receives a session snapshot.
-- Invalid, revoked, or cross-session credentials are rejected.
-- A join/leave event reaches only peers in the same session.
-- One participant disconnect does not mark another participant offline.
-- Oversized, malformed, unknown, and over-rate messages are rejected.
-- Socket close cleans up presence.
-- Server shutdown closes active sockets cleanly.
+1. Add server-side event rate limiting and active-token revocation handling.
+2. Add presence state updates from editor focus/idle state.
+3. Add cross-session isolation and multiple-device integration tests.
+4. Evaluate Yjs document synchronization as a separate protocol and security milestone.
+5. Add reconnect/state recovery semantics before enabling shared document edits.

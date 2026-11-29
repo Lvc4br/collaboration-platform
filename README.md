@@ -4,56 +4,30 @@
 
 An open-source collaborative development platform. The first editor adapter targets Visual Studio Code; protocol and domain packages remain editor-neutral.
 
-**Status: pre-alpha.** Session creation, invitation-based joining, leaving, role management, local HTTP API, in-memory persistence, and a first VS Code extension shell are implemented on the current feature branch. PostgreSQL integration is being developed separately. Realtime document synchronization, WebSocket presence, remote cursors, and execution capabilities are not implemented.
+**Status: pre-alpha.** Session lifecycle, local HTTP API, first VS Code extension, and authenticated WebSocket presence are implemented on this feature line. Document synchronization, remote cursors, account identity, execution capabilities, and production deployment are not implemented.
 
-## Implemented on this branch
+## Implemented foundations
 
 - `@collaboration-platform/protocol`: versioned envelopes and runtime message validation.
 - `@collaboration-platform/sessions`: session lifecycle and owner/editor/viewer authorization.
-- `@collaboration-platform/persistence`: repository contract and in-memory adapter; PostgreSQL adapter/schema exist, with bootstrap integration tracked separately.
-- `@collaboration-platform/server`: loopback-only HTTP API for creating, joining, reading, role changes, and leaving sessions.
-- `apps/vscode-extension`: Activity Bar views, session lifecycle commands, clipboard invitation, status indicator, and VS Code SecretStorage for access tokens.
+- `@collaboration-platform/persistence`: in-memory repository plus PostgreSQL schema/adapter; bootstrap integration is tracked separately.
+- `@collaboration-platform/server`: loopback HTTP API and authenticated WebSocket presence transport.
+- `apps/vscode-extension`: Activity Bar, session lifecycle commands, SecretStorage, live connection state, participant list, and reconnect.
+
+## Realtime presence currently supported
+
+- Authenticated WebSocket upgrade with bearer token in the Authorization header.
+- Server-side session/participant resolution.
+- Session-scoped online participant snapshots and join/leave events.
+- Multiple connections per participant.
+- Ping/pong heartbeat and 8 KiB frame limit.
+- VS Code participant list and bounded exponential reconnect.
+
+Presence is in-memory and single-process. This is not yet collaborative editing: document buffers, Yjs, remote cursors, and selections are not synchronized.
 
 ## Product direction
 
-- Collaborative editing, presence, cursors, and selections.
-- Session lifecycle, invitations, roles, and granular permissions.
-- Secure local execution agent for explicitly granted terminal/debugging/port capabilities.
-- Cloud, peer-to-peer, relay, and self-hosted connectivity.
-- Web dashboard and editor-independent SDK/protocol.
-- Optional communication and AI integrations.
-
-## Architecture principles
-
-1. Editor independence through versioned contracts.
-2. Secure by default: local execution is opt-in, least-privilege, auditable, and permission-gated.
-3. Modular monolith first; split services only when justified.
-4. Resilient collaboration with reconnect, conflict handling, and state recovery.
-5. P2P is opportunistic; authenticated relay/server paths remain available.
-6. No remote shell execution by default.
-
-## Repository layout
-
-```text
-apps/
-  server/                   # Local-only HTTP API
-  vscode-extension/         # First editor adapter
-  web-dashboard/            # Planned
-packages/
-  protocol/                 # Versioned message contracts
-  sessions/                 # Session lifecycle and authorization
-  persistence/              # Repository adapters
-  collaboration-engine/     # Planned realtime engine
-  permissions/              # Planned capability policy
-  sdk/                      # Planned public SDK
-services/
-  signaling/                # Planned
-  relay/                    # Planned
-infrastructure/
-docs/
-scripts/
-tests/
-```
+Collaborative editing, secure local capabilities, cloud/P2P/relay/self-hosting, web dashboard, editor-neutral SDK, and professional/enterprise features are planned. See the [roadmap](docs/roadmap/README.md).
 
 ## Getting started
 
@@ -66,30 +40,22 @@ npm test
 npm run start --workspace @collaboration-platform/server
 ```
 
-The server binds to `127.0.0.1:4317`. On this branch it uses in-memory storage by default; state is lost when the process restarts. Do not expose the prototype server publicly.
+The local server binds to `127.0.0.1:4317` and uses in-memory persistence by default. Open `apps/vscode-extension` in VS Code and press `F5` to launch an Extension Development Host. Start the server, then create or join a session from the Collaboration Activity Bar.
 
-### Run the VS Code extension
+Do not expose the prototype server publicly or use it with sensitive production workspaces.
 
-Open `apps/vscode-extension` in VS Code and press `F5` to launch an Extension Development Host. Start the server from the repository root, then use the Collaboration Activity Bar view or Command Palette.
+## Documentation
 
-The extension currently creates, joins, and leaves sessions. It does not synchronize editor buffers yet.
+- [Architecture overview](docs/architecture/overview.md)
+- [Realtime transport](docs/architecture/realtime-design.md)
+- [Implementation log](docs/status/implementation-log.md)
+- [Visual identity](docs/design/visual-identity.md)
+- [Threat model](docs/security/threat-model.md)
+- [Roadmap](docs/roadmap/README.md)
 
 ## Development workflow
 
-- Work on feature branches; do not commit directly to `main`.
-- Use Conventional Commits.
-- Keep pull requests focused and include tests and documentation.
-- Never commit credentials, tokens, private keys, user data, or real session recordings.
-- Security-sensitive changes require threat-model review.
-
-## Project records
-
-- [Architecture overview](docs/architecture/overview.md)
-- [Current implementation status](docs/status/implementation-log.md)
-- [Realtime transport design](docs/architecture/realtime-design.md)
-- [VS Code visual identity](docs/design/visual-identity.md)
-- [Roadmap](docs/roadmap/README.md)
-- [Threat model](docs/security/threat-model.md)
+Use feature branches, Conventional Commits, focused pull requests, tests, and security review. Never commit credentials, tokens, private keys, or user data.
 
 ## License
 
