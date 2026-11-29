@@ -45,7 +45,7 @@ async function start() {
     if (!databaseUrl) {
       throw new Error("DATABASE_URL or DATABASE_URL_FILE is required when PostgreSQL persistence is enabled.");
     }
-    if (!/^postgres(?:ql)?:\\/\\//i.test(databaseUrl)) {
+    if (!databaseUrl.startsWith("postgres://") && !databaseUrl.startsWith("postgresql://")) {
       throw new Error("PostgreSQL connection URL must use the postgres:// or postgresql:// scheme.");
     }
     pool = new Pool({
