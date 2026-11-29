@@ -4,13 +4,14 @@
 
 An open-source, real-time collaborative development platform for code editors. The initial implementation targets Visual Studio Code while keeping the collaboration protocol and core domain independent from any specific editor.
 
-**Status:** pre-alpha. The versioned protocol, session domain, and local-only HTTP session API are implemented. There is no production authentication, durable persistence, realtime document synchronization, or remote execution.
+**Status:** pre-alpha. The versioned protocol, session domain, local-only HTTP API, and persistence adapters are implemented. The default server still uses in-memory storage; PostgreSQL is not yet selected by the bootstrap.
 
 ## Implemented foundations
 
 - `@collaboration-platform/protocol`: versioned envelopes and runtime message validation.
 - `@collaboration-platform/sessions`: immutable session lifecycle and owner/editor/viewer authorization.
-- `@collaboration-platform/server`: loopback-only HTTP API with bearer-token session access and invitation flow.
+- `@collaboration-platform/persistence`: repository contract, in-memory adapter, PostgreSQL adapter, and initial relational migration.
+- `@collaboration-platform/server`: loopback-only HTTP API using an injectable repository.
 
 ## Product direction
 
@@ -34,12 +35,13 @@ An open-source, real-time collaborative development platform for code editors. T
 
 ```text
 apps/
-  server/                   # Implemented: local-only HTTP session API
+  server/                   # Local-only HTTP session API
   vscode-extension/
   web-dashboard/
 packages/
-  protocol/                 # Implemented: versioned message envelope and validation
-  sessions/                 # Implemented: session lifecycle and role authorization
+  protocol/                 # Versioned message envelope and validation
+  sessions/                 # Session lifecycle and authorization
+  persistence/              # Repository contract and database adapters
   collaboration-engine/
   permissions/
   sdk/
@@ -70,7 +72,7 @@ npm test
 npm run start --workspace @collaboration-platform/server
 ```
 
-The local API binds to `127.0.0.1:4317`. Read [the server guide](apps/server/README.md) before using it. It is not safe to expose publicly.
+The local API binds to `127.0.0.1:4317`. It uses in-memory storage by default. Read [the server guide](apps/server/README.md) and [persistence guide](packages/persistence/README.md). Do not expose the prototype publicly.
 
 ## Development workflow
 
@@ -82,7 +84,7 @@ The local API binds to `127.0.0.1:4317`. Read [the server guide](apps/server/REA
 
 ## Current milestone
 
-**M1 — Session protocol, domain, and local API foundation.** Next: persistent storage, hardened authentication, WebSocket transport, and realtime sync.
+**M1 — Session protocol, API, and persistence boundary.** Next: PostgreSQL bootstrap integration, WebSocket transport, and realtime sync.
 
 See [the roadmap](docs/roadmap/README.md).
 

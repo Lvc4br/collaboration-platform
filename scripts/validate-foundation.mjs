@@ -5,18 +5,19 @@ const required = [
   "docs/architecture/overview.md", "docs/roadmap/README.md",
   "packages/protocol/src/index.js", "packages/protocol/src/index.d.ts",
   "packages/sessions/src/index.js", "packages/sessions/src/index.d.ts",
+  "packages/persistence/src/index.js",
+  "packages/persistence/src/postgres-session-repository.js",
+  "packages/persistence/migrations/001_initial.sql",
   "apps/server/src/index.js", "apps/server/src/main.js"
 ];
 
-for (const file of required) {
-  await access(new URL(`../${file}`, import.meta.url));
-}
+for (const file of required) await access(new URL(`../${file}`, import.meta.url));
 
 const root = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
 if (root.license !== "Apache-2.0") throw new Error("Expected Apache-2.0 license");
 if (!root.workspaces?.includes("packages/*")) throw new Error("npm workspaces are not configured");
 
-for (const name of ["protocol", "sessions"]) {
+for (const name of ["protocol", "sessions", "persistence"]) {
   const pkg = JSON.parse(await readFile(new URL(`../packages/${name}/package.json`, import.meta.url), "utf8"));
   if (!pkg.name.startsWith("@collaboration-platform/")) throw new Error(`Invalid package namespace: ${pkg.name}`);
 }
@@ -24,4 +25,5 @@ for (const name of ["protocol", "sessions"]) {
 const serverPackage = JSON.parse(await readFile(new URL("../apps/server/package.json", import.meta.url), "utf8"));
 if (serverPackage.name !== "@collaboration-platform/server") throw new Error("Server workspace metadata is invalid");
 
-console.log(`Foundation validation passed (${required.length} required files and 3 workspaces).`);
+console.log(`Foundation validation passed (${required.length} required files and 4 workspaces).`);
+}

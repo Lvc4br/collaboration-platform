@@ -8,16 +8,17 @@ This roadmap is directional. Milestones must be decomposed into reviewed issues 
 - [x] Security and contribution policies.
 - [x] Minimal CI validation.
 
-## M1 — Session protocol and API
+## M1 — Session protocol, API, and persistence
 - [x] Versioned message envelope and runtime validation.
 - [x] Session lifecycle domain operations.
 - [x] Owner/editor/viewer authorization rules.
-- [x] Unit tests for validation and role boundaries.
 - [x] Local-only HTTP session API.
-- [x] Bearer-token session access and invitation flow.
-- [x] API tests for access control and invitation validation.
-- [ ] Durable persistence and token revocation.
-- [ ] Hardened authentication and rate limiting.
+- [x] Repository contract and in-memory adapter.
+- [x] PostgreSQL relational schema and transactional adapter.
+- [x] Persistence adapter tests for token revocation and access control.
+- [ ] PostgreSQL driver/bootstrap integration and migration runner.
+- [ ] Durable integration tests against PostgreSQL.
+- [ ] Hardened account authentication and rate limiting.
 - [ ] WebSocket transport, presence fan-out, and CRDT synchronization.
 - [ ] Reconnect and state recovery tests.
 

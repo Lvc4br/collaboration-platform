@@ -21,13 +21,15 @@ The server binds to `127.0.0.1:4317` by default. Set `PORT` to change the port.
 - `PATCH /v1/sessions/:id/participants/:participantId` — owner token; JSON role `editor` or `viewer`
 - `DELETE /v1/sessions/:id/participants/me` — leave session
 
-Session creation returns the owner access token and invitation token once. Treat both as secrets.
+## Persistence boundary
+
+The server accepts a repository implementation through `createCollaborationServer({ repository })`. It defaults to in-memory storage. A PostgreSQL adapter and initial migration are available in `@collaboration-platform/persistence`, but the default bootstrap does not connect to PostgreSQL yet.
 
 ## Explicit limitations
 
 This is a development prototype, not a production service:
-- State and tokens are held in memory and disappear on restart.
-- There is no user account system, durable storage, TLS termination, distributed rate limiting, or audit persistence.
+- Default state is in memory and disappears on restart.
+- There is no user account system, durable storage in the default bootstrap, TLS termination, distributed rate limiting, or audit persistence.
 - Invitations are bearer secrets; do not publish them.
 - Bind is loopback-only. Do not expose this server to a network or deploy it publicly.
 - No WebSocket, CRDT sync, terminal, filesystem, or remote execution endpoint exists.
