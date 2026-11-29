@@ -2,7 +2,7 @@
 
 Last updated: 2026-11-29
 
-This file records the current feature-line state. The project is pre-alpha; implementation does not imply production readiness.
+This file records the current feature-line state. The current collaborative editing work is in draft PRs #14–#25 and is not merged into `main`. The project remains pre-alpha; passing CI does not imply production readiness.
 
 ## Repository and governance
 - Public repository: `Lvc4br/collaboration-platform`.
@@ -16,47 +16,58 @@ This file records the current feature-line state. The project is pre-alpha; impl
 - Owner/editor/viewer roles.
 - Random bearer credentials; persistence stores token hashes.
 - HTTP JSON body limited to 8 KiB.
-- Local entry point binds to `127.0.0.1`.
+- Development entry point binds to `127.0.0.1`.
+- PostgreSQL is selectable through `COLLABORATION_STORAGE=postgres`; production mode requires PostgreSQL and runs migrations at startup.
+
+## Persistence and document durability
+- In-memory and PostgreSQL session/document repositories.
+- PostgreSQL migrations and runtime bootstrap.
+- Session-scoped Yjs document journal with optimistic sequence checks.
+- Durable snapshot compaction, idempotency receipts, and replay after gateway restart.
+- Large inbound updates are stored as merged snapshots before the live replica is changed or subscribers are notified.
+
+## Realtime transport
+- WebSocket endpoint `/v1/realtime`.
+- Authentication from bearer token in Upgrade Authorization header.
+- Token hash resolved server-side to session and participant.
+- Session-scoped in-memory rooms and multiple connections per participant.
+- Initial online participant snapshot, join/leave fan-out, and ping/pong heartbeat.
+- Document subscriptions, role checks, state-vector synchronization, and subscriber-only update fan-out.
+- Large initial sync, incremental sync, and inbound updates use bounded 48 KiB chunks, 16 MiB transfer ceilings, SHA-256 validation, timeouts, per-connection rate limits, and awaited outbound sends.
+- Presence/awareness and document state remain single-process; distributed fan-out is not implemented.
 
 ## VS Code extension
 - Activity Bar container, Sessions and Participants views.
 - Start/join/leave/refresh/settings commands.
 - Invitation copied to clipboard.
 - Access token stored with VS Code SecretStorage.
-- Initial cyan/blue/violet SVG identity.
-- Live status and participant view wired to realtime transport on this feature branch.
-
-## Realtime presence
-- WebSocket endpoint `/v1/realtime`.
-- Authentication from bearer token in Upgrade Authorization header.
-- Token hash resolved server-side to session and participant.
-- Session-scoped in-memory rooms.
-- Initial online participant snapshot.
-- Join/leave fan-out.
-- Multiple connections per participant counted before marking offline.
-- Ping/pong heartbeat and 8 KiB maximum message size.
-- Extension reconnects with capped exponential backoff.
-
-## Persistence
-The repository contains in-memory and PostgreSQL adapters/schema. PostgreSQL bootstrap/migration integration is tracked in a separate PR; do not describe it as merged into main until reviewed and merged. Real PostgreSQL integration tests remain necessary.
+- Live status, participant view, and capped exponential reconnect.
+- Explicit workspace-sharing consent before file content is sent.
+- Workspace-relative document identities; common secret files/directories, binary content, and files outside the workspace are excluded.
+- Yjs text synchronization for local and remote edits, large updates, viewer read-only behavior, and pending local update reconciliation on reconnect.
+- Cursor and first-selection awareness with participant-colored decorations and Yjs relative anchors.
 
 ## Not implemented
-- Collaborative document synchronization / Yjs.
-- Remote cursors and selections.
 - Active WebSocket invalidation on token revocation.
-- Event rate limiting and account identity.
-- Terminal, filesystem, debugging, or port-forwarding sharing.
-- Cloud hosting, relay, P2P, self-hosted deployment.
-- Production-ready VSIX publishing.
+- Full account identity, organizations, SSO, and audit export.
+- General event rate limiting beyond transfer operations.
+- Terminal, filesystem execution, debugging, or port-forwarding sharing.
+- Multi-instance pub/sub, distributed awareness, and horizontal scaling.
+- Cloud hosting, relay, P2P, production deployment automation.
+- Production-ready VSIX publishing and marketplace release.
 
 ## Safe-use rules
-- Keep the prototype server bound to loopback.
-- Do not expose it to untrusted networks or use it with sensitive production workspaces.
+- Keep development server bound to loopback.
+- Do not expose the pre-alpha service to untrusted networks or use it with sensitive production workspaces.
 - Treat invitations and access tokens as secrets.
+- Workspace sharing is opt-in, but review the files in the workspace before granting consent.
 - No remote execution feature exists. Future execution requires explicit local consent, scoped permissions, audit, revocation, and threat-model review.
 - Green CI means the checked tests passed; it is not a security certification.
 
 ## Related pull requests
-- PR #1: PostgreSQL bootstrap and migration integration.
-- PR #2: VS Code extension, initial identity, docs, and HTTP session integration.
-- PR #3: realtime WebSocket presence and VS Code presence UI (this feature line).
+- PR #14: PostgreSQL runtime bootstrap.
+- PR #15: Yjs snapshot compaction and durable receipts.
+- PR #16–#17: bounded chunk transfer protocol.
+- PR #18–#19: realtime chunked transfer integration and large-document synchronization.
+- PR #20–#21: VS Code transfer receiver and Yjs workspace text synchronization.
+- PR #23–#25: cursor/selection awareness and Yjs relative cursor anchors.
