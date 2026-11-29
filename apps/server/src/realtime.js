@@ -199,7 +199,8 @@ export function attachRealtime(server, {
               replayBytes >= SNAPSHOT_COMPACT_BYTES_THRESHOLD ? 0 : updates.length,
             bytesSinceSnapshot: updates.length >= SNAPSHOT_COMPACT_UPDATE_THRESHOLD ||
               replayBytes >= SNAPSHOT_COMPACT_BYTES_THRESHOLD ? 0 : replayBytes,
-            lastSequence: latestSequence
+            lastSequence: latestSequence,
+            awareness: new Map()
           };
           documents.set(key, entry);
           return entry;
@@ -219,6 +220,15 @@ export function attachRealtime(server, {
       const entry = documents.get(documentKey(socket.sessionId, documentId));
       if (!entry) continue;
       entry.subscribers.delete(socket);
+      const stillSubscribed = [...entry.subscribers].some((peer) => peer.participantId === socket.participantId);
+      if (!stillSubscribed && entry.awareness.delete(socket.participantId)) {
+        broadcastDocument(entry, createEnvelope({
+          type: "document.awareness",
+          sessionId: socket.sessionId,
+          senderId: socket.participantId,
+          payload: { documentId, state: { active: false } }
+        }));
+      }
     }
     socket.documentIds?.clear();
   }
@@ -456,11 +466,16 @@ export function attachRealtime(server, {
     }
 
     if (type === "document.awareness") {
+      if (payload.state.active === false) entry.awareness.delete(participant.id);
+      else entry.awareness.set(participant.id, {
+        state: payload.state,
+        displayName: participant.displayName
+      });
       broadcastDocument(entry, createEnvelope({
         type: "document.awareness",
         sessionId: socket.sessionId,
         senderId: participant.id,
-        payload
+        payload: { ...payload, displayName: participant.displayName }
       }), socket);
       return;
     }
@@ -469,6 +484,15 @@ export function attachRealtime(server, {
       entry.subscribers.delete(socket);
       socket.transferAssembler.abortDocument(documentId);
       socket.documentIds.delete(documentId);
+      const stillSubscribed = [...entry.subscribers].some((peer) => peer.participantId === participant.id);
+      if (!stillSubscribed && entry.awareness.delete(participant.id)) {
+        broadcastDocument(entry, createEnvelope({
+          type: "document.awareness",
+          sessionId: socket.sessionId,
+          senderId: participant.id,
+          payload: { documentId, state: { active: false }, displayName: participant.displayName }
+        }));
+      }
     }
   }
   function handleConnection(socket, identity, session) {
