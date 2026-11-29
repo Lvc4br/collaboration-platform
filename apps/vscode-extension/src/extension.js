@@ -143,13 +143,13 @@ class RealtimeConnection {
     return true;
   }
 
-  sendMessageAsync(type, payload) {
-    if (!this.socket || this.socket.readyState !== WebSocket.OPEN || this.socket.bufferedAmount > 2 * 1024 * 1024) return Promise.resolve(false);
+  sendMessageAsync(type, payload, socket = this.socket) {
+    if (!socket || socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 2 * 1024 * 1024) return Promise.resolve(false);
     return new Promise((resolve) => {
       const timer = setTimeout(() => resolve(false), 5000);
-      this.socket.send(JSON.stringify(this.createMessage(type, payload)), (error) => {
+      socket.send(JSON.stringify(this.createMessage(type, payload)), (error) => {
         clearTimeout(timer);
-        resolve(!error && this.socket?.readyState === WebSocket.OPEN);
+        resolve(!error && socket.readyState === WebSocket.OPEN);
       });
     });
   }
@@ -161,27 +161,29 @@ class RealtimeConnection {
   }
 
   async sendDocumentUpdateInternal(documentId, update, clientSequence) {
+    const socket = this.socket;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
     const bytes = Buffer.from(update);
     if (bytes.byteLength < 1 || bytes.byteLength > 16 * 1024 * 1024) return false;
     if (bytes.byteLength <= 64 * 1024) {
-      return this.sendMessageAsync("document.update", { documentId, updateBase64: bytes.toString("base64"), clientSequence });
+      return this.sendMessageAsync("document.update", { documentId, updateBase64: bytes.toString("base64"), clientSequence }, socket);
     }
     const transferId = randomUUID();
     const chunkSize = 48 * 1024;
     const started = await this.sendMessageAsync("document.transfer.start", {
       documentId, transferId, totalBytes: bytes.byteLength, chunkSize,
       sha256: createHash("sha256").update(bytes).digest("hex")
-    });
+    }, socket);
     if (!started) return false;
     const totalChunks = Math.ceil(bytes.byteLength / chunkSize);
     for (let index = 0; index < totalChunks; index += 1) {
       const chunk = bytes.subarray(index * chunkSize, (index + 1) * chunkSize);
       const sent = await this.sendMessageAsync("document.transfer.chunk", {
         documentId, transferId, chunkIndex: index, dataBase64: chunk.toString("base64")
-      });
+      }, socket);
       if (!sent) return false;
     }
-    return this.sendMessageAsync("document.transfer.complete", { documentId, transferId });
+    return this.sendMessageAsync("document.transfer.complete", { documentId, transferId }, socket);
   }
   publishParticipants() { this.onParticipants([...this.participants.values()]); }
 
