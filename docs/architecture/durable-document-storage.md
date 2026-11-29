@@ -6,11 +6,13 @@ The persistence package stores immutable binary Yjs updates in a session-scoped 
 
 ## PostgreSQL schema
 
-Migration `002_document_journal.sql` adds:
+Migrations `002_document_journal.sql` and `003_document_snapshots.sql` add:
 
 - `collaboration_documents`: document identity scoped by session.
 - `collaboration_document_updates`: immutable binary Yjs updates, idempotent by `update_id`.
-- A replay index ordered by creation timestamp and update ID.
+- A monotonic per-document journal sequence.
+- A binary Yjs snapshot and the sequence represented by that snapshot.
+- An index supporting ordered journal replay by sequence.
 - Foreign keys that cascade document data when its session is deleted.
 
 ## Repository contract
@@ -18,11 +20,13 @@ Migration `002_document_journal.sql` adds:
 `PostgresDocumentRepository` and `InMemoryDocumentRepository` expose:
 
 - `ensureDocument({ sessionId, documentId })`
-- `appendUpdate({ sessionId, documentId, updateId, update })`
+- `getDocumentSnapshot({ sessionId, documentId })`
+- `appendUpdate({ sessionId, documentId, updateId, update, expectedSequence })`
 - `getUpdates({ sessionId, documentId })`
+- `compactDocument({ sessionId, documentId, snapshot, throughSequence })`
 - `deleteDocument({ sessionId, documentId })`
 
-Appending locks the document row, checks the idempotency key and enforces journal limits in a transaction. A repeated update ID is accepted only when its binary payload is byte-for-byte identical; conflicting reuse fails closed. The update payload is binary and limited to 64 KiB.
+Appending locks the document row, verifies the caller's expected sequence, checks the idempotency key and enforces journal limits in a transaction. A stale replica is rejected instead of being allowed to overwrite or compact state it has not observed. Compaction locks the same row, requires its sequence to match the latest committed update, stores the snapshot and deletes only journal rows at or below that sequence in one transaction. A repeated update ID is accepted only when its binary payload is byte-for-byte identical; conflicting reuse fails closed. The update payload is binary and limited to 64 KiB.
 
 ## Realtime integration
 
@@ -30,15 +34,16 @@ Appending locks the document row, checks the idempotency key and enforces journa
 
 The gateway now:
 
-1. Initializes a document record and replays its stored Yjs updates before returning the initial synchronization response.
+1. Initializes a document record, restores its snapshot, then replays only the updates remaining in the journal before returning the initial synchronization response.
 2. Coalesces concurrent first-open requests for the same session/document into one load operation.
-3. Serializes writes per in-memory document replica.
+3. Serializes writes per in-memory document replica and supplies an optimistic sequence to reject stale writers.
 4. Validates an incoming update against a temporary Yjs replica before persistence.
 5. Derives a stable storage idempotency key from the authenticated participant ID and envelope `messageId`.
 6. Persists the update before applying it to the live replica and broadcasting it.
 7. Fails closed: storage errors produce `protocol.error`, leave the live replica unchanged, and do not broadcast the update.
 8. Sends document updates and awareness only to sockets subscribed to that specific document.
-9. Keeps a document replica available after its last subscriber disconnects; the replica is destroyed only when the gateway shuts down.
+9. Compacts automatically after 500 updates or 1 MiB of journal payload, whichever comes first.
+10. Keeps a document replica available after its last subscriber disconnects; the replica is destroyed only when the gateway shuts down.
 
 A document is therefore recoverable after a gateway restart as long as the injected repository itself survives that restart. The repository is the source of truth; the in-memory Yjs instance is only a cache.
 
@@ -68,21 +73,20 @@ Local in-memory mode remains intentionally non-durable and is suitable only for 
 
 ## Safety limits
 
-- 64 KiB maximum per update.
+- 64 KiB maximum per update and 16 MiB maximum stored snapshot.
 - 10,000 updates per document.
 - 16 MiB total journal bytes per document.
 - 64 loaded documents per session in one gateway process.
 - Safe document/update identifiers only.
 - Session-scoped composite keys and foreign keys.
 
-When a journal limit is reached, writes fail with an explicit compaction-required error. No automatic deletion or truncation is performed. Loaded document replicas currently remain cached until gateway shutdown; the per-session loaded-document limit bounds this cache, but a future lifecycle/eviction policy is still required.
+The gateway automatically creates snapshots after 500 journal entries or 1 MiB of appended update payload. Snapshot replacement and deletion of represented journal rows are atomic. The sequence guard rejects stale replicas and prevents a compaction from deleting updates that were committed after the snapshot's known state. If a journal limit is reached before compaction can complete, writes fail closed; no automatic truncation is performed. Loaded document replicas currently remain cached until gateway shutdown; the per-session loaded-document limit bounds this cache, but a future lifecycle/eviction policy is still required.
 
 ## Remaining limitations
 
-- No snapshot/compaction mechanism yet; documents eventually hit journal quotas or sync payload limits.
-- Replay currently reads the complete update journal.
+- Snapshot compaction bounds journal replay and retained update rows; snapshot and sync responses are still subject to transport-size limits.
 - CI now provisions PostgreSQL 16 and exercises migrations, journal replay, idempotency conflicts, and session-delete cascades when the integration database URL is present.
-- PostgreSQL integration tests against a real database are still required; current persistence tests use an in-memory adapter and deterministic Pool stubs.
+- PostgreSQL snapshot/compaction tests are wired into the PostgreSQL 16 CI service but have not yet been observed passing on this stacked branch.
 - Multi-instance fan-out and cross-instance document coordination are not implemented.
 - Active permission changes are not yet propagated to already-connected sockets.
 - Filesystem writes, workspace path authorization, and editor-specific file lifecycle remain outside this milestone.
