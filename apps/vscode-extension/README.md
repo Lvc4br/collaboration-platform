@@ -13,6 +13,8 @@ The first VS Code extension for the Collaboration Platform.
 - Live online participant snapshot and join/leave updates.
 - Connection status: connecting, connected, reconnecting, offline.
 - Bounded exponential reconnect.
+- Bounded chunked document-transfer receiver with SHA-256 verification and timeout cleanup.
+- Large sync transfer metadata is preserved and transfer completion is reported in the Collaboration Platform Output channel.
 - Configurable server URL and display name.
 
 ## Start the local server
@@ -35,7 +37,7 @@ The server listens on `127.0.0.1:4317` by default.
 5. Run **Collaboration: Join Session** in the second host.
 6. Observe the Participants view and connection status in both windows.
 
-The current realtime layer synchronizes presence only. It does not synchronize editor buffers, cursors, selections, terminals, or files.
+The extension can now receive and verify chunked document-transfer payloads from the server, including large initial-sync and incremental-sync responses. Completed transfers are currently reported in the Collaboration Platform Output channel; the Yjs-to-TextDocument bridge is not implemented yet. Editor buffers, cursors, selections, terminals, and file systems are not synchronized at this stage.
 
 ## Security notes
 

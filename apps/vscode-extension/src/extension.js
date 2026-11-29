@@ -1,5 +1,6 @@
 const vscode = require("vscode");
 const WebSocket = require("ws");
+const { DocumentTransferReceiver } = require("./document-transfer");
 
 const TOKEN_KEY = "collaborationPlatform.accessToken";
 const SESSION_KEY = "collaborationPlatform.session";
@@ -19,11 +20,14 @@ async function api(path, options = {}) {
 }
 
 class RealtimeConnection {
-  constructor({ session, token, onState, onParticipants }) {
+  constructor({ session, token, onState, onParticipants, onDocumentTransfer, onTransferError }) {
     this.session = session;
     this.token = token;
     this.onState = onState;
     this.onParticipants = onParticipants;
+    this.onDocumentTransfer = onDocumentTransfer;
+    this.onTransferError = onTransferError;
+    this.transferReceiver = new DocumentTransferReceiver();
     this.socket = null;
     this.stopped = false;
     this.retry = 0;
@@ -41,6 +45,8 @@ class RealtimeConnection {
 
   connect() {
     if (this.stopped) return;
+    this.transferReceiver?.close();
+    this.transferReceiver = new DocumentTransferReceiver();
     const url = new URL(serverUrl());
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     url.pathname = "/v1/realtime";
@@ -89,10 +95,25 @@ class RealtimeConnection {
           this.participants.set(event.senderId, { ...participant, state: event.payload.state });
           this.publishParticipants();
         }
+      } else if (event.type === "document.transfer.start") {
+        try { this.transferReceiver.start(event.payload); }
+        catch (error) { this.onTransferError?.(error); }
+      } else if (event.type === "document.transfer.chunk") {
+        try { this.transferReceiver.addChunk(event.payload); }
+        catch (error) { this.onTransferError?.(error); }
+      } else if (event.type === "document.transfer.complete") {
+        try {
+          const transfer = this.transferReceiver.complete(event.payload);
+          this.onDocumentTransfer?.(transfer);
+        } catch (error) { this.onTransferError?.(error); }
+      } else if (event.type === "document.transfer.abort") {
+        try { this.transferReceiver.abort(event.payload); }
+        catch (error) { this.onTransferError?.(error); }
       }
     });
     socket.on("error", () => {});
     socket.on("close", () => {
+      this.transferReceiver.close();
       if (this.stopped) return;
       this.onState("reconnecting");
       const delay = Math.min(1000 * (2 ** this.retry), 30_000);
@@ -105,6 +126,7 @@ class RealtimeConnection {
 
   stop() {
     this.stopped = true;
+    this.transferReceiver.close();
     if (this.timer) clearTimeout(this.timer);
     if (this.socket && this.socket.readyState < WebSocket.CLOSING) {
       this.socket.close(1000, "Extension session ended.");
@@ -161,6 +183,7 @@ function activate(context) {
   const sessionsView = vscode.window.createTreeView("collaborationPlatform.sessions", { treeDataProvider: sessions });
   const participantsView = vscode.window.createTreeView("collaborationPlatform.participants", { treeDataProvider: participants });
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
+  const output = vscode.window.createOutputChannel("Collaboration Platform");
   let realtime = null;
   let connectionState = "offline";
 
@@ -194,7 +217,13 @@ function activate(context) {
     realtime = new RealtimeConnection({
       session, token,
       onState: setConnectionState,
-      onParticipants: (items) => participants.setParticipants(items)
+      onParticipants: (items) => participants.setParticipants(items),
+      onDocumentTransfer: (transfer) => {
+        const sizeKb = (transfer.bytes.byteLength / 1024).toFixed(1);
+        const kind = transfer.syncStateVectorBase64 ? "document sync" : "document update";
+        output.appendLine(`Received ${kind} for ${transfer.documentId}: ${sizeKb} KiB (verified SHA-256).`);
+      },
+      onTransferError: (error) => output.appendLine(`Transfer rejected: ${error.message}`)
     });
     realtime.start();
   }
@@ -227,7 +256,7 @@ function activate(context) {
   }
 
   context.subscriptions.push(
-    sessionsView, participantsView, status,
+    sessionsView, participantsView, status, output,
     { dispose: stopRealtime },
     vscode.commands.registerCommand("collaborationPlatform.startSession", async () => {
       try {
