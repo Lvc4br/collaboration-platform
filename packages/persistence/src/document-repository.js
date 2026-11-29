@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 const MAX_UPDATE_BYTES = 64 * 1024;
 const MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024;
 const MAX_UPDATES_PER_DOCUMENT = 10_000;
@@ -41,8 +43,12 @@ function sameBytes(left, right) {
   return a.byteLength === b.byteLength && a.every((byte, index) => byte === b[index]);
 }
 
-function assertSameUpdate(existing, incoming) {
-  if (!sameBytes(existing, incoming)) {
+function hashUpdate(update, algorithm = "sha256") {
+  return createHash(algorithm).update(update).digest("hex");
+}
+
+function assertSameHash(existingHash, algorithm, incoming) {
+  if (existingHash.trim() !== hashUpdate(incoming, algorithm)) {
     throw new Error("Update ID is already in use with a different payload.");
   }
 }
@@ -119,12 +125,13 @@ export class PostgresDocumentRepository {
       if (!document.rows[0]) throw new Error("Document has not been initialized for this session.");
 
       const duplicate = await client.query(
-        `SELECT update_data, sequence FROM collaboration_document_updates
+        `SELECT payload_hash, hash_algorithm, sequence
+         FROM collaboration_document_update_receipts
          WHERE session_id = $1 AND document_id = $2 AND update_id = $3`,
         [sessionId, documentId, updateId]
       );
       if (duplicate.rows[0]) {
-        assertSameUpdate(duplicate.rows[0].update_data, update);
+        assertSameHash(duplicate.rows[0].payload_hash, duplicate.rows[0].hash_algorithm, update);
         return { stored: false, duplicate: true, sequence: Number(duplicate.rows[0].sequence) };
       }
       if (expectedSequence !== undefined &&
@@ -151,7 +158,14 @@ export class PostgresDocumentRepository {
          VALUES ($1, $2, $3, $4) RETURNING sequence`,
         [sessionId, documentId, updateId, Buffer.from(update)]
       );
-      return { stored: true, duplicate: false, sequence: Number(inserted.rows[0].sequence) };
+      const sequence = Number(inserted.rows[0].sequence);
+      await client.query(
+        `INSERT INTO collaboration_document_update_receipts
+          (session_id, document_id, update_id, payload_hash, hash_algorithm, sequence)
+         VALUES ($1, $2, $3, $4, 'sha256', $5)`,
+        [sessionId, documentId, updateId, hashUpdate(update), sequence]
+      );
+      return { stored: true, duplicate: false, sequence };
     });
   }
 
@@ -242,7 +256,10 @@ export class InMemoryDocumentRepository {
   async ensureDocument(input) {
     const key = this.#key(input.sessionId, input.documentId);
     if (!this.#documents.has(key)) {
-      this.#documents.set(key, { snapshot: null, snapshotSequence: 0, sequence: 0, journal: new Map() });
+      this.#documents.set(key, {
+        snapshot: null, snapshotSequence: 0, sequence: 0,
+        journal: new Map(), receipts: new Map()
+      });
     }
   }
 
@@ -260,10 +277,10 @@ export class InMemoryDocumentRepository {
     validateUpdate(updateId, update);
     const document = this.#documents.get(key);
     if (!document) throw new Error("Document has not been initialized for this session.");
-    if (document.journal.has(updateId)) {
-      const existing = document.journal.get(updateId);
-      assertSameUpdate(existing.update, update);
-      return { stored: false, duplicate: true, sequence: existing.sequence };
+    if (document.receipts.has(updateId)) {
+      const receipt = document.receipts.get(updateId);
+      assertSameHash(receipt.payloadHash, "sha256", update);
+      return { stored: false, duplicate: true, sequence: receipt.sequence };
     }
     if (expectedSequence !== undefined && expectedSequence !== document.sequence) {
       throw new Error("Document replica is stale; reopen and synchronize before writing.");
@@ -274,6 +291,7 @@ export class InMemoryDocumentRepository {
     }
     const sequence = ++document.sequence;
     document.journal.set(updateId, { update: new Uint8Array(update), sequence });
+    document.receipts.set(updateId, { payloadHash: hashUpdate(update), sequence });
     return { stored: true, duplicate: false, sequence };
   }
 
