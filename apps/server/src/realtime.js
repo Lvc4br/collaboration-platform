@@ -69,32 +69,50 @@ export function attachRealtime(server, {
     }
   }
 
-  function sendChunkedUpdate(socket, sessionId, senderId, documentId, update) {
+  async function sendChunkedFrame(socket, envelope) {
     if (socket.readyState !== WebSocket.OPEN) return false;
-    if (socket.bufferedAmount > MAX_BUFFERED_BYTES) {
-      socket.close(1013, "Client cannot keep up with document updates.");
+    const sent = new Promise((resolve, reject) => {
+      socket.send(JSON.stringify(envelope), (error) => error ? reject(error) : resolve());
+    });
+    await sent;
+    if (socket.bufferedAmount <= MAX_BUFFERED_BYTES) return socket.readyState === WebSocket.OPEN;
+    const transport = socket._socket;
+    if (!transport || socket.readyState !== WebSocket.OPEN) return false;
+    const drained = await new Promise((resolve) => {
+      const timer = setTimeout(() => finish(false), 5_000);
+      const finish = (ok) => {
+        clearTimeout(timer);
+        transport.off("drain", onDrain);
+        resolve(ok);
+      };
+      const onDrain = () => finish(true);
+      transport.once("drain", onDrain);
+    });
+    if (!drained && socket.readyState === WebSocket.OPEN) socket.close(1013, "Client cannot keep up with document updates.");
+    return drained && socket.readyState === WebSocket.OPEN;
+  }
+
+  async function sendChunkedUpdate(socket, sessionId, senderId, documentId, update) {
+    if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > MAX_BUFFERED_BYTES) {
+      if (socket.readyState === WebSocket.OPEN) socket.close(1013, "Client cannot keep up with document updates.");
       return false;
     }
     const transferId = randomUUID();
     const chunkSize = MAX_CHUNK_BYTES;
     const sha256 = createHash("sha256").update(update).digest("hex");
     const totalChunks = Math.ceil(update.byteLength / chunkSize);
-    if (!safeSend(socket, createEnvelope({
+    if (!await sendChunkedFrame(socket, createEnvelope({
       type: "document.transfer.start", sessionId, senderId,
       payload: { documentId, transferId, totalBytes: update.byteLength, chunkSize, sha256 }
     }))) return false;
     for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex += 1) {
-      if (socket.bufferedAmount > MAX_BUFFERED_BYTES) {
-        socket.close(1013, "Client cannot keep up with document updates.");
-        return false;
-      }
       const chunk = update.subarray(chunkIndex * chunkSize, Math.min(update.byteLength, (chunkIndex + 1) * chunkSize));
-      if (!safeSend(socket, createEnvelope({
+      if (!await sendChunkedFrame(socket, createEnvelope({
         type: "document.transfer.chunk", sessionId, senderId,
         payload: { documentId, transferId, chunkIndex, dataBase64: encode(chunk) }
       }))) return false;
     }
-    return safeSend(socket, createEnvelope({
+    return sendChunkedFrame(socket, createEnvelope({
       type: "document.transfer.complete", sessionId, senderId,
       payload: { documentId, transferId }
     }));
@@ -102,7 +120,10 @@ export function attachRealtime(server, {
 
   function broadcastChunkedUpdate(entry, sessionId, senderId, documentId, update, except) {
     for (const peer of entry.subscribers) {
-      if (peer !== except) sendChunkedUpdate(peer, sessionId, senderId, documentId, update);
+      if (peer !== except) {
+        void sendChunkedUpdate(peer, sessionId, senderId, documentId, update)
+          .catch(() => peer.close(1013, "Document transfer could not be delivered."));
+      }
     }
   }
 
@@ -407,6 +428,7 @@ export function attachRealtime(server, {
     }
 
     if (type === "document.close") {
+      socket.transferAssembler.abortDocument(documentId);
       entry.subscribers.delete(socket);
       socket.documentIds.delete(documentId);
     }
