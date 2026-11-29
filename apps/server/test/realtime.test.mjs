@@ -96,3 +96,82 @@ test("websocket upgrade rejects missing bearer credentials", { timeout: 10000 },
     await env.close();
   }
 });
+
+import { createEnvelope } from "../../../packages/protocol/src/index.js";
+import { createSharedDocument } from "../../../packages/documents/src/index.js";
+
+function nextMessage(socket) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      socket.off("message", onMessage);
+      reject(new Error("Timed out waiting for websocket message."));
+    }, 3000);
+    const onMessage = (data) => {
+      clearTimeout(timer);
+      resolve(JSON.parse(data.toString()));
+    };
+    socket.once("message", onMessage);
+  });
+}
+
+function sendEnvelope(socket, type, payload, sessionId, senderId = "client") {
+  socket.send(JSON.stringify(createEnvelope({ type, payload, sessionId, senderId })));
+}
+
+test("Yjs document sync is session-scoped and viewer writes are rejected", { timeout: 15000 }, async () => {
+  const env = await setup();
+  const source = createSharedDocument();
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    await once(owner, "open");
+    await nextMessage(owner); // session snapshot
+
+    const join = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Viewer", inviteToken: host.inviteToken })
+    });
+    const guest = await join.json();
+    const viewer = connect(env.wsUrl, guest.accessToken);
+    await once(viewer, "open");
+    await nextMessage(viewer); // session snapshot
+
+    sendEnvelope(owner, "document.open", { documentId: "doc-main" }, host.sessionId);
+    const ownerInitialSync = await nextMessage(owner);
+    assert.equal(ownerInitialSync.type, "document.sync.response");
+
+    sendEnvelope(viewer, "document.open", { documentId: "doc-main" }, host.sessionId);
+    const viewerInitialSync = await nextMessage(viewer);
+    assert.equal(viewerInitialSync.type, "document.sync.response");
+
+    source.getText().insert(0, "shared state");
+    sendEnvelope(owner, "document.update", {
+      documentId: "doc-main",
+      updateBase64: Buffer.from(source.encodeState()).toString("base64"),
+      clientSequence: 1
+    }, host.sessionId);
+    const forwarded = await nextMessage(viewer);
+    assert.equal(forwarded.type, "document.update");
+    const replica = createSharedDocument();
+    try {
+      replica.applyUpdate(new Uint8Array(Buffer.from(forwarded.payload.updateBase64, "base64")));
+      assert.equal(replica.getText().toString(), "shared state");
+    } finally {
+      replica.destroy();
+    }
+
+    sendEnvelope(viewer, "document.update", {
+      documentId: "doc-main", updateBase64: "AQ==", clientSequence: 1
+    }, host.sessionId);
+    const rejected = await nextMessage(viewer);
+    assert.equal(rejected.type, "protocol.error");
+    assert.equal(rejected.payload.code, "READ_ONLY");
+
+    owner.close();
+    viewer.close();
+  } finally {
+    source.destroy();
+    await env.close();
+  }
+});
