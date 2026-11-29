@@ -49,7 +49,7 @@ class RealtimeConnection {
     const socket = new WebSocket(url.toString(), {
       headers: { authorization: `Bearer ${this.token}` },
       handshakeTimeout: 5000,
-      maxPayload: 8 * 1024
+      maxPayload: 96 * 1024
     });
     this.socket = socket;
 
