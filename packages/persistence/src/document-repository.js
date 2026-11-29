@@ -24,6 +24,12 @@ function validateUpdate(updateId, update) {
   }
 }
 
+function validateTransferUpdate(update) {
+  if (!(update instanceof Uint8Array) || update.byteLength < 1 || update.byteLength > MAX_SNAPSHOT_BYTES) {
+    throw new RangeError("Transferred document update must contain between 1 byte and 16 MiB.");
+  }
+}
+
 function validateSnapshot(snapshot, throughSequence) {
   if (!(snapshot instanceof Uint8Array) || snapshot.byteLength < 1 || snapshot.byteLength > MAX_SNAPSHOT_BYTES) {
     throw new RangeError("Document snapshot must contain between 1 byte and 16 MiB.");
@@ -247,7 +253,7 @@ export class PostgresDocumentRepository {
         [sessionId, documentId, transferId]
       );
       if (duplicate.rows[0]) {
-        assertSameHash(duplicate.rows[0].payload_hash, duplicate.rows[0].hash_algorithm, snapshot);
+        assertSameHash(duplicate.rows[0].payload_hash, duplicate.rows[0].hash_algorithm, update);
         return { stored: false, duplicate: true, sequence: Number(duplicate.rows[0].sequence) };
       }
       const latest = Number(locked.rows[0].latest_sequence);
@@ -265,7 +271,7 @@ export class PostgresDocumentRepository {
         `INSERT INTO collaboration_document_update_receipts
           (session_id, document_id, update_id, payload_hash, hash_algorithm, sequence)
          VALUES ($1, $2, $3, $4, 'sha256', $5)`,
-        [sessionId, documentId, transferId, hashUpdate(snapshot), expectedSequence]
+        [sessionId, documentId, transferId, hashUpdate(update), expectedSequence]
       );
       return { stored: true, duplicate: false, sequence: expectedSequence };
     });
@@ -279,14 +285,14 @@ export class PostgresDocumentRepository {
     if (!document) throw new Error("Document has not been initialized for this session.");
     if (document.receipts.has(transferId)) {
       const receipt = document.receipts.get(transferId);
-      assertSameHash(receipt.payloadHash, "sha256", snapshot);
+      assertSameHash(receipt.payloadHash, "sha256", update);
       return { stored: false, duplicate: true, sequence: receipt.sequence };
     }
     if (document.sequence !== expectedSequence) throw new Error("Document replica is stale; reopen and synchronize before writing.");
     document.snapshot = new Uint8Array(snapshot);
     document.snapshotSequence = expectedSequence;
     document.journal.clear();
-    document.receipts.set(transferId, { payloadHash: hashUpdate(snapshot), sequence: expectedSequence });
+    document.receipts.set(transferId, { payloadHash: hashUpdate(update), sequence: expectedSequence });
     return { stored: true, duplicate: false, sequence: expectedSequence };
   }
 
