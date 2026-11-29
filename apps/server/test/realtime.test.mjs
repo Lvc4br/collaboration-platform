@@ -674,7 +674,7 @@ test("document awareness is document-scoped, replayed to late subscribers, and c
     assert.equal(replayed.senderId, host.participantId);
     assert.deepEqual(replayed.payload.state, remoteState);
 
-    const clearedPromise = nextMessage(viewer, "awareness cleared on close");
+    const clearedPromise = nextMessageType(viewer, "document.awareness", "awareness cleared on close");
     sendEnvelope(owner, "document.close", { documentId: "awareness-doc" }, host.sessionId);
     const cleared = await clearedPromise;
     assert.equal(cleared.type, "document.awareness");
