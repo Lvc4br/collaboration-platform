@@ -74,7 +74,7 @@ test("Postgres journal rolls back if a document is not initialized", async () =>
   const client = {
     async query(sql) {
       calls.push(sql);
-      if (sql.includes("SELECT document_id")) return { rows: [] };
+      if (sql.includes("SELECT snapshot_sequence")) return { rows: [] };
       return { rows: [] };
     },
     release() {}
@@ -91,8 +91,8 @@ test("Postgres journal rejects an update ID collision with different bytes", asy
   const client = {
     async query(sql) {
       calls.push(sql);
-      if (sql.includes("SELECT document_id FROM collaboration_documents")) {
-        return { rows: [{ document_id: "doc" }] };
+      if (sql.includes("SELECT snapshot_sequence")) {
+        return { rows: [{ snapshot_sequence: "0", latest_sequence: "1" }] };
       }
       if (sql.includes("SELECT update_data, sequence FROM collaboration_document_updates")) {
         return { rows: [{ update_data: Buffer.from([1, 2]), sequence: "1" }] };
