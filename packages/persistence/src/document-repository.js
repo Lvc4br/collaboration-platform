@@ -25,6 +25,18 @@ function asBytes(value) {
   return value instanceof Uint8Array ? new Uint8Array(value) : new Uint8Array(value);
 }
 
+function sameBytes(left, right) {
+  const a = asBytes(left);
+  const b = asBytes(right);
+  return a.byteLength === b.byteLength && a.every((byte, index) => byte === b[index]);
+}
+
+function assertSameUpdate(existing, incoming) {
+  if (!sameBytes(existing, incoming)) {
+    throw new Error("Update ID is already in use with a different payload.");
+  }
+}
+
 /**
  * Append-only PostgreSQL journal for Yjs updates.
  * A node-postgres compatible Pool is injected by the application.
@@ -73,11 +85,14 @@ export class PostgresDocumentRepository {
       if (!document.rows[0]) throw new Error("Document has not been initialized for this session.");
 
       const duplicate = await client.query(
-        `SELECT 1 FROM collaboration_document_updates
+        `SELECT update_data FROM collaboration_document_updates
          WHERE session_id = $1 AND document_id = $2 AND update_id = $3`,
         [sessionId, documentId, updateId]
       );
-      if (duplicate.rows[0]) return { stored: false, duplicate: true };
+      if (duplicate.rows[0]) {
+        assertSameUpdate(duplicate.rows[0].update_data, update);
+        return { stored: false, duplicate: true };
+      }
 
       const usage = await client.query(
         `SELECT COUNT(*)::int AS update_count,
@@ -146,7 +161,10 @@ export class InMemoryDocumentRepository {
     validateUpdate(updateId, update);
     const journal = this.#documents.get(key);
     if (!journal) throw new Error("Document has not been initialized for this session.");
-    if (journal.has(updateId)) return { stored: false, duplicate: true };
+    if (journal.has(updateId)) {
+      assertSameUpdate(journal.get(updateId), update);
+      return { stored: false, duplicate: true };
+    }
     const totalBytes = [...journal.values()].reduce((sum, item) => sum + item.byteLength, 0);
     if (journal.size >= MAX_UPDATES_PER_DOCUMENT || totalBytes + update.byteLength > MAX_LOG_BYTES_PER_DOCUMENT) {
       throw new RangeError("Document update journal limit reached; compaction is required.");
