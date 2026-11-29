@@ -320,7 +320,7 @@ test("shares local cursor and selection positions with a throttled awareness mes
     isEmpty: false
   });
   await new Promise((resolve) => setTimeout(resolve, 80));
-  const awareness = env.sentMessages.find((message) => message.type === "document.awareness");
+  const awareness = env.sentMessages.filter((message) => message.type === "document.awareness").at(-1);
   assert.ok(awareness);
   assert.deepEqual(awareness.payload.state.cursor, { line: 1, character: 5 });
   assert.deepEqual(awareness.payload.state.selection, {
