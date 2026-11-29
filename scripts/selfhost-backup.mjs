@@ -1,5 +1,5 @@
 import { createWriteStream } from "node:fs";
-import { mkdir, chmod, unlink } from "node:fs/promises";
+import { mkdir, chmod, unlink, open } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { pipeline } from "node:stream/promises";
@@ -14,7 +14,10 @@ if (process.argv.includes("--help")) {
 }
 
 await mkdir(dirname(output), { recursive: true, mode: 0o700 });
-const file = createWriteStream(output, { flags: "wx", mode: 0o600 });
+// Create exclusively before starting the stream. If the path already exists,
+// fail without ever deleting or truncating the existing backup.
+const handle = await open(output, "wx", 0o600);
+const file = createWriteStream(output, { fd: handle.fd, autoClose: true });
 
 const child = spawn("docker", [
   "compose", "exec", "-T", "database",
