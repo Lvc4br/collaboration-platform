@@ -17,6 +17,8 @@ class FakeDocument {
     };
   }
   getText() { return this.text; }
+  get lineCount() { return this.text.split(/\r\n|\n|\r/).length; }
+  lineAt(line) { return { text: this.text.split(/\r\n|\n|\r/)[line] ?? "" }; }
   positionAt(offset) { return offset; }
 }
 
@@ -67,8 +69,33 @@ function fixture({ text = "", role = "owner", path = "src/app.js" } = {}) {
   const sentMessages = [];
   const sentUpdates = [];
   let connected = false;
+  const editor = {
+    document,
+    selection: { anchor: { line: 0, character: 0 }, active: { line: 0, character: 0 } },
+    selections: [{ anchor: { line: 0, character: 0 }, active: { line: 0, character: 0 } }],
+    decorations: new Map(),
+    setDecorations(decoration, ranges) { this.decorations.set(decoration, ranges); }
+  };
+  const selectionListeners = [];
+  const visibleListeners = [];
   const vscode = {
     workspace,
+    window: {
+      visibleTextEditors: [editor],
+      onDidChangeTextEditorSelection(callback) {
+        selectionListeners.push(callback);
+        return { dispose: () => selectionListeners.splice(selectionListeners.indexOf(callback), 1) };
+      },
+      onDidChangeVisibleTextEditors(callback) {
+        visibleListeners.push(callback);
+        return { dispose: () => visibleListeners.splice(visibleListeners.indexOf(callback), 1) };
+      },
+      createTextEditorDecorationType(options) {
+        return { options, disposed: false, dispose() { this.disposed = true; } };
+      }
+    },
+    Position: class Position { constructor(line, character) { this.line = line; this.character = character; } },
+    OverviewRulerLane: { Right: 4 },
     WorkspaceEdit: FakeWorkspaceEdit,
     Range: class Range { constructor(start, end) { this.start = start; this.end = end; } },
     EndOfLine: { LF: 1, CRLF: 2 }
@@ -90,6 +117,12 @@ function fixture({ text = "", role = "owner", path = "src/app.js" } = {}) {
   });
   return {
     document, workspace, manager, sentMessages, sentUpdates,
+    editor, vscode,
+    fireSelection(selection = editor.selection) {
+      editor.selection = selection;
+      editor.selections = [selection];
+      for (const callback of selectionListeners) callback({ textEditor: editor, selections: [selection] });
+    },
     setConnected(value) { connected = value; }
   };
 }
