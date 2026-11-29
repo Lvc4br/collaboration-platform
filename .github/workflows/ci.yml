@@ -42,7 +42,9 @@ jobs:
       - name: Initialize deployment test secrets
         run: npm run selfhost:init
       - name: Validate Docker Compose configuration
-        run: docker compose config --quiet
+        run: |
+          docker compose config --quiet
+          COLLABORATION_DOMAIN=collaboration.example.com docker compose -f compose.yaml -f compose.proxy.yaml config --quiet
       - name: Build production container image
         run: docker build --tag collaboration-platform:ci .
       - name: Start self-hosted stack
