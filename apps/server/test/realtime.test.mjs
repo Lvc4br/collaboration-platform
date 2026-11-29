@@ -622,3 +622,68 @@ test("large documents use chunked initial open and incremental sync responses", 
     await env.close();
   }
 });
+
+
+test("document awareness is document-scoped, replayed to late subscribers, and cleared on close", { timeout: 20000 }, async () => {
+  const env = await setup();
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const ownerSnapshot = nextMessage(owner, "awareness owner session snapshot");
+    await once(owner, "open");
+    await ownerSnapshot;
+
+    async function joinViewer(name) {
+      const response = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ displayName: name, inviteToken: host.inviteToken })
+      });
+      const identity = await response.json();
+      const socket = connect(env.wsUrl, identity.accessToken);
+      const snapshot = nextMessage(socket, name + " session snapshot");
+      await once(socket, "open");
+      await snapshot;
+      return socket;
+    }
+
+    const viewer = await joinViewer("Viewer One");
+    for (const socket of [owner, viewer]) {
+      sendEnvelope(socket, "document.open", { documentId: "awareness-doc" }, host.sessionId);
+      assert.equal((await nextMessage(socket, "awareness document open")).type, "document.sync.response");
+    }
+
+    const remoteState = {
+      active: true,
+      cursor: { line: 4, character: 9 },
+      selection: { anchorLine: 3, anchorCharacter: 2, activeLine: 4, activeCharacter: 9 }
+    };
+    const forwardedPromise = nextMessage(viewer, "forwarded cursor awareness");
+    sendEnvelope(owner, "document.awareness", {
+      documentId: "awareness-doc", state: remoteState
+    }, host.sessionId);
+    const forwarded = await forwardedPromise;
+    assert.equal(forwarded.type, "document.awareness");
+    assert.deepEqual(forwarded.payload.state, remoteState);
+    assert.equal(forwarded.payload.displayName, "Host");
+
+    const lateViewer = await joinViewer("Viewer Two");
+    sendEnvelope(lateViewer, "document.open", { documentId: "awareness-doc" }, host.sessionId);
+    assert.equal((await nextMessage(lateViewer, "late viewer document sync")).type, "document.sync.response");
+    const replayed = await nextMessage(lateViewer, "late viewer awareness snapshot");
+    assert.equal(replayed.type, "document.awareness");
+    assert.equal(replayed.senderId, host.participantId);
+    assert.deepEqual(replayed.payload.state, remoteState);
+
+    const clearedPromise = nextMessage(viewer, "awareness cleared on close");
+    sendEnvelope(owner, "document.close", { documentId: "awareness-doc" }, host.sessionId);
+    const cleared = await clearedPromise;
+    assert.equal(cleared.type, "document.awareness");
+    assert.equal(cleared.payload.state.active, false);
+
+    owner.close();
+    viewer.close();
+    lateViewer.close();
+  } finally {
+    await env.close();
+  }
+});
