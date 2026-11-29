@@ -44,6 +44,10 @@ class DocumentSyncManager {
     this.entries = new Map();
     this.byUri = new Map();
     this.disposables = [];
+    this.remoteAwareness = new Map();
+    this.awarenessDecorations = new Map();
+    this.pendingAwareness = new Map();
+    this.awarenessTimer = null;
     this.started = false;
   }
 
@@ -55,6 +59,14 @@ class DocumentSyncManager {
       this.vscode.workspace.onDidCloseTextDocument((document) => this.closeDocument(document)),
       this.vscode.workspace.onDidChangeTextDocument((event) => this.handleLocalChange(event))
     );
+    if (this.vscode.window?.onDidChangeTextEditorSelection) {
+      this.disposables.push(this.vscode.window.onDidChangeTextEditorSelection((event) => this.handleSelectionChange(event)));
+    }
+    if (this.vscode.window?.onDidChangeActiveTextEditor) {
+      this.disposables.push(this.vscode.window.onDidChangeActiveTextEditor(() => {
+        for (const entry of this.entries.values()) this.applyAwarenessDecorations(entry);
+      }));
+    }
     for (const document of this.vscode.workspace.textDocuments ?? []) this.openDocument(document, true);
   }
 
@@ -126,7 +138,12 @@ class DocumentSyncManager {
   closeDocument(document) {
     const entry = this.byUri.get(document.uri.toString());
     if (!entry) return;
-    if (entry.openSent) this.sendMessage("document.close", { documentId: entry.documentId });
+    if (entry.openSent) {
+      this.sendMessage("document.awareness", { documentId: entry.documentId, state: { active: false } });
+      this.sendMessage("document.close", { documentId: entry.documentId });
+    }
+    this.remoteAwareness.delete(entry.documentId);
+    this.applyAwarenessDecorations(entry);
     this.byUri.delete(entry.uriKey);
     this.entries.delete(entry.documentId);
     entry.ydoc.destroy();
@@ -205,11 +222,99 @@ class DocumentSyncManager {
       await this.finishSync(entry);
     } else if (message.type === "document.update") {
       Y.applyUpdate(entry.ydoc, Buffer.from(payload.updateBase64, "base64"), REMOTE_ORIGIN);
+    } else if (message.type === "document.awareness") {
+      this.handleAwareness(entry, message);
     } else if (message.type === "protocol.error") {
       this.output?.appendLine(`Server rejected document operation for ${entry.path}: ${payload.code} — ${payload.message}`);
     }
   }
 
+  handleSelectionChange(event) {
+    const entry = this.byUri.get(event.textEditor?.document?.uri?.toString());
+    if (!entry || !entry.openSent) return;
+    const selection = event.selections?.[0];
+    if (!selection?.active) return;
+    const state = { active: true, cursor: { line: selection.active.line, character: selection.active.character } };
+    if (!selection.isEmpty && selection.anchor) {
+      state.selection = { anchorLine: selection.anchor.line, anchorCharacter: selection.anchor.character, activeLine: selection.active.line, activeCharacter: selection.active.character };
+    }
+    this.pendingAwareness.set(entry.documentId, { entry, state });
+    if (this.awarenessTimer) clearTimeout(this.awarenessTimer);
+    this.awarenessTimer = setTimeout(() => {
+      this.awarenessTimer = null;
+      const pending = [...this.pendingAwareness.values()];
+      this.pendingAwareness.clear();
+      for (const item of pending) this.sendMessage("document.awareness", { documentId: item.entry.documentId, state: item.state });
+    }, 50);
+  }
+
+  sendAwarenessForEntry(entry) {
+    const editor = this.vscode.window?.visibleTextEditors?.find((item) => item.document.uri.toString() === entry.uriKey);
+    const selection = editor?.selections?.[0];
+    if (!selection?.active || !entry.openSent) return;
+    const state = { active: true, cursor: { line: selection.active.line, character: selection.active.character } };
+    if (!selection.isEmpty && selection.anchor) state.selection = { anchorLine: selection.anchor.line, anchorCharacter: selection.anchor.character, activeLine: selection.active.line, activeCharacter: selection.active.character };
+    this.sendMessage("document.awareness", { documentId: entry.documentId, state });
+  }
+
+  handleAwareness(entry, message) {
+    if (message.senderId === this.session.participantId) return;
+    let states = this.remoteAwareness.get(entry.documentId);
+    if (!states) this.remoteAwareness.set(entry.documentId, states = new Map());
+    if (message.payload.state?.active === false) states.delete(message.senderId);
+    else states.set(message.senderId, { state: message.payload.state, displayName: message.payload.displayName ?? message.senderId.slice(0, 8) });
+    if (states.size === 0) this.remoteAwareness.delete(entry.documentId);
+    this.applyAwarenessDecorations(entry);
+  }
+
+  getAwarenessDecorations(participantId) {
+    let decorations = this.awarenessDecorations.get(participantId);
+    if (decorations) return decorations;
+    if (!this.vscode.window?.createTextEditorDecorationType || !this.vscode.ThemeColor) return null;
+    const palette = ["editorOverviewRuler.infoForeground", "editorOverviewRuler.warningForeground", "editorOverviewRuler.addedForeground", "editorOverviewRuler.modifiedForeground"];
+    const hash = createHash("sha256").update(participantId).digest();
+    const color = new this.vscode.ThemeColor(palette[hash[0] % palette.length]);
+    decorations = {
+      cursor: this.vscode.window.createTextEditorDecorationType({ before: { contentText: "▏", color, margin: "0 0 0 0" }, overviewRulerColor: color, overviewRulerLane: this.vscode.OverviewRulerLane?.Right }),
+      selection: this.vscode.window.createTextEditorDecorationType({ backgroundColor: new this.vscode.ThemeColor("editor.selectionBackground"), borderColor: color, borderWidth: "1px", borderStyle: "solid", overviewRulerColor: color, overviewRulerLane: this.vscode.OverviewRulerLane?.Right })
+    };
+    this.awarenessDecorations.set(participantId, decorations);
+    return decorations;
+  }
+
+  applyAwarenessDecorations(entry) {
+    const editors = (this.vscode.window?.visibleTextEditors ?? []).filter((editor) => editor.document.uri.toString() === entry.uriKey);
+    if (editors.length === 0) return;
+    for (const editor of editors) for (const decorations of this.awarenessDecorations.values()) { editor.setDecorations(decorations.cursor, []); editor.setDecorations(decorations.selection, []); }
+    const states = this.remoteAwareness.get(entry.documentId);
+    if (!states) return;
+    for (const [participantId, awareness] of states) {
+      const decorations = this.getAwarenessDecorations(participantId);
+      if (!decorations) continue;
+      for (const editor of editors) {
+        const document = editor.document;
+        const cursorOptions = [];
+        const selectionOptions = [];
+        const cursor = awareness.state.cursor;
+        if (cursor && Number.isInteger(cursor.line) && Number.isInteger(cursor.character)) {
+          const line = Math.min(Math.max(cursor.line, 0), Math.max(0, document.lineCount - 1));
+          const maxCharacter = document.lineAt ? document.lineAt(line).text.length : cursor.character;
+          const character = Math.min(Math.max(cursor.character, 0), maxCharacter);
+          cursorOptions.push({ range: new this.vscode.Range(line, character, line, character), hoverMessage: awareness.displayName + " · cursor" });
+        }
+        const selection = awareness.state.selection;
+        if (selection && ["anchorLine", "anchorCharacter", "activeLine", "activeCharacter"].every((key) => Number.isInteger(selection[key]) && selection[key] >= 0)) {
+          const anchorLine = Math.min(selection.anchorLine, Math.max(0, document.lineCount - 1));
+          const activeLine = Math.min(selection.activeLine, Math.max(0, document.lineCount - 1));
+          const anchorCharacter = Math.min(selection.anchorCharacter, document.lineAt ? document.lineAt(anchorLine).text.length : selection.anchorCharacter);
+          const activeCharacter = Math.min(selection.activeCharacter, document.lineAt ? document.lineAt(activeLine).text.length : selection.activeCharacter);
+          if (anchorLine !== activeLine || anchorCharacter !== activeCharacter) selectionOptions.push({ range: new this.vscode.Range(anchorLine, anchorCharacter, activeLine, activeCharacter), hoverMessage: awareness.displayName + " · selection" });
+        }
+        editor.setDecorations(decorations.cursor, cursorOptions);
+        editor.setDecorations(decorations.selection, selectionOptions);
+      }
+    }
+  }
   async handleTransfer(transfer) {
     const entry = this.entries.get(transfer.documentId);
     if (!entry) return;
@@ -252,6 +357,7 @@ class DocumentSyncManager {
       }
     }
     entry.synced = true;
+    this.sendAwarenessForEntry(entry);
     await this.flushPending(entry);
   }
 
@@ -286,12 +392,24 @@ class DocumentSyncManager {
   }
 
   stop() {
+    if (this.awarenessTimer) clearTimeout(this.awarenessTimer);
+    this.awarenessTimer = null;
+    this.pendingAwareness.clear();
     for (const entry of this.entries.values()) {
-      if (entry.openSent) this.sendMessage("document.close", { documentId: entry.documentId });
+      if (entry.openSent) {
+        this.sendMessage("document.awareness", { documentId: entry.documentId, state: { active: false } });
+        this.sendMessage("document.close", { documentId: entry.documentId });
+      }
       entry.ydoc.destroy();
     }
     this.entries.clear();
     this.byUri.clear();
+    this.remoteAwareness.clear();
+    for (const decorations of this.awarenessDecorations.values()) {
+      decorations.cursor.dispose();
+      decorations.selection.dispose();
+    }
+    this.awarenessDecorations.clear();
     for (const disposable of this.disposables.splice(0)) disposable.dispose();
     this.started = false;
   }
