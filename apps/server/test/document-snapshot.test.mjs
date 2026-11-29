@@ -14,6 +14,7 @@ test("Yjs snapshot restores the complete state and accepts later incremental upd
     restored.applySnapshot(snapshot);
     assert.equal(restored.getText("content").toString(), "snapshot state");
 
+    later.applySnapshot(snapshot);
     later.getText("content").insert(14, " plus");
     const incremental = later.encodeUpdateSince(original.encodeStateVector());
     restored.applyUpdate(incremental);
