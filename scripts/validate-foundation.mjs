@@ -30,4 +30,4 @@ for (const name of ["protocol", "capabilities", "sessions", "persistence"]) {
 const serverPackage = JSON.parse(await readFile(new URL("../apps/server/package.json", import.meta.url), "utf8"));
 if (serverPackage.name !== "@collaboration-platform/server") throw new Error("Server workspace metadata is invalid");
 
-console.log(`Foundation validation passed (${required.length} required files and 5 workspaces).`);
+console.log(`Foundation validation passed (${required.length} required files and 5 core package/server workspaces; VS Code extension is validated separately).`);
