@@ -176,6 +176,15 @@ test("Yjs document sync is session-scoped and viewer writes are rejected", { tim
     const forwarded = await nextMessage(viewer);
     assert.equal(forwarded.type, "document.update");
     await assertNoMessage(observer);
+
+    sendEnvelope(owner, "document.awareness", {
+      documentId: "doc-main",
+      state: { cursor: { line: 4, character: 2 } }
+    }, host.sessionId);
+    const awareness = await nextMessage(viewer);
+    assert.equal(awareness.type, "document.awareness");
+    await assertNoMessage(observer);
+
     const replica = createSharedDocument();
     try {
       replica.applyUpdate(new Uint8Array(Buffer.from(forwarded.payload.updateBase64, "base64")));
