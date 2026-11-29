@@ -4,12 +4,17 @@ import { once } from "node:events";
 import { WebSocket } from "ws";
 import { createCollaborationServer } from "../src/index.js";
 import { attachRealtime } from "../src/realtime.js";
-import { InMemorySessionRepository } from "../../../packages/persistence/src/index.js";
+import {
+  InMemorySessionRepository,
+  InMemoryDocumentRepository
+} from "../../../packages/persistence/src/index.js";
 
-async function setup() {
-  const repository = new InMemorySessionRepository();
+async function setup({
+  repository = new InMemorySessionRepository(),
+  documentRepository = new InMemoryDocumentRepository()
+} = {}) {
   const server = createCollaborationServer({ repository });
-  const realtime = attachRealtime(server, { repository });
+  const realtime = attachRealtime(server, { repository, documentRepository });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
@@ -170,6 +175,67 @@ test("Yjs document sync is session-scoped and viewer writes are rejected", { tim
 
     owner.close();
     viewer.close();
+  } finally {
+    source.destroy();
+    await env.close();
+  }
+});
+
+test("document updates are replayed after the realtime gateway restarts", { timeout: 15000 }, async () => {
+  const sessionRepository = new InMemorySessionRepository();
+  const documentRepository = new InMemoryDocumentRepository();
+  let env = await setup({ repository: sessionRepository, documentRepository });
+  const source = createSharedDocument();
+  let host;
+
+  try {
+    host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    await once(owner, "open");
+    await nextMessage(owner);
+
+    sendEnvelope(owner, "document.open", { documentId: "restart-doc" }, host.sessionId);
+    const initial = await nextMessage(owner);
+    assert.equal(initial.type, "document.sync.response");
+
+    source.getText().insert(0, "survives restart");
+    sendEnvelope(owner, "document.update", {
+      documentId: "restart-doc",
+      updateBase64: Buffer.from(source.encodeState()).toString("base64"),
+      clientSequence: 1
+    }, host.sessionId);
+
+    let persisted = [];
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      persisted = await documentRepository.getUpdates({
+        sessionId: host.sessionId,
+        documentId: "restart-doc"
+      });
+      if (persisted.length === 1) break;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.equal(persisted.length, 1, "update must be committed before the gateway shuts down");
+  } finally {
+    await env.close();
+  }
+
+  try {
+    env = await setup({ repository: sessionRepository, documentRepository });
+    const reconnected = connect(env.wsUrl, host.accessToken);
+    await once(reconnected, "open");
+    await nextMessage(reconnected);
+
+    sendEnvelope(reconnected, "document.open", { documentId: "restart-doc" }, host.sessionId);
+    const restored = await nextMessage(reconnected);
+    assert.equal(restored.type, "document.sync.response");
+
+    const replica = createSharedDocument();
+    try {
+      replica.applyUpdate(new Uint8Array(Buffer.from(restored.payload.updateBase64, "base64")));
+      assert.equal(replica.getText().toString(), "survives restart");
+    } finally {
+      replica.destroy();
+    }
   } finally {
     source.destroy();
     await env.close();
