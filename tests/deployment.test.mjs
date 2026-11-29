@@ -39,7 +39,8 @@ test("self-host backup and restore commands use custom format and require destru
   const restore = await readFile(new URL("../scripts/selfhost-restore.mjs", import.meta.url), "utf8");
   const packageJson = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
   assert.match(backup, /pg_dump", "-Fc"/);
-  assert.match(backup, /flags: "wx", mode: 0o600/);
+  assert.match(backup, /open\(output, "wx", 0o600\)/);
+  assert.match(backup, /handle\.createWriteStream/);
   assert.match(backup, /unlink\(output\)/);
   assert.match(restore, /--confirm-replace/);
   assert.match(restore, /--server-stopped/);
