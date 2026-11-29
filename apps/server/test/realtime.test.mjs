@@ -44,13 +44,14 @@ async function createSession(baseUrl) {
   return response.json();
 }
 
-test("authenticated websocket receives snapshot and presence join is session scoped", async () => {
+test("authenticated websocket receives snapshot and presence join is session scoped", { timeout: 15000 }, async () => {
   const env = await setup();
   try {
     const host = await createSession(env.baseUrl);
     const ownerSocket = connect(env.wsUrl, host.accessToken);
+    const ownerSnapshot = once(ownerSocket, "message");
     await once(ownerSocket, "open");
-    const [snapshot] = await once(ownerSocket, "message");
+    const [snapshot] = await ownerSnapshot;
     assert.equal(JSON.parse(snapshot.toString()).type, "session.snapshot");
 
     const join = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
@@ -62,8 +63,9 @@ test("authenticated websocket receives snapshot and presence join is session sco
     const guest = await join.json();
     const ownerPresence = once(ownerSocket, "message");
     const guestSocket = connect(env.wsUrl, guest.accessToken);
+    const guestSnapshotPromise = once(guestSocket, "message");
     await once(guestSocket, "open");
-    const [guestSnapshot] = await once(guestSocket, "message");
+    const [guestSnapshot] = await guestSnapshotPromise;
     assert.equal(JSON.parse(guestSnapshot.toString()).type, "session.snapshot");
 
     const [presence] = await ownerPresence;
@@ -77,7 +79,7 @@ test("authenticated websocket receives snapshot and presence join is session sco
   }
 });
 
-test("websocket upgrade rejects missing bearer credentials", async () => {
+test("websocket upgrade rejects missing bearer credentials", { timeout: 10000 }, async () => {
   const env = await setup();
   try {
     const socket = new WebSocket(env.wsUrl);
