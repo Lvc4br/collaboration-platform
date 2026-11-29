@@ -108,6 +108,7 @@ test("websocket upgrade rejects missing bearer credentials", { timeout: 10000 },
 import { createEnvelope } from "../../../packages/protocol/src/index.js";
 import { createSharedDocument } from "../../../packages/documents/src/index.js";
 import { DocumentTransferAssembler } from "../../../packages/protocol/src/document-transfer.js";
+import { DocumentTransferAssembler } from "../../../packages/protocol/src/document-transfer.js";
 
 function nextMessage(socket, label = "unspecified message") {
   return new Promise((resolve, reject) => {
