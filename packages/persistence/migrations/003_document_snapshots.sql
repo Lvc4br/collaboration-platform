@@ -30,5 +30,5 @@ CREATE TABLE collaboration_document_update_receipts (
 
 INSERT INTO collaboration_document_update_receipts
   (session_id, document_id, update_id, payload_hash, hash_algorithm, sequence)
-SELECT session_id, document_id, update_id, md5(update_data), 'md5', sequence
+SELECT session_id, document_id, update_id, md5(encode(update_data, 'hex')), 'md5', sequence
 FROM collaboration_document_updates;
