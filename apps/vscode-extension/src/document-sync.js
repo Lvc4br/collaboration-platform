@@ -83,6 +83,7 @@ class DocumentSyncManager {
       pendingUpdates: [],
       pendingBytes: 0,
       clientSequence: 0,
+      serverStateVector: null,
       flushing: false,
       applyQueue: Promise.resolve()
     };
@@ -182,6 +183,7 @@ class DocumentSyncManager {
     if (!entry) return;
     if (message.type === "document.sync.response") {
       entry.initialSyncing = true;
+      entry.serverStateVector = Buffer.from(payload.stateVectorBase64, "base64");
       Y.applyUpdate(entry.ydoc, Buffer.from(payload.updateBase64, "base64"), REMOTE_ORIGIN);
       await this.finishSync(entry);
     } else if (message.type === "document.update") {
@@ -195,14 +197,17 @@ class DocumentSyncManager {
     const entry = this.entries.get(transfer.documentId);
     if (!entry) return;
     const isSync = Boolean(transfer.syncStateVectorBase64);
-    if (isSync) entry.initialSyncing = true;
+    if (isSync) {
+      entry.initialSyncing = true;
+      entry.serverStateVector = Buffer.from(transfer.syncStateVectorBase64, "base64");
+    }
     Y.applyUpdate(entry.ydoc, transfer.bytes, REMOTE_ORIGIN);
     if (isSync) await this.finishSync(entry);
   }
 
   async finishSync(entry) {
     entry.initialSyncing = false;
-    entry.synced = true;
+    entry.synced = false;
     if (!entry.initialized) {
       entry.initialized = true;
       const localText = normalizeText(entry.document.getText());
@@ -215,6 +220,18 @@ class DocumentSyncManager {
     } else {
       await this.queueApplyText(entry);
     }
+
+    if (this.session.role !== "viewer" && entry.serverStateVector) {
+      const missingFromServer = Y.encodeStateAsUpdate(entry.ydoc, entry.serverStateVector);
+      if (missingFromServer.byteLength > 2) {
+        entry.pendingUpdates = [missingFromServer];
+        entry.pendingBytes = missingFromServer.byteLength;
+      } else {
+        entry.pendingUpdates = [];
+        entry.pendingBytes = 0;
+      }
+    }
+    entry.synced = true;
     await this.flushPending(entry);
   }
 
