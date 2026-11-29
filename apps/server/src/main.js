@@ -1,8 +1,12 @@
+import { Pool } from "pg";
 import { createCollaborationServer } from "./index.js";
 import { attachRealtime } from "./realtime.js";
 import {
   InMemorySessionRepository,
-  InMemoryDocumentRepository
+  InMemoryDocumentRepository,
+  PostgresSessionRepository,
+  PostgresDocumentRepository,
+  runMigrations
 } from "../../../packages/persistence/src/index.js";
 
 const port = Number.parseInt(process.env.PORT ?? "4317", 10);
@@ -10,23 +14,76 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error("PORT must be an integer between 1 and 65535.");
 }
 
-// Local bootstrap only: replace both in-memory adapters with PostgreSQL-backed
-// repositories in a deployment composition root.
-const repository = new InMemorySessionRepository();
-const documentRepository = new InMemoryDocumentRepository();
-const server = createCollaborationServer({ repository });
-const realtime = attachRealtime(server, { repository, documentRepository });
+const storageMode = process.env.COLLABORATION_STORAGE ??
+  (process.env.NODE_ENV === "production" ? "postgres" : "memory");
+if (!["memory", "postgres"].includes(storageMode)) {
+  throw new Error("COLLABORATION_STORAGE must be either memory or postgres.");
+}
+if (process.env.NODE_ENV === "production" && storageMode !== "postgres") {
+  throw new Error("Production deployments must use PostgreSQL persistence.");
+}
 
-server.listen(port, "127.0.0.1", () => {
-  process.stdout.write(`Collaboration Platform local server listening on http://127.0.0.1:${port}\n`);
-});
-
+let pool;
+let server;
+let realtime;
 let shuttingDown = false;
-const shutdown = () => {
+
+async function start() {
+  let repository;
+  let documentRepository;
+
+  if (storageMode === "postgres") {
+    if (!process.env.DATABASE_URL) {
+      throw new Error("DATABASE_URL is required when PostgreSQL persistence is enabled.");
+    }
+    pool = new Pool({
+      connectionString: process.env.DATABASE_URL,
+      max: Number.parseInt(process.env.DATABASE_POOL_MAX ?? "10", 10),
+      connectionTimeoutMillis: 5_000,
+      idleTimeoutMillis: 30_000,
+      application_name: "collaboration-platform-server"
+    });
+    await pool.query("SELECT 1");
+    await runMigrations(pool);
+    // Both repositories share the same pool and database: document/session foreign keys
+    // must never point across separate persistence backends.
+    repository = new PostgresSessionRepository(pool);
+    documentRepository = new PostgresDocumentRepository(pool);
+  } else {
+    repository = new InMemorySessionRepository();
+    documentRepository = new InMemoryDocumentRepository();
+  }
+
+  server = createCollaborationServer({ repository });
+  realtime = attachRealtime(server, { repository, documentRepository });
+  const host = process.env.HOST ?? (process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1");
+
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, host, () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+  process.stdout.write(`Collaboration Platform server listening on http://${host}:${port} (storage: ${storageMode})\\n`);
+}
+
+async function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
-  realtime.close();
-  server.close(() => process.exit(0));
-};
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
+  process.stdout.write(`Received ${signal}; shutting down.\\n`);
+  realtime?.close();
+  if (server?.listening) {
+    await new Promise((resolve) => server.close(resolve));
+  }
+  await pool?.end();
+}
+
+process.once("SIGINT", () => void shutdown("SIGINT").then(() => process.exit(0)));
+process.once("SIGTERM", () => void shutdown("SIGTERM").then(() => process.exit(0)));
+
+start().catch(async (error) => {
+  process.stderr.write(`Server startup failed: ${error.message}\\n`);
+  await pool?.end().catch(() => {});
+  process.exitCode = 1;
+});
