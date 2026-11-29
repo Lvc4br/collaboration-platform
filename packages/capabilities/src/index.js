@@ -55,6 +55,14 @@ export function createCapabilityGrant(input, now = Date.now()) {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     throw new TypeError("Capability grant input must be an object.");
   }
+  const allowedInputKeys = new Set([
+    "sessionId", "hostParticipantId", "requestedByParticipantId", "granteeParticipantId",
+    "granteeRole", "grantedByParticipantId", "approvedByParticipantId", "localConsent",
+    "capability", "resourceId", "actions", "expiresAt"
+  ]);
+  if (Object.keys(input).some((key) => !allowedInputKeys.has(key))) {
+    throw new TypeError("Capability grants do not accept arbitrary metadata.");
+  }
   const {
     sessionId, hostParticipantId, requestedByParticipantId, granteeParticipantId,
     granteeRole, grantedByParticipantId, approvedByParticipantId, localConsent,
@@ -104,6 +112,7 @@ export function createCapabilityGrant(input, now = Date.now()) {
 }
 
 export function authorizeCapabilityAction(grant, request, now = Date.now()) {
+  if (!Number.isFinite(now)) throw new TypeError("now must be a finite timestamp.");
   if (!grant || grant.status !== "active") {
     throw new CapabilityAuthorizationError("GRANT_INACTIVE", "Capability grant is not active.");
   }
@@ -128,6 +137,7 @@ export function revokeCapabilityGrant(grant, {
   hostParticipantId,
   reasonCode = "host-revoked"
 }, now = Date.now()) {
+  if (!Number.isFinite(now)) throw new TypeError("now must be a finite timestamp.");
   if (!grant || grant.status !== "active") {
     throw new CapabilityAuthorizationError("GRANT_INACTIVE", "Only an active capability grant can be revoked.");
   }
@@ -148,6 +158,7 @@ export function revokeCapabilityGrant(grant, {
  * Callers cannot attach shell commands, environment variables, tokens, or free-form secrets.
  */
 export function createCapabilityAuditEvent(input, now = Date.now()) {
+  if (!Number.isFinite(now)) throw new TypeError("now must be a finite timestamp.");
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     throw new TypeError("Capability audit input must be an object.");
   }
