@@ -45,7 +45,7 @@ class FakeWorkspace {
     return { dispose: () => this.changeListeners.splice(this.changeListeners.indexOf(callback), 1) };
   }
   getWorkspaceFolder() { return this.workspaceFolders[0]; }
-  asRelativePath() { return "src/app.js"; }
+  asRelativePath(uri) { return uri.fsPath.replace("/workspace/", ""); }
   async applyEdit(edit) {
     const document = this.textDocuments.find((item) => item.uri.toString() === edit.replacement.uri.toString());
     document.text = edit.replacement.text;
@@ -61,8 +61,8 @@ class FakeWorkspace {
   }
 }
 
-function fixture({ text = "", role = "owner" } = {}) {
-  const document = new FakeDocument(text);
+function fixture({ text = "", role = "owner", path = "src/app.js" } = {}) {
+  const document = new FakeDocument(text, path);
   const workspace = new FakeWorkspace(document);
   const sentMessages = [];
   const sentUpdates = [];
@@ -262,4 +262,17 @@ test("preserves each editor's line ending convention while sharing normalized te
   assert.equal(entry.text.toString(), "first line\nsecond line\nthird line");
   remote.destroy();
   env.manager.stop();
+});
+
+test("does not synchronize secrets, credentials, or generated dependency files", () => {
+  for (const path of [".env.local", ".ssh/id_ed25519", "secrets/token.txt", "node_modules/pkg/index.js", "config/service-account.json"]) {
+    const env = fixture({ path });
+    env.manager.start();
+    assert.equal(env.manager.entries.size, 0, path + " must be excluded");
+    env.manager.stop();
+  }
+  const safe = fixture({ path: "src/app.js" });
+  safe.manager.start();
+  assert.equal(safe.manager.entries.size, 1);
+  safe.manager.stop();
 });
