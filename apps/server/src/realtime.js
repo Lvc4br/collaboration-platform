@@ -98,8 +98,9 @@ export function attachRealtime(server, {
 
     let loading = documentLoads.get(key);
     if (!loading) {
+      const sessionPrefix = `[${JSON.stringify(sessionId)},`;
       const loadedDocumentCount = [...documents.keys(), ...documentLoads.keys()]
-        .filter((item) => item.startsWith(`[${JSON.stringify(sessionId).slice(1, -1)}",`)).length;
+        .filter((item) => item.startsWith(sessionPrefix)).length;
       if (loadedDocumentCount >= MAX_DOCUMENTS_PER_SESSION) {
         throw new RangeError("Session document limit reached.");
       }
