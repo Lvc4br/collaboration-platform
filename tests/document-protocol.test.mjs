@@ -18,7 +18,7 @@ test("document lifecycle and sync messages accept valid payloads", () => {
     ["document.sync.request", { documentId: "doc-1", stateVectorBase64: "AQ==" }],
     ["document.sync.response", { documentId: "doc-1", stateVectorBase64: "AQ==", updateBase64: "AQ==" }],
     ["document.update", { documentId: "doc-1", updateBase64: "AQ==", clientSequence: 0 }],
-    ["document.awareness", { documentId: "doc-1", state: { cursor: { line: 0, character: 2 } } }],
+    ["document.awareness", { documentId: "doc-1", state: { cursor: { line: 0, character: 2 }, selection: { anchorLine: 0, anchorCharacter: 1, activeLine: 0, activeCharacter: 2 } } }],
     ["document.close", { documentId: "doc-1" }]
   ];
 
@@ -101,5 +101,15 @@ test("chunked sync start optionally carries a bounded server state vector", () =
   assert.equal(validateEnvelope(envelope("document.transfer.start", {
     documentId: "doc-1", transferId, totalBytes: 100000, chunkSize: 48 * 1024,
     sha256: "a".repeat(64), syncStateVectorBase64: "not base64"
+  })).valid, false);
+});
+
+
+test("document awareness removal validates participant and document identifiers", () => {
+  assert.equal(validateEnvelope(envelope("document.awareness.remove", {
+    documentId: "doc-1", participantId: "participant-1"
+  })).valid, true);
+  assert.equal(validateEnvelope(envelope("document.awareness.remove", {
+    documentId: "doc-1", participantId: "../other"
   })).valid, false);
 });

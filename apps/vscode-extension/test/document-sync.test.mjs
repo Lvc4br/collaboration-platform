@@ -17,6 +17,8 @@ class FakeDocument {
     };
   }
   getText() { return this.text; }
+  get lineCount() { return this.text.split(/\r\n|\n|\r/).length; }
+  lineAt(line) { return { text: this.text.split(/\r\n|\n|\r/)[line] ?? "" }; }
   positionAt(offset) { return offset; }
 }
 
@@ -67,8 +69,33 @@ function fixture({ text = "", role = "owner", path = "src/app.js" } = {}) {
   const sentMessages = [];
   const sentUpdates = [];
   let connected = false;
+  const editor = {
+    document,
+    selection: { anchor: { line: 0, character: 0 }, active: { line: 0, character: 0 } },
+    selections: [{ anchor: { line: 0, character: 0 }, active: { line: 0, character: 0 } }],
+    decorations: new Map(),
+    setDecorations(decoration, ranges) { this.decorations.set(decoration, ranges); }
+  };
+  const selectionListeners = [];
+  const visibleListeners = [];
   const vscode = {
     workspace,
+    window: {
+      visibleTextEditors: [editor],
+      onDidChangeTextEditorSelection(callback) {
+        selectionListeners.push(callback);
+        return { dispose: () => selectionListeners.splice(selectionListeners.indexOf(callback), 1) };
+      },
+      onDidChangeVisibleTextEditors(callback) {
+        visibleListeners.push(callback);
+        return { dispose: () => visibleListeners.splice(visibleListeners.indexOf(callback), 1) };
+      },
+      createTextEditorDecorationType(options) {
+        return { options, disposed: false, dispose() { this.disposed = true; } };
+      }
+    },
+    Position: class Position { constructor(line, character) { this.line = line; this.character = character; } },
+    OverviewRulerLane: { Right: 4 },
     WorkspaceEdit: FakeWorkspaceEdit,
     Range: class Range { constructor(start, end) { this.start = start; this.end = end; } },
     EndOfLine: { LF: 1, CRLF: 2 }
@@ -90,6 +117,12 @@ function fixture({ text = "", role = "owner", path = "src/app.js" } = {}) {
   });
   return {
     document, workspace, manager, sentMessages, sentUpdates,
+    editor, vscode,
+    fireSelection(selection = editor.selection) {
+      editor.selection = selection;
+      editor.selections = [selection];
+      for (const callback of selectionListeners) callback({ textEditor: editor, selections: [selection] });
+    },
     setConnected(value) { connected = value; }
   };
 }
@@ -275,4 +308,45 @@ test("does not synchronize secrets, credentials, or generated dependency files",
   safe.manager.start();
   assert.equal(safe.manager.entries.size, 1);
   safe.manager.stop();
+});
+
+test("shares local cursor and selection and renders remote collaborator decorations", async () => {
+  const env = fixture({ text: "hello world" });
+  env.manager.start();
+  env.setConnected(true);
+  env.manager.openAll();
+  env.sentMessages.length = 0;
+  env.fireSelection({
+    anchor: { line: 0, character: 1 },
+    active: { line: 0, character: 4 }
+  });
+  await new Promise((resolve) => setTimeout(resolve, 70));
+  const awareness = env.sentMessages.find((message) => message.type === "document.awareness");
+  assert.deepEqual(awareness.payload.state, {
+    cursor: { line: 0, character: 4 },
+    selection: { anchorLine: 0, anchorCharacter: 1, activeLine: 0, activeCharacter: 4 }
+  });
+
+  env.manager.setParticipants([{ id: "peer-1", displayName: "Alice" }]);
+  const entry = [...env.manager.entries.values()][0];
+  await env.manager.handleMessage({
+    type: "document.awareness",
+    senderId: "peer-1",
+    payload: {
+      documentId: entry.documentId,
+      state: {
+        cursor: { line: 0, character: 7 },
+        selection: { anchorLine: 0, anchorCharacter: 5, activeLine: 0, activeCharacter: 7 }
+      }
+    }
+  });
+  assert.ok(entry.remoteAwareness.has("peer-1"));
+  const decoration = env.manager.decorations.get("peer-1");
+  assert.ok(decoration.options.after.contentText.includes("Alice"));
+  assert.equal(env.editor.decorations.get(decoration).length, 2);
+
+  env.manager.setParticipants([]);
+  assert.equal(entry.remoteAwareness.size, 0);
+  assert.equal(decoration.disposed, true);
+  env.manager.stop();
 });

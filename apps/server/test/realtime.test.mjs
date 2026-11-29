@@ -622,3 +622,51 @@ test("large documents use chunked initial open and incremental sync responses", 
     await env.close();
   }
 });
+
+
+test("new document subscribers receive cached awareness and stale cursors are removed", { timeout: 15000 }, async () => {
+  const env = await setup();
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const ownerSnapshot = nextMessage(owner, "awareness owner session snapshot");
+    await once(owner, "open");
+    await ownerSnapshot;
+    sendEnvelope(owner, "document.open", { documentId: "awareness-doc" }, host.sessionId);
+    assert.equal((await nextMessage(owner, "awareness owner initial sync")).type, "document.sync.response");
+
+    const state = {
+      cursor: { line: 2, character: 4 },
+      selection: { anchorLine: 2, anchorCharacter: 1, activeLine: 2, activeCharacter: 4 }
+    };
+    sendEnvelope(owner, "document.awareness", { documentId: "awareness-doc", state }, host.sessionId);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    const join = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Late viewer", inviteToken: host.inviteToken })
+    });
+    const guest = await join.json();
+    const viewer = connect(env.wsUrl, guest.accessToken);
+    const viewerSnapshot = nextMessage(viewer, "awareness viewer session snapshot");
+    await once(viewer, "open");
+    await viewerSnapshot;
+    const cachedAwarenessPromise = nextMessageType(viewer, "document.awareness", "cached awareness state");
+    sendEnvelope(viewer, "document.open", { documentId: "awareness-doc" }, host.sessionId);
+    assert.equal((await nextMessage(viewer, "late viewer document sync")).type, "document.sync.response");
+    const cached = await cachedAwarenessPromise;
+    assert.equal(cached.type, "document.awareness");
+    assert.equal(cached.senderId, host.participantId);
+    assert.deepEqual(cached.payload.state, state);
+
+    const removal = nextMessage(viewer, "awareness removal after owner closes document");
+    sendEnvelope(owner, "document.close", { documentId: "awareness-doc" }, host.sessionId);
+    const removed = await removal;
+    assert.equal(removed.type, "document.awareness.remove");
+    assert.equal(removed.payload.participantId, host.participantId);
+    owner.close();
+    viewer.close();
+  } finally {
+    await env.close();
+  }
+});

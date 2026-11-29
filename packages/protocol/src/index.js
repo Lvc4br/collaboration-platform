@@ -16,6 +16,7 @@ export const MESSAGE_TYPES = Object.freeze([
   "document.sync.response",
   "document.update",
   "document.awareness",
+  "document.awareness.remove",
   "document.close",
   "document.transfer.start",
   "document.transfer.chunk",
@@ -96,8 +97,9 @@ const payloadValidators = {
       (isRecord(p.state.selection) &&
         Number.isInteger(p.state.selection.anchorLine) && p.state.selection.anchorLine >= 0 &&
         Number.isInteger(p.state.selection.anchorCharacter) && p.state.selection.anchorCharacter >= 0 &&
-        Number.isInteger(p.state.activeLine) && p.state.activeLine >= 0 &&
-        Number.isInteger(p.state.activeCharacter) && p.state.activeCharacter >= 0)),
+        Number.isInteger(p.state.selection.activeLine) && p.state.selection.activeLine >= 0 &&
+        Number.isInteger(p.state.selection.activeCharacter) && p.state.selection.activeCharacter >= 0)),
+  "document.awareness.remove": (p) => isDocumentRef(p) && isSafeIdentifier(p.participantId),
   "document.close": isDocumentRef,
   "document.transfer.start": (p) =>
     isDocumentRef(p) && isTransferId(p.transferId) &&
