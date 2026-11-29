@@ -314,7 +314,10 @@ function activate(context) {
         setConnectionState(state);
         if (state === "connected") documentSync?.openAll();
       },
-      onParticipants: (items) => participants.setParticipants(items),
+      onParticipants: (items) => {
+        participants.setParticipants(items);
+        documentSync?.setParticipants(items);
+      },
       onDocumentMessage: (event) => documentSync?.handleMessage(event),
       onDocumentTransfer: (transfer) => documentSync?.handleTransfer(transfer),
       onTransferError: (error) => output.appendLine("Realtime document error: " + error.message)
