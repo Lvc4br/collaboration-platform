@@ -454,17 +454,27 @@ test("large document.open response is streamed as verified outbound chunks", { t
     assert.ok(stored?.snapshot?.byteLength > 64 * 1024);
 
     const reader = connect(env.wsUrl, host.accessToken);
-    const readerSnapshot = nextMessage(reader, "outbound transfer reader session snapshot");
+    const queuedMessages = [];
+    const messageWaiters = [];
+    reader.on("message", (raw) => {
+      const message = JSON.parse(raw.toString());
+      const waiter = messageWaiters.shift();
+      if (waiter) waiter(message);
+      else queuedMessages.push(message);
+    });
+    const receive = () => queuedMessages.length
+      ? Promise.resolve(queuedMessages.shift())
+      : new Promise((resolve) => messageWaiters.push(resolve));
     await once(reader, "open");
-    await readerSnapshot;
+    assert.equal((await receive()).type, "session.snapshot");
     sendEnvelope(reader, "document.open", { documentId: "outbound-large-doc" }, host.sessionId);
 
-    const start = await nextMessage(reader, "outbound transfer start");
+    const start = await receive();
     assert.equal(start.type, "document.transfer.start");
     assembler.start(start.payload);
     let complete;
     while (true) {
-      const message = await nextMessage(reader, "outbound transfer chunk or complete");
+      const message = await receive();
       if (message.type === "document.transfer.chunk") {
         assembler.addChunk(message.payload);
         continue;
