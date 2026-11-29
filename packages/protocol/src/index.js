@@ -1,11 +1,20 @@
 export const PROTOCOL_VERSION = 1;
 
+export const MAX_DOCUMENT_UPDATE_BYTES = 64 * 1024;
+export const MAX_STATE_VECTOR_BYTES = 64 * 1024;
+export const MAX_DOCUMENT_PATH_LENGTH = 2048;
+
 export const MESSAGE_TYPES = Object.freeze([
   "session.join",
   "session.leave",
   "session.closed",
   "presence.update",
+  "document.open",
+  "document.sync.request",
+  "document.sync.response",
   "document.update",
+  "document.awareness",
+  "document.close",
   "permission.changed",
   "protocol.error"
 ]);
@@ -16,10 +25,26 @@ const isRecord = (value) =>
 const isNonEmptyString = (value, max = 256) =>
   typeof value === "string" && value.trim().length > 0 && value.length <= max;
 
+const isSafeIdentifier = (value) =>
+  isNonEmptyString(value, 128) && /^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(value);
+
 const isIsoDate = (value) =>
   typeof value === "string" &&
   !Number.isNaN(Date.parse(value)) &&
   new Date(value).toISOString() === value;
+
+const isBase64WithinLimit = (value, maxBytes) => {
+  if (typeof value !== "string" || value.length === 0) return false;
+  const maxEncodedLength = Math.ceil(maxBytes / 3) * 4;
+  if (value.length > maxEncodedLength) return false;
+  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) {
+    return false;
+  }
+  const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
+  return (value.length / 4) * 3 - padding <= maxBytes;
+};
+
+const isDocumentRef = (p) => isRecord(p) && isSafeIdentifier(p.documentId);
 
 const payloadValidators = {
   "session.join": (p) =>
@@ -29,24 +54,43 @@ const payloadValidators = {
   "session.leave": (p) =>
     isRecord(p) &&
     (p.reason === undefined || isNonEmptyString(p.reason, 240)),
-  "session.closed": (p) =>
-    isRecord(p) && isNonEmptyString(p.reason, 240),
+  "session.closed": (p) => isRecord(p) && isNonEmptyString(p.reason, 240),
   "presence.update": (p) =>
     isRecord(p) &&
     ["active", "idle", "focused"].includes(p.state) &&
     (p.cursor === undefined ||
       (isRecord(p.cursor) &&
-        isNonEmptyString(p.cursor.documentUri, 2048) &&
+        isNonEmptyString(p.cursor.documentUri, MAX_DOCUMENT_PATH_LENGTH) &&
         Number.isInteger(p.cursor.line) && p.cursor.line >= 0 &&
         Number.isInteger(p.cursor.character) && p.cursor.character >= 0)),
+  "document.open": (p) =>
+    isDocumentRef(p) &&
+    (p.path === undefined || isNonEmptyString(p.path, MAX_DOCUMENT_PATH_LENGTH)),
+  "document.sync.request": (p) =>
+    isDocumentRef(p) &&
+    isBase64WithinLimit(p.stateVectorBase64, MAX_STATE_VECTOR_BYTES),
+  "document.sync.response": (p) =>
+    isDocumentRef(p) &&
+    isBase64WithinLimit(p.stateVectorBase64, MAX_STATE_VECTOR_BYTES) &&
+    isBase64WithinLimit(p.updateBase64, MAX_DOCUMENT_UPDATE_BYTES),
   "document.update": (p) =>
-    isRecord(p) &&
-    isNonEmptyString(p.documentUri, 2048) &&
-    typeof p.updateBase64 === "string" &&
-    p.updateBase64.length > 0 &&
-    p.updateBase64.length <= 1_000_000 &&
-    /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(p.updateBase64) &&
+    isDocumentRef(p) &&
+    isBase64WithinLimit(p.updateBase64, MAX_DOCUMENT_UPDATE_BYTES) &&
     Number.isSafeInteger(p.clientSequence) && p.clientSequence >= 0,
+  "document.awareness": (p) =>
+    isDocumentRef(p) &&
+    isRecord(p.state) &&
+    (p.state.cursor === undefined ||
+      (isRecord(p.state.cursor) &&
+        Number.isInteger(p.state.cursor.line) && p.state.cursor.line >= 0 &&
+        Number.isInteger(p.state.cursor.character) && p.state.cursor.character >= 0)) &&
+    (p.state.selection === undefined ||
+      (isRecord(p.state.selection) &&
+        Number.isInteger(p.state.selection.anchorLine) && p.state.selection.anchorLine >= 0 &&
+        Number.isInteger(p.state.selection.anchorCharacter) && p.state.selection.anchorCharacter >= 0 &&
+        Number.isInteger(p.state.activeLine) && p.state.activeLine >= 0 &&
+        Number.isInteger(p.state.activeCharacter) && p.state.activeCharacter >= 0)),
+  "document.close": isDocumentRef,
   "permission.changed": (p) =>
     isRecord(p) &&
     isNonEmptyString(p.participantId, 128) &&
