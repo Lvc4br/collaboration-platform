@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { createHash } from "node:crypto";
 import { WebSocket } from "ws";
 import { createCollaborationServer } from "../src/index.js";
 import { attachRealtime } from "../src/realtime.js";
@@ -341,6 +342,64 @@ test("failed durable append is not broadcast to document subscribers", { timeout
     })).length, 0);
     owner.close();
     secondConnection.close();
+  } finally {
+    source.destroy();
+    await env.close();
+  }
+});
+
+
+test("authenticated editor can transfer a large Yjs snapshot in bounded chunks", { timeout: 20000 }, async () => {
+  const documentRepository = new InMemoryDocumentRepository();
+  const env = await setup({ documentRepository });
+  const source = createSharedDocument();
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const snapshotPromise = nextMessage(owner, "large transfer session snapshot");
+    await once(owner, "open");
+    await snapshotPromise;
+
+    sendEnvelope(owner, "document.open", { documentId: "large-transfer-doc" }, host.sessionId);
+    assert.equal((await nextMessage(owner, "large transfer initial open")).type, "document.sync.response");
+
+    const content = Array.from({ length: 100_000 }, (_, index) => String.fromCharCode(33 + (index % 80))).join("");
+    source.getText().insert(0, content);
+    const bytes = Buffer.from(source.encodeState());
+    assert.ok(bytes.byteLength > 64 * 1024);
+    const chunkSize = 48 * 1024;
+    const transferId = "2e9d8b90-4b3f-4d7b-9e9f-4f8f5e2c7a11";
+    sendEnvelope(owner, "document.transfer.start", {
+      documentId: "large-transfer-doc", transferId, totalBytes: bytes.byteLength,
+      chunkSize, sha256: createHash("sha256").update(bytes).digest("hex")
+    }, host.sessionId);
+    for (let offset = 0, chunkIndex = 0; offset < bytes.byteLength; offset += chunkSize, chunkIndex += 1) {
+      sendEnvelope(owner, "document.transfer.chunk", {
+        documentId: "large-transfer-doc", transferId, chunkIndex,
+        dataBase64: bytes.subarray(offset, Math.min(offset + chunkSize, bytes.byteLength)).toString("base64")
+      }, host.sessionId);
+    }
+    sendEnvelope(owner, "document.transfer.complete", {
+      documentId: "large-transfer-doc", transferId
+    }, host.sessionId);
+
+    let stored = null;
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      stored = await documentRepository.getDocumentSnapshot({
+        sessionId: host.sessionId, documentId: "large-transfer-doc"
+      });
+      if (stored?.snapshot?.byteLength > 64 * 1024) break;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.ok(stored?.snapshot?.byteLength > 64 * 1024, "large merged snapshot must be durably compacted");
+    const restored = createSharedDocument();
+    try {
+      restored.applySnapshot(stored.snapshot);
+      assert.equal(restored.getText().toString(), content);
+    } finally {
+      restored.destroy();
+    }
+    owner.close();
   } finally {
     source.destroy();
     await env.close();
