@@ -18,6 +18,7 @@ The first VS Code extension for the Collaboration Platform.
 - Workspace text documents synchronize through Yjs, including local edits, remote edits, and large chunked updates.
 - Offline local Yjs changes are reconciled against the server state vector after reconnect.
 - Viewer participants receive remote text but local edits are reverted.
+- Basic cursor and selection awareness is shared with a 50 ms debounce and rendered as participant-colored editor decorations.
 - Configurable server URL and display name.
 
 ## Start the local server
@@ -40,7 +41,7 @@ The server listens on `127.0.0.1:4317` by default.
 5. Run **Collaboration: Join Session** in the second host.
 6. Observe the Participants view and connection status in both windows.
 
-Before any file content is shared, the extension asks for explicit workspace-sharing consent. You can enable or stop sharing later with **Collaboration: Share Workspace Files** and **Collaboration: Stop Sharing Workspace Files**. The extension synchronizes text documents opened from the active workspace using Yjs. It seeds a new shared document from the first editor's existing file when the server document is empty, applies remote edits to VS Code, sends local edits as Yjs updates, and uses chunked transfers for large payloads. On reconnect it compares local state with the server state vector and retries operations the server has not received. Only workspace file text is synchronized; cursors, selections, terminals, ports, and arbitrary file-system access are not implemented yet.
+Before any file content is shared, the extension asks for explicit workspace-sharing consent. You can enable or stop sharing later with **Collaboration: Share Workspace Files** and **Collaboration: Stop Sharing Workspace Files**. The extension synchronizes text documents opened from the active workspace using Yjs. It seeds a new shared document from the first editor's existing file when the server document is empty, applies remote edits to VS Code, sends local edits as Yjs updates, and uses chunked transfers for large payloads. On reconnect it compares local state with the server state vector and retries operations the server has not received. Workspace file text, basic cursor positions, and the first selection are shared. Cursor/selection coordinates are absolute line/character offsets and may become stale during concurrent edits; Yjs-relative cursor anchors and multi-selection support are future refinements. Terminals, ports, and arbitrary file-system access are not implemented.
 
 ## Security notes
 
