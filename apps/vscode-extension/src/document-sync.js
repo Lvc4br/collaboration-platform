@@ -40,7 +40,10 @@ class DocumentSyncController {
 
   openOnServer(entry) {
     if (entry.opened || !this.connected) return;
-    entry.opened = this.send("document.open", { documentId: entry.documentId });
+    entry.opened = true;
+    void this.send("document.open", { documentId: entry.documentId }).then((sent) => {
+      if (!sent) entry.opened = false;
+    });
   }
 
   setConnected(connected) {
@@ -58,9 +61,10 @@ class DocumentSyncController {
     try {
       if (message.type === "document.sync.response") {
         Y.applyUpdate(entry.ydoc, Buffer.from(message.payload.updateBase64, "base64"));
-        this.applyRemoteText(entry);
         if (entry.text.length === 0 && entry.document.getText().length > 0 && this.role !== "viewer") {
           this.replaceSharedText(entry, entry.document.getText());
+        } else {
+          this.applyRemoteText(entry);
         }
         return true;
       }
@@ -118,14 +122,14 @@ class DocumentSyncController {
     if (current !== entry.text.toString()) this.replaceSharedText(entry, current);
   }
 
-  sendUpdate(entry, update) {
+  async sendUpdate(entry, update) {
     if (update.byteLength < 1 || update.byteLength > MAX_TRANSFER_BYTES) {
       this.onError(new RangeError("Editor update exceeds the 16 MiB transfer limit."));
       return;
     }
     const clientSequence = ++this.sequence;
     if (update.byteLength <= MAX_UPDATE_BYTES) {
-      this.send("document.update", {
+      await this.send("document.update", {
         documentId: entry.documentId,
         updateBase64: Buffer.from(update).toString("base64"),
         clientSequence
@@ -135,18 +139,20 @@ class DocumentSyncController {
     const transferId = randomUUID();
     const bytes = Buffer.from(update);
     const totalChunks = Math.ceil(bytes.byteLength / CHUNK_BYTES);
-    this.send("document.transfer.start", {
+    const started = await this.send("document.transfer.start", {
       documentId: entry.documentId, transferId, totalBytes: bytes.byteLength,
       chunkSize: CHUNK_BYTES, sha256: sha256("sha256").update(bytes).digest("hex")
     });
+    if (!started) return;
     for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex += 1) {
       const offset = chunkIndex * CHUNK_BYTES;
-      this.send("document.transfer.chunk", {
+      const sent = await this.send("document.transfer.chunk", {
         documentId: entry.documentId, transferId, chunkIndex,
         dataBase64: bytes.subarray(offset, Math.min(offset + CHUNK_BYTES, bytes.byteLength)).toString("base64")
       });
+      if (!sent) return;
     }
-    this.send("document.transfer.complete", { documentId: entry.documentId, transferId });
+    await this.send("document.transfer.complete", { documentId: entry.documentId, transferId });
   }
 
   close(document) {
