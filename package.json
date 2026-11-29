@@ -16,6 +16,7 @@
     "validate": "node scripts/validate-foundation.mjs",
     "test": "node --test tests/*.test.mjs apps/server/test/*.test.mjs packages/persistence/test/*.test.mjs",
     "test:extension": "npm test --workspace collaboration-platform-vscode",
-    "lint:extension": "npm run lint --workspace collaboration-platform-vscode"
+    "lint:extension": "npm run lint --workspace collaboration-platform-vscode",
+    "selfhost:init": "node scripts/init-selfhost-secrets.mjs"
   }
 }

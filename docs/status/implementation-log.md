@@ -52,6 +52,11 @@ This file records the current feature-line state. The current collaborative edit
 - A standalone capability-grant domain requires explicit approval by the local host, grants only to editor participants, binds each grant to a session/resource/action set, expires within one hour, and supports local-host revocation.
 - Structured audit events reject arbitrary metadata. The package does not execute commands or access local resources.
 
+## Self-hosted deployment baseline
+- Docker Compose runs the Node 22 server and PostgreSQL 16 with persistent storage and startup migrations.
+- PostgreSQL credentials are generated locally and mounted as Compose secrets; the server accepts DATABASE_URL_FILE.
+- Server container uses a non-root user, read-only root filesystem, dropped Linux capabilities, no-new-privileges, health checks, and a loopback-only host port.
+
 ## Not implemented
 - Full account identity, organizations, SSO, and audit export.
 - Distributed rate limiting and broader load/abuse testing.

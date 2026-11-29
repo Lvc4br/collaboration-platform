@@ -34,6 +34,7 @@
 - Per-address HTTP API rate limits with bounded in-memory bucket cardinality and Retry-After responses.
 - Per-connection presence/document event limits and a bounded pending-message queue; document transfers have separate start/chunk/control limits.
 - A capability-grant domain that requires explicit local-host consent, restricts grants to editors and exact resources/actions, limits TTL to one hour, supports host revocation, and rejects arbitrary audit metadata.
+- Self-host Compose baseline keeps PostgreSQL private, binds the app to host loopback, mounts database credentials as secrets, and runs the server as a non-root read-only container with dropped capabilities.
 - Document subscription checks and subscriber-scoped broadcasts.
 - Durable update journal, optimistic sequence checks, snapshot compaction, and idempotency receipts.
 - Active WebSocket grants are revalidated on inbound messages and heartbeat; revoked tokens/participants are disconnected.

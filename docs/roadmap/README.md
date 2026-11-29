@@ -57,7 +57,8 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [ ] Revocation and local emergency stop.
 
 ## M6 — Deployment and ecosystem
-- [ ] Production self-hosted deployment and operations guide.
+- [x] Single-host Docker Compose self-hosting baseline with PostgreSQL, mounted secrets, loopback binding, and container hardening.
+- [ ] Production self-hosted operations, TLS/reverse-proxy automation, backups, and disaster recovery.
 - [ ] P2P and authenticated relay fallback.
 - [ ] Public SDK, plugin API, and additional editor adapters.
 - [ ] Organizations, SSO, retention, audit export, and operational hardening.
