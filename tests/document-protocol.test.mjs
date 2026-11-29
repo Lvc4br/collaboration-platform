@@ -18,7 +18,7 @@ test("document lifecycle and sync messages accept valid payloads", () => {
     ["document.sync.request", { documentId: "doc-1", stateVectorBase64: "AQ==" }],
     ["document.sync.response", { documentId: "doc-1", stateVectorBase64: "AQ==", updateBase64: "AQ==" }],
     ["document.update", { documentId: "doc-1", updateBase64: "AQ==", clientSequence: 0 }],
-    ["document.awareness", { documentId: "doc-1", state: { cursor: { line: 0, character: 2 } } }],
+    ["document.awareness", { documentId: "doc-1", state: { cursor: { line: 0, character: 2 }, selection: { anchorLine: 0, anchorCharacter: 1, activeLine: 0, activeCharacter: 2 } } }],
     ["document.close", { documentId: "doc-1" }]
   ];
 
