@@ -1,0 +1,72 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { InMemoryDocumentRepository, PostgresDocumentRepository } from "../src/document-repository.js";
+
+test("in-memory document journal isolates sessions and deduplicates updates", async () => {
+  const repository = new InMemoryDocumentRepository();
+  await repository.ensureDocument({ sessionId: "session-a", documentId: "src-main" });
+  await repository.ensureDocument({ sessionId: "session-b", documentId: "src-main" });
+
+  const update = new Uint8Array([1, 2, 3]);
+  assert.deepEqual(await repository.appendUpdate({
+    sessionId: "session-a", documentId: "src-main", updateId: "message-1", update
+  }), { stored: true, duplicate: false });
+  assert.deepEqual(await repository.appendUpdate({
+    sessionId: "session-a", documentId: "src-main", updateId: "message-1", update
+  }), { stored: false, duplicate: true });
+
+  const stored = await repository.getUpdates({ sessionId: "session-a", documentId: "src-main" });
+  assert.equal(stored.length, 1);
+  assert.deepEqual([...stored[0].update], [1, 2, 3]);
+  assert.deepEqual(await repository.getUpdates({ sessionId: "session-b", documentId: "src-main" }), []);
+});
+
+test("in-memory document journal rejects invalid keys and oversized updates", async () => {
+  const repository = new InMemoryDocumentRepository();
+  await assert.rejects(repository.ensureDocument({ sessionId: "s", documentId: "../secret" }), /safe identifier/);
+  await repository.ensureDocument({ sessionId: "s", documentId: "doc" });
+  await assert.rejects(repository.appendUpdate({
+    sessionId: "s", documentId: "doc", updateId: "u1", update: new Uint8Array(65537)
+  }), /between 1 byte and 64 KiB/);
+});
+
+test("Postgres journal uses a transaction and stores binary updates idempotently", async () => {
+  const calls = [];
+  const client = {
+    async query(sql, values = []) {
+      calls.push({ sql, values });
+      if (sql.includes("SELECT document_id FROM collaboration_documents")) return { rows: [{ document_id: "doc" }] };
+      if (sql.includes("SELECT 1 FROM collaboration_document_updates")) return { rows: [] };
+      if (sql.includes("COUNT(*)")) return { rows: [{ update_count: 0, total_bytes: "0" }] };
+      return { rows: [], rowCount: 1 };
+    },
+    release() { calls.push({ sql: "RELEASE" }); }
+  };
+  const pool = { async connect() { return client; }, async query() { return { rows: [] }; } };
+  const repository = new PostgresDocumentRepository(pool);
+  const result = await repository.appendUpdate({
+    sessionId: "session-a", documentId: "doc", updateId: "message-1", update: new Uint8Array([4, 5])
+  });
+  assert.deepEqual(result, { stored: true, duplicate: false });
+  assert.equal(calls[0].sql, "BEGIN");
+  assert.ok(calls.some((call) => call.sql.includes("INSERT INTO collaboration_document_updates")));
+  assert.equal(calls.at(-2).sql, "COMMIT");
+  assert.equal(calls.at(-1).sql, "RELEASE");
+});
+
+test("Postgres journal rolls back if a document is not initialized", async () => {
+  const calls = [];
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql.includes("SELECT document_id")) return { rows: [] };
+      return { rows: [] };
+    },
+    release() {}
+  };
+  const repository = new PostgresDocumentRepository({ async connect() { return client; } });
+  await assert.rejects(repository.appendUpdate({
+    sessionId: "session-a", documentId: "missing", updateId: "u1", update: new Uint8Array([1])
+  }), /not been initialized/);
+  assert.ok(calls.includes("ROLLBACK"));
+});

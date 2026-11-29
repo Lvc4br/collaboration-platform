@@ -34,3 +34,6 @@ export class InMemorySessionRepository implements SessionRepository {}
 export class PostgresSessionRepository implements SessionRepository {
   constructor(pool: { connect(): Promise<unknown>; query(text: string, values?: unknown[]): Promise<unknown> });
 }
+
+export type { DocumentRepository, DocumentUpdateRecord } from "./document-repository.d.ts";
+export { InMemoryDocumentRepository, PostgresDocumentRepository } from "./document-repository.js";
