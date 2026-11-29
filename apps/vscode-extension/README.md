@@ -40,12 +40,14 @@ The server listens on `127.0.0.1:4317` by default.
 5. Run **Collaboration: Join Session** in the second host.
 6. Observe the Participants view and connection status in both windows.
 
-The extension synchronizes text documents opened from the active workspace using Yjs. It seeds a new shared document from the first editor's existing file when the server document is empty, applies remote edits to VS Code, sends local edits as Yjs updates, and uses chunked transfers for large payloads. On reconnect it compares local state with the server state vector and retries operations the server has not received. Only workspace file text is synchronized; cursors, selections, terminals, ports, and arbitrary file-system access are not implemented yet.
+Before any file content is shared, the extension asks for explicit workspace-sharing consent. You can enable or stop sharing later with **Collaboration: Share Workspace Files** and **Collaboration: Stop Sharing Workspace Files**. The extension synchronizes text documents opened from the active workspace using Yjs. It seeds a new shared document from the first editor's existing file when the server document is empty, applies remote edits to VS Code, sends local edits as Yjs updates, and uses chunked transfers for large payloads. On reconnect it compares local state with the server state vector and retries operations the server has not received. Only workspace file text is synchronized; cursors, selections, terminals, ports, and arbitrary file-system access are not implemented yet.
 
 ## Security notes
 
 - Access tokens are stored with VS Code SecretStorage and sent in the WebSocket Authorization header.
 - Tokens are never put in the WebSocket URL.
 - Configure the server URL only to a trusted endpoint.
+- Workspace text synchronization is opt-in per collaboration session. Declining the prompt keeps presence connected but does not send file content.
 - The extension sends workspace-relative document paths, not absolute local paths; document IDs are derived from a SHA-256 hash of the relative path.
+- Text transfers are limited to 16 MiB per document update. Binary files and content outside the workspace are not shared.
 - The prototype server remains loopback-only. Do not expose it to untrusted networks.
