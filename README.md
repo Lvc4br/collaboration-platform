@@ -4,7 +4,7 @@
 
 An open-source, real-time collaborative development platform for code editors. The initial implementation targets Visual Studio Code while keeping the collaboration protocol and core domain independent from any specific editor.
 
-**Status:** foundation / pre-alpha. This repository is not production-ready and does not yet provide a working collaboration service.
+**Status:** pre-alpha. The protocol and session-domain foundations are implemented; there is no network server, authentication system, or production collaboration runtime yet.
 
 ## Product direction
 
@@ -32,7 +32,8 @@ apps/
   web-dashboard/
   server/
 packages/
-  protocol/
+  protocol/                 # Implemented: versioned message envelope and validation
+  sessions/                 # Implemented: session lifecycle and role authorization
   collaboration-engine/
   permissions/
   sdk/
@@ -52,8 +53,6 @@ scripts/
 tests/
 ```
 
-These are planned boundaries, not claims that every component is implemented.
-
 ## Getting started
 
 Requirements: Node.js 22+, npm 10+, Git.
@@ -64,7 +63,7 @@ npm run validate
 npm test
 ```
 
-The current commands validate the repository foundation only. No collaboration runtime is available yet.
+The current implementation is an in-process domain foundation. It does not yet provide network transport, persistent storage, authentication, or collaborative document merging.
 
 ## Development workflow
 
@@ -76,7 +75,7 @@ The current commands validate the repository foundation only. No collaboration r
 
 ## Current milestone
 
-**M0 — Foundation:** governance, architecture boundaries, security policies, and CI.
+**M1 — Protocol and session domain foundation.** Next: authenticated server transport, server-derived identity, persistence, and integration tests.
 
 See [the roadmap](docs/roadmap/README.md).
 

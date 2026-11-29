@@ -3,18 +3,19 @@
 This roadmap is directional. Milestones must be decomposed into reviewed issues before implementation.
 
 ## M0 — Foundation
-- [x] Repository governance and initial README.
+- [x] Repository governance and Apache-2.0 license.
 - [x] Initial architecture boundaries and ADRs.
-- [ ] Full Apache-2.0 license, NOTICE, security policy, and CI.
-- [ ] Configure branch protection and private vulnerability reporting.
+- [x] Security and contribution policies.
+- [x] Minimal CI validation.
 
-## M1 — Collaborative session MVP
-- Session create/join/leave/revocation.
-- Participant identity and presence.
-- Versioned protocol and schema validation.
-- Collaborative document synchronization.
-- Reconnect and state recovery tests.
-- Server-enforced read/write permissions.
+## M1 — Protocol and session domain
+- [x] Versioned message envelope and runtime validation.
+- [x] Session lifecycle domain operations.
+- [x] Owner/editor/viewer authorization rules.
+- [x] Unit tests for validation and role boundaries.
+- [ ] Authenticated server transport and server-derived identity.
+- [ ] Persistence and integration tests.
+- [ ] CRDT synchronization and reconnect/state recovery.
 
 ## M2 — Secure local capabilities
 - Local agent bootstrap and identity.

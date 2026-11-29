@@ -1,19 +1,25 @@
-import { access, readFile } from 'node:fs/promises';
+import { access, readFile } from "node:fs/promises";
 
 const required = [
-  'README.md',
-  'package.json',
-  'CONTRIBUTING.md',
-  'SECURITY.md',
-  'docs/architecture/overview.md',
-  'docs/roadmap/README.md',
+  "README.md", "LICENSE", "NOTICE", "CONTRIBUTING.md", "SECURITY.md",
+  "docs/architecture/overview.md", "docs/roadmap/README.md",
+  "packages/protocol/src/index.js", "packages/protocol/src/index.d.ts",
+  "packages/sessions/src/index.js", "packages/sessions/src/index.d.ts"
 ];
 
 for (const file of required) {
   await access(new URL(`../${file}`, import.meta.url));
 }
 
-const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
-if (pkg.license !== 'Apache-2.0') throw new Error('Expected Apache-2.0 license');
+const root = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+if (root.license !== "Apache-2.0") throw new Error("Expected Apache-2.0 license");
+if (!root.workspaces?.includes("packages/*")) throw new Error("npm workspaces are not configured");
 
-console.log(`Foundation validation passed (${required.length} required files).`);
+for (const workspace of ["protocol", "sessions"]) {
+  const pkg = JSON.parse(await readFile(new URL(`../packages/${workspace}/package.json`, import.meta.url), "utf8"));
+  if (!pkg.name.startsWith("@collaboration-platform/")) {
+    throw new Error(`Invalid package namespace: ${pkg.name}`);
+  }
+}
+
+console.log(`Foundation validation passed (${required.length} required files and 2 workspaces).`);
