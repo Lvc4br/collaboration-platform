@@ -1,19 +1,28 @@
 import { createHash } from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
-import { createEnvelope } from "../../../packages/protocol/src/index.js";
+import { createEnvelope, validateEnvelope } from "../../../packages/protocol/src/index.js";
+import { createSharedDocument } from "../../../packages/documents/src/index.js";
 
-const MAX_MESSAGE_BYTES = 8 * 1024;
+const MAX_MESSAGE_BYTES = 96 * 1024;
+const MAX_DOCUMENTS_PER_SESSION = 64;
 const HEARTBEAT_INTERVAL_MS = 30_000;
-
 const hashToken = (token) => createHash("sha256").update(token).digest("hex");
 
-function readBearer(request) {
+const readBearer = (request) => {
   const match = /^Bearer ([A-Za-z0-9_-]{40,100})$/.exec(request.headers.authorization ?? "");
   return match?.[1] ?? null;
-}
+};
 
 function safeSend(socket, value) {
   if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(value));
+}
+
+function encode(bytes) {
+  return Buffer.from(bytes).toString("base64");
+}
+
+function decode(value) {
+  return new Uint8Array(Buffer.from(value, "base64"));
 }
 
 export function attachRealtime(server, { repository }) {
@@ -29,6 +38,9 @@ export function attachRealtime(server, { repository }) {
   });
   const rooms = new Map();
   const participantConnections = new Map();
+  const documents = new Map();
+
+  const documentKey = (sessionId, documentId) => `${sessionId}:${documentId}`;
 
   function broadcast(sessionId, envelope, except) {
     for (const peer of rooms.get(sessionId) ?? []) {
@@ -36,16 +48,13 @@ export function attachRealtime(server, { repository }) {
     }
   }
 
-  function addPresence(sessionId, participantId, displayName, role) {
+  function addPresence(sessionId, participant) {
     let participants = participantConnections.get(sessionId);
-    if (!participants) {
-      participants = new Map();
-      participantConnections.set(sessionId, participants);
-    }
-    const current = participants.get(participantId);
-    participants.set(participantId, {
-      displayName,
-      role,
+    if (!participants) participantConnections.set(sessionId, participants = new Map());
+    const current = participants.get(participant.id);
+    participants.set(participant.id, {
+      displayName: participant.displayName,
+      role: participant.role,
       connections: (current?.connections ?? 0) + 1
     });
     return !current;
@@ -64,45 +73,148 @@ export function attachRealtime(server, { repository }) {
     return true;
   }
 
-  async function handleConnection(socket, request, identity, session) {
-    const sessionId = identity.sessionId;
+  function getDocument(sessionId, documentId, create = false) {
+    const key = documentKey(sessionId, documentId);
+    let entry = documents.get(key);
+    if (!entry && create) {
+      const sessionDocumentCount = [...documents.keys()].filter((item) => item.startsWith(`${sessionId}:`)).length;
+      if (sessionDocumentCount >= MAX_DOCUMENTS_PER_SESSION) {
+        throw new RangeError("Session document limit reached.");
+      }
+      entry = { shared: createSharedDocument({ guid: key }), subscribers: new Set() };
+      documents.set(key, entry);
+    }
+    return entry;
+  }
+
+  function closeSocketDocuments(socket) {
+    for (const documentId of socket.documentIds ?? []) {
+      const entry = getDocument(socket.sessionId, documentId);
+      if (!entry) continue;
+      entry.subscribers.delete(socket);
+      if (entry.subscribers.size === 0) {
+        entry.shared.destroy();
+        documents.delete(documentKey(socket.sessionId, documentId));
+      }
+    }
+    socket.documentIds?.clear();
+  }
+
+  function sendProtocolError(socket, sessionId, code, message) {
+    safeSend(socket, createEnvelope({
+      type: "protocol.error",
+      sessionId,
+      senderId: "server",
+      payload: { code, message }
+    }));
+  }
+
+  function handleDocumentMessage(socket, message, participant) {
+    const { type, payload } = message;
+    const { documentId } = payload;
+    if (type === "document.open") {
+      const entry = getDocument(socket.sessionId, documentId, true);
+      entry.subscribers.add(socket);
+      socket.documentIds.add(documentId);
+      const state = entry.shared.encodeState();
+      const vector = entry.shared.encodeStateVector();
+      if (state.byteLength > 64 * 1024 || vector.byteLength > 64 * 1024) {
+        sendProtocolError(socket, socket.sessionId, "DOCUMENT_TOO_LARGE", "Document state exceeds the transport limit.");
+        return;
+      }
+      safeSend(socket, createEnvelope({
+        type: "document.sync.response",
+        sessionId: socket.sessionId,
+        senderId: "server",
+        payload: { documentId, stateVectorBase64: encode(vector), updateBase64: encode(state) }
+      }));
+      return;
+    }
+
+    const entry = getDocument(socket.sessionId, documentId);
+    if (!entry || !socket.documentIds.has(documentId) || !entry.subscribers.has(socket)) {
+      sendProtocolError(socket, socket.sessionId, "DOCUMENT_NOT_OPEN", "Open the document before sending document messages.");
+      return;
+    }
+
+    if (type === "document.sync.request") {
+      const update = entry.shared.encodeUpdateSince(decode(payload.stateVectorBase64));
+      const vector = entry.shared.encodeStateVector();
+      if (update.byteLength > 64 * 1024 || vector.byteLength > 64 * 1024) {
+        sendProtocolError(socket, socket.sessionId, "DOCUMENT_TOO_LARGE", "Document state exceeds the transport limit.");
+        return;
+      }
+      safeSend(socket, createEnvelope({
+        type: "document.sync.response",
+        sessionId: socket.sessionId,
+        senderId: "server",
+        payload: { documentId, stateVectorBase64: encode(vector), updateBase64: encode(update) }
+      }));
+      return;
+    }
+
+    if (type === "document.update") {
+      if (participant.role === "viewer") {
+        sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.");
+        return;
+      }
+      entry.shared.applyUpdate(decode(payload.updateBase64), socket);
+      broadcast(socket.sessionId, createEnvelope({
+        type: "document.update",
+        sessionId: socket.sessionId,
+        senderId: participant.id,
+        payload
+      }), socket);
+      return;
+    }
+
+    if (type === "document.awareness") {
+      broadcast(socket.sessionId, createEnvelope({
+        type: "document.awareness",
+        sessionId: socket.sessionId,
+        senderId: participant.id,
+        payload
+      }), socket);
+      return;
+    }
+
+    if (type === "document.close") {
+      entry.subscribers.delete(socket);
+      socket.documentIds.delete(documentId);
+      if (entry.subscribers.size === 0) {
+        entry.shared.destroy();
+        documents.delete(documentKey(socket.sessionId, documentId));
+      }
+    }
+  }
+
+  function handleConnection(socket, identity, session) {
     const participant = session.participants.find((item) => item.id === identity.participantId);
     if (!participant || session.status !== "active") {
       socket.close(1008, "Session participant is no longer active.");
       return;
     }
 
-    let room = rooms.get(sessionId);
-    if (!room) {
-      room = new Set();
-      rooms.set(sessionId, room);
-    }
+    let room = rooms.get(identity.sessionId);
+    if (!room) rooms.set(identity.sessionId, room = new Set());
     room.add(socket);
     socket.isAlive = true;
-    socket.sessionId = sessionId;
-    socket.participantId = identity.participantId;
+    socket.sessionId = identity.sessionId;
+    socket.participantId = participant.id;
+    socket.documentIds = new Set();
 
-    const firstConnection = addPresence(sessionId, participant.id, participant.displayName, participant.role);
-    const online = [...(participantConnections.get(sessionId) ?? new Map())].map(([id, item]) => ({
-      participantId: id,
-      displayName: item.displayName,
-      role: item.role,
-      state: "active"
+    const firstConnection = addPresence(identity.sessionId, participant);
+    const online = [...(participantConnections.get(identity.sessionId) ?? new Map())].map(([id, item]) => ({
+      participantId: id, displayName: item.displayName, role: item.role, state: "active"
     }));
-
     safeSend(socket, {
-      type: "session.snapshot",
-      protocolVersion: 1,
-      sessionId,
-      participantId: participant.id,
-      participants: online
+      type: "session.snapshot", protocolVersion: 1,
+      sessionId: identity.sessionId, participantId: participant.id, participants: online
     });
 
     if (firstConnection) {
-      broadcast(sessionId, createEnvelope({
-        type: "session.join",
-        sessionId,
-        senderId: participant.id,
+      broadcast(identity.sessionId, createEnvelope({
+        type: "session.join", sessionId: identity.sessionId, senderId: participant.id,
         payload: { participantId: participant.id, displayName: participant.displayName }
       }), socket);
     }
@@ -114,41 +226,47 @@ export function attachRealtime(server, { repository }) {
         return;
       }
       let message;
-      try {
-        message = JSON.parse(data.toString());
-      } catch {
-        socket.close(1007, "Invalid JSON message.");
-        return;
-      }
+      try { message = JSON.parse(data.toString()); }
+      catch { socket.close(1007, "Invalid JSON message."); return; }
 
-      if (!message || typeof message !== "object" || Array.isArray(message) ||
-          message.type !== "presence.update" || message.protocolVersion !== 1 ||
-          message.sessionId !== sessionId || !message.payload ||
-          !["active", "idle", "focused"].includes(message.payload.state)) {
+      if (!message || message.sessionId !== identity.sessionId ||
+          !validateEnvelope(message).valid) {
         socket.close(1008, "Unsupported or invalid realtime message.");
         return;
       }
 
-      const envelope = createEnvelope({
-        type: "presence.update",
-        sessionId,
-        senderId: participant.id,
-        payload: { state: message.payload.state }
-      });
-      broadcast(sessionId, envelope, socket);
+      try {
+        if (message.type === "presence.update") {
+          broadcast(identity.sessionId, createEnvelope({
+            type: "presence.update", sessionId: identity.sessionId, senderId: participant.id,
+            payload: message.payload
+          }), socket);
+          return;
+        }
+        if (message.type.startsWith("document.")) {
+          if (message.type === "document.sync.response") {
+            socket.close(1008, "Clients cannot send server synchronization responses.");
+            return;
+          }
+          handleDocumentMessage(socket, message, participant);
+          return;
+        }
+        socket.close(1008, "Message type is not accepted from clients.");
+      } catch (error) {
+        sendProtocolError(socket, identity.sessionId, "DOCUMENT_OPERATION_FAILED",
+          error instanceof RangeError ? error.message : "Document operation rejected.");
+      }
     });
 
     socket.on("close", () => {
-      const currentRoom = rooms.get(sessionId);
+      closeSocketDocuments(socket);
+      const currentRoom = rooms.get(identity.sessionId);
       currentRoom?.delete(socket);
-      if (currentRoom?.size === 0) rooms.delete(sessionId);
-      const wentOffline = removePresence(sessionId, participant.id);
-      if (wentOffline) {
-        broadcast(sessionId, createEnvelope({
-          type: "session.leave",
-          sessionId,
-          senderId: participant.id,
-          payload: { reason: "disconnected" }
+      if (currentRoom?.size === 0) rooms.delete(identity.sessionId);
+      if (removePresence(identity.sessionId, participant.id)) {
+        broadcast(identity.sessionId, createEnvelope({
+          type: "session.leave", sessionId: identity.sessionId,
+          senderId: participant.id, payload: { reason: "disconnected" }
         }));
       }
     });
@@ -156,52 +274,31 @@ export function attachRealtime(server, { repository }) {
 
   server.on("upgrade", async (request, socket, head) => {
     let url;
-    try {
-      url = new URL(request.url ?? "/", "http://127.0.0.1");
-    } catch {
-      socket.write("HTTP/1.1 400 Bad Request\r\n\r\n");
-      socket.destroy();
-      return;
-    }
-
+    try { url = new URL(request.url ?? "/", "http://127.0.0.1"); }
+    catch { socket.write("HTTP/1.1 400 Bad Request\r\n\r\n"); socket.destroy(); return; }
     if (url.pathname !== "/v1/realtime") {
-      socket.write("HTTP/1.1 404 Not Found\r\n\r\n");
-      socket.destroy();
-      return;
+      socket.write("HTTP/1.1 404 Not Found\r\n\r\n"); socket.destroy(); return;
     }
-
     const token = readBearer(request);
     if (!token) {
-      socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
-      socket.destroy();
-      return;
+      socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n"); socket.destroy(); return;
     }
-
     try {
       const identity = await repository.getAccessIdentity(hashToken(token));
       const session = identity ? await repository.getSession(identity.sessionId) : null;
       if (!identity || !session || session.status !== "active" ||
           !session.participants.some((item) => item.id === identity.participantId)) {
-        socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
-        socket.destroy();
-        return;
+        socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n"); socket.destroy(); return;
       }
-
-      wss.handleUpgrade(request, socket, head, (client) => {
-        void handleConnection(client, request, identity, session);
-      });
+      wss.handleUpgrade(request, socket, head, (client) => handleConnection(client, identity, session));
     } catch {
-      socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
-      socket.destroy();
+      socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n"); socket.destroy();
     }
   });
 
   const heartbeat = setInterval(() => {
     for (const socket of wss.clients) {
-      if (socket.isAlive === false) {
-        socket.terminate();
-        continue;
-      }
+      if (socket.isAlive === false) { socket.terminate(); continue; }
       socket.isAlive = false;
       socket.ping();
     }
@@ -210,6 +307,8 @@ export function attachRealtime(server, { repository }) {
   return {
     close() {
       clearInterval(heartbeat);
+      for (const entry of documents.values()) entry.shared.destroy();
+      documents.clear();
       for (const socket of wss.clients) socket.terminate();
       wss.close();
     }
