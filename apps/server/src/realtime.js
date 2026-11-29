@@ -47,6 +47,42 @@ function safeSendAsync(socket, value) {
   });
 }
 
+async function sendChunkedTransfer(socket, {
+  sessionId, senderId, documentId, bytes, syncStateVectorBase64
+}) {
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength < 1 || bytes.byteLength > 16 * 1024 * 1024) {
+    throw new RangeError("Chunked transfer payload must contain between 1 byte and 16 MiB.");
+  }
+  const transferId = randomUUID();
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  const chunkCount = Math.ceil(bytes.byteLength / TRANSFER_CHUNK_BYTES);
+  const startPayload = {
+    documentId,
+    transferId,
+    totalBytes: bytes.byteLength,
+    chunkSize: TRANSFER_CHUNK_BYTES,
+    sha256: digest,
+    ...(syncStateVectorBase64 ? { syncStateVectorBase64 } : {})
+  };
+  let sent = await safeSendAsync(socket, createEnvelope({
+    type: "document.transfer.start", sessionId, senderId, payload: startPayload
+  }));
+  for (let index = 0; sent && index < chunkCount && socket.readyState === WebSocket.OPEN; index += 1) {
+    const chunk = bytes.subarray(index * TRANSFER_CHUNK_BYTES, (index + 1) * TRANSFER_CHUNK_BYTES);
+    sent = await safeSendAsync(socket, createEnvelope({
+      type: "document.transfer.chunk", sessionId, senderId,
+      payload: { documentId, transferId, chunkIndex: index, dataBase64: encode(chunk) }
+    }));
+  }
+  if (sent && socket.readyState === WebSocket.OPEN) {
+    sent = await safeSendAsync(socket, createEnvelope({
+      type: "document.transfer.complete", sessionId, senderId,
+      payload: { documentId, transferId }
+    }));
+  }
+  return sent;
+}
+
 function encode(bytes) {
   return Buffer.from(bytes).toString("base64");
 }
@@ -227,18 +263,25 @@ export function attachRealtime(server, {
       socket.documentIds.add(documentId);
       const state = entry.shared.encodeState();
       const vector = entry.shared.encodeStateVector();
-      if (state.byteLength > 64 * 1024 || vector.byteLength > 64 * 1024) {
+      if (vector.byteLength > 64 * 1024 || state.byteLength > 16 * 1024 * 1024) {
         entry.subscribers.delete(socket);
         socket.documentIds.delete(documentId);
-        sendProtocolError(socket, socket.sessionId, "DOCUMENT_TOO_LARGE", "Document state exceeds the transport limit.");
+        sendProtocolError(socket, socket.sessionId, "DOCUMENT_TOO_LARGE", "Document state exceeds the configured synchronization limit.");
         return;
       }
-      safeSend(socket, createEnvelope({
-        type: "document.sync.response",
-        sessionId: socket.sessionId,
-        senderId: "server",
-        payload: { documentId, stateVectorBase64: encode(vector), updateBase64: encode(state) }
-      }));
+      if (state.byteLength > 64 * 1024) {
+        await sendChunkedTransfer(socket, {
+          sessionId: socket.sessionId, senderId: "server", documentId,
+          bytes: state, syncStateVectorBase64: encode(vector)
+        });
+      } else {
+        safeSend(socket, createEnvelope({
+          type: "document.sync.response",
+          sessionId: socket.sessionId,
+          senderId: "server",
+          payload: { documentId, stateVectorBase64: encode(vector), updateBase64: encode(state) }
+        }));
+      }
       return;
     }
 
@@ -252,16 +295,23 @@ export function attachRealtime(server, {
       await entry.writeQueue;
       const update = entry.shared.encodeUpdateSince(decode(payload.stateVectorBase64));
       const vector = entry.shared.encodeStateVector();
-      if (update.byteLength > 64 * 1024 || vector.byteLength > 64 * 1024) {
-        sendProtocolError(socket, socket.sessionId, "DOCUMENT_TOO_LARGE", "Document state exceeds the transport limit.");
+      if (vector.byteLength > 64 * 1024 || update.byteLength > 16 * 1024 * 1024) {
+        sendProtocolError(socket, socket.sessionId, "DOCUMENT_TOO_LARGE", "Document synchronization exceeds the configured limit.");
         return;
       }
-      safeSend(socket, createEnvelope({
-        type: "document.sync.response",
-        sessionId: socket.sessionId,
-        senderId: "server",
-        payload: { documentId, stateVectorBase64: encode(vector), updateBase64: encode(update) }
-      }));
+      if (update.byteLength > 64 * 1024) {
+        await sendChunkedTransfer(socket, {
+          sessionId: socket.sessionId, senderId: "server", documentId,
+          bytes: update, syncStateVectorBase64: encode(vector)
+        });
+      } else {
+        safeSend(socket, createEnvelope({
+          type: "document.sync.response",
+          sessionId: socket.sessionId,
+          senderId: "server",
+          payload: { documentId, stateVectorBase64: encode(vector), updateBase64: encode(update) }
+        }));
+      }
       return;
     }
 
@@ -321,6 +371,10 @@ export function attachRealtime(server, {
     }
 
     if (type === "document.transfer.start") {
+      if (payload.syncStateVectorBase64 !== undefined) {
+        sendProtocolError(socket, socket.sessionId, "INVALID_TRANSFER_DIRECTION", "Clients cannot initiate server synchronization transfers.");
+        return;
+      }
       if (!allowTransferOperation(socket, "start")) {
         sendProtocolError(socket, socket.sessionId, "RATE_LIMITED", "Too many document transfers; retry later.");
         return;
@@ -388,27 +442,14 @@ export function attachRealtime(server, {
           candidate.destroy();
         }
 
-        const outgoingTransferId = randomUUID();
-        const chunkCount = Math.ceil(transferredUpdate.byteLength / TRANSFER_CHUNK_BYTES);
-        const digest = createHash("sha256").update(transferredUpdate).digest("hex");
         for (const peer of [...entry.subscribers]) {
           if (peer === socket || peer.readyState !== WebSocket.OPEN) continue;
-          let sent = await safeSendAsync(peer, createEnvelope({
-            type: "document.transfer.start", sessionId: socket.sessionId, senderId: participant.id,
-            payload: { documentId, transferId: outgoingTransferId,
-              totalBytes: transferredUpdate.byteLength, chunkSize: TRANSFER_CHUNK_BYTES, sha256: digest }
-          }));
-          for (let index = 0; sent && index < chunkCount && peer.readyState === WebSocket.OPEN; index += 1) {
-            const chunk = transferredUpdate.subarray(index * TRANSFER_CHUNK_BYTES, (index + 1) * TRANSFER_CHUNK_BYTES);
-            sent = await safeSendAsync(peer, createEnvelope({
-              type: "document.transfer.chunk", sessionId: socket.sessionId, senderId: participant.id,
-              payload: { documentId, transferId: outgoingTransferId, chunkIndex: index, dataBase64: encode(chunk) }
-            }));
-          }
-          if (sent && peer.readyState === WebSocket.OPEN) await safeSendAsync(peer, createEnvelope({
-            type: "document.transfer.complete", sessionId: socket.sessionId, senderId: participant.id,
-            payload: { documentId, transferId: outgoingTransferId }
-          }));
+          await sendChunkedTransfer(peer, {
+            sessionId: socket.sessionId,
+            senderId: participant.id,
+            documentId,
+            bytes: transferredUpdate
+          });
         }
       });
       return;
