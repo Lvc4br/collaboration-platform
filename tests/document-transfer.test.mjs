@@ -66,3 +66,15 @@ test("rejects oversized declarations and use after close", () => {
   assert.throws(() => start(assembler, fixture(Buffer.alloc(65))), /outside configured limits/);
   assembler.close(); assert.throws(() => start(assembler, fixture()), /closed/);
 });
+
+test("expires inactive transfers and releases reserved memory", async () => {
+  const assembler = new DocumentTransferAssembler({ timeoutMs: 10 });
+  const f = fixture();
+  start(assembler, f);
+  assert.equal(assembler.activeCount, 1);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(assembler.activeCount, 0);
+  assert.equal(assembler.reservedBytes, 0);
+  assert.throws(() => assembler.complete(f), /Unknown transfer/);
+  assembler.close();
+});
