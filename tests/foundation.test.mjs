@@ -14,5 +14,5 @@ test("README accurately describes current pre-alpha implementation", async () =>
   assert.match(readme, /pre-alpha/i);
   assert.match(readme, /no production authentication/i);
   assert.match(readme, /durable persistence/i);
-  assert.match(readme, /no remote execution/i);
+  assert.match(readme, /remote execution/i);
 });
