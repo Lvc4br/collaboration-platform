@@ -1,4 +1,5 @@
 import test from "node:test";
+import { createHash, randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { WebSocket } from "ws";
@@ -341,6 +342,104 @@ test("failed durable append is not broadcast to document subscribers", { timeout
     })).length, 0);
     owner.close();
     secondConnection.close();
+  } finally {
+    source.destroy();
+    await env.close();
+  }
+});
+
+
+test("chunked Yjs updates are permission-checked, persisted as snapshots, and relayed in bounded chunks", { timeout: 20000 }, async () => {
+  const documentRepository = new InMemoryDocumentRepository();
+  const env = await setup({ documentRepository });
+  const source = createSharedDocument();
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const ownerSnapshot = nextMessage(owner, "chunk transfer owner snapshot");
+    await once(owner, "open");
+    await ownerSnapshot;
+
+    const join = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Read only", inviteToken: host.inviteToken })
+    });
+    const viewerIdentity = await join.json();
+    const viewer = connect(env.wsUrl, viewerIdentity.accessToken);
+    const viewerSnapshot = nextMessage(viewer, "chunk transfer viewer snapshot");
+    await once(viewer, "open");
+    await viewerSnapshot;
+
+    const observer = connect(env.wsUrl, host.accessToken);
+    const observerSnapshot = nextMessage(observer, "chunk transfer observer snapshot");
+    await once(observer, "open");
+    await observerSnapshot;
+
+    for (const socket of [owner, viewer, observer]) {
+      sendEnvelope(socket, "document.open", { documentId: "large-doc" }, host.sessionId);
+      assert.equal((await nextMessage(socket, "large document open")).type, "document.sync.response");
+    }
+
+    source.getText().insert(0, "large collaborative payload ".repeat(5000));
+    const update = Buffer.from(source.encodeState());
+    assert.ok(update.byteLength > 64 * 1024);
+    const transferId = randomUUID();
+    const chunkSize = 48 * 1024;
+    sendEnvelope(owner, "document.transfer.start", {
+      documentId: "large-doc", transferId, totalBytes: update.byteLength,
+      chunkSize, sha256: createHash("sha256").update(update).digest("hex")
+    }, host.sessionId);
+    const totalChunks = Math.ceil(update.byteLength / chunkSize);
+    for (let index = 0; index < totalChunks; index += 1) {
+      const chunk = update.subarray(index * chunkSize, (index + 1) * chunkSize);
+      sendEnvelope(owner, "document.transfer.chunk", {
+        documentId: "large-doc", transferId, chunkIndex: index, dataBase64: chunk.toString("base64")
+      }, host.sessionId);
+    }
+    sendEnvelope(owner, "document.transfer.complete", { documentId: "large-doc", transferId }, host.sessionId);
+
+    const start = await nextMessage(observer, "outbound transfer start");
+    assert.equal(start.type, "document.transfer.start");
+    const received = Buffer.alloc(start.payload.totalBytes);
+    for (let index = 0; index < Math.ceil(start.payload.totalBytes / start.payload.chunkSize); index += 1) {
+      const chunkMessage = await nextMessage(observer, "outbound transfer chunk");
+      assert.equal(chunkMessage.type, "document.transfer.chunk");
+      const chunk = Buffer.from(chunkMessage.payload.dataBase64, "base64");
+      chunk.copy(received, chunkMessage.payload.chunkIndex * start.payload.chunkSize);
+    }
+    const complete = await nextMessage(observer, "outbound transfer complete");
+    assert.equal(complete.type, "document.transfer.complete");
+    assert.equal(createHash("sha256").update(received).digest("hex"), start.payload.sha256);
+
+    const stored = await documentRepository.getDocumentSnapshot({
+      sessionId: host.sessionId, documentId: "large-doc"
+    });
+    assert.ok(stored.snapshot.byteLength > 64 * 1024);
+    assert.deepEqual(await documentRepository.getUpdates({
+      sessionId: host.sessionId, documentId: "large-doc"
+    }), []);
+
+    const replica = createSharedDocument();
+    try {
+      replica.applySnapshot(received);
+      assert.equal(replica.getText().toString(), source.getText().toString());
+    } finally {
+      replica.destroy();
+    }
+
+    const forbiddenTransferId = randomUUID();
+    sendEnvelope(viewer, "document.transfer.start", {
+      documentId: "large-doc", transferId: forbiddenTransferId,
+      totalBytes: 1, chunkSize: 1, sha256: createHash("sha256").update(Buffer.from([1])).digest("hex")
+    }, host.sessionId);
+    const denied = await nextMessage(viewer, "viewer chunk transfer denial");
+    assert.equal(denied.type, "protocol.error");
+    assert.equal(denied.payload.code, "READ_ONLY");
+
+    owner.close();
+    viewer.close();
+    observer.close();
   } finally {
     source.destroy();
     await env.close();
