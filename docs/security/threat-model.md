@@ -33,3 +33,6 @@
 - Secret-aware file exclusions and redaction.
 - Auditable grants, revocations, and sensitive actions.
 - Security tests for cross-session and cross-role access.
+
+## Current local API limitations
+The initial API binds only to loopback, uses in-memory state, and returns bearer secrets once. It is a development prototype, not a production security boundary. Do not expose it to a network or use it with sensitive workspaces.

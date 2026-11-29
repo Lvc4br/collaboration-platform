@@ -8,14 +8,18 @@ This roadmap is directional. Milestones must be decomposed into reviewed issues 
 - [x] Security and contribution policies.
 - [x] Minimal CI validation.
 
-## M1 — Protocol and session domain
+## M1 — Session protocol and API
 - [x] Versioned message envelope and runtime validation.
 - [x] Session lifecycle domain operations.
 - [x] Owner/editor/viewer authorization rules.
 - [x] Unit tests for validation and role boundaries.
-- [ ] Authenticated server transport and server-derived identity.
-- [ ] Persistence and integration tests.
-- [ ] CRDT synchronization and reconnect/state recovery.
+- [x] Local-only HTTP session API.
+- [x] Bearer-token session access and invitation flow.
+- [x] API tests for access control and invitation validation.
+- [ ] Durable persistence and token revocation.
+- [ ] Hardened authentication and rate limiting.
+- [ ] WebSocket transport, presence fan-out, and CRDT synchronization.
+- [ ] Reconnect and state recovery tests.
 
 ## M2 — Secure local capabilities
 - Local agent bootstrap and identity.

@@ -4,7 +4,13 @@
 
 An open-source, real-time collaborative development platform for code editors. The initial implementation targets Visual Studio Code while keeping the collaboration protocol and core domain independent from any specific editor.
 
-**Status:** pre-alpha. The protocol and session-domain foundations are implemented; there is no network server, authentication system, or production collaboration runtime yet.
+**Status:** pre-alpha. The versioned protocol, session domain, and local-only HTTP session API are implemented. There is no production authentication, durable persistence, realtime document synchronization, or remote execution.
+
+## Implemented foundations
+
+- `@collaboration-platform/protocol`: versioned envelopes and runtime message validation.
+- `@collaboration-platform/sessions`: immutable session lifecycle and owner/editor/viewer authorization.
+- `@collaboration-platform/server`: loopback-only HTTP API with bearer-token session access and invitation flow.
 
 ## Product direction
 
@@ -28,9 +34,9 @@ An open-source, real-time collaborative development platform for code editors. T
 
 ```text
 apps/
+  server/                   # Implemented: local-only HTTP session API
   vscode-extension/
   web-dashboard/
-  server/
 packages/
   protocol/                 # Implemented: versioned message envelope and validation
   sessions/                 # Implemented: session lifecycle and role authorization
@@ -61,9 +67,10 @@ Requirements: Node.js 22+, npm 10+, Git.
 npm install
 npm run validate
 npm test
+npm run start --workspace @collaboration-platform/server
 ```
 
-The current implementation is an in-process domain foundation. It does not yet provide network transport, persistent storage, authentication, or collaborative document merging.
+The local API binds to `127.0.0.1:4317`. Read [the server guide](apps/server/README.md) before using it. It is not safe to expose publicly.
 
 ## Development workflow
 
@@ -75,7 +82,7 @@ The current implementation is an in-process domain foundation. It does not yet p
 
 ## Current milestone
 
-**M1 — Protocol and session domain foundation.** Next: authenticated server transport, server-derived identity, persistence, and integration tests.
+**M1 — Session protocol, domain, and local API foundation.** Next: persistent storage, hardened authentication, WebSocket transport, and realtime sync.
 
 See [the roadmap](docs/roadmap/README.md).
 
