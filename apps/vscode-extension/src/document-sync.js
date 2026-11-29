@@ -5,6 +5,18 @@ const LOCAL_ORIGIN = Symbol("collaboration-local");
 const REMOTE_ORIGIN = Symbol("collaboration-remote");
 const MAX_PENDING_BYTES = 16 * 1024 * 1024;
 const normalizeText = (value) => value.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+const EXCLUDED_DIRECTORIES = new Set([".git", "node_modules", ".venv", "venv", "dist", "build", "coverage", ".ssh", ".aws", ".gnupg"]);
+const SENSITIVE_FILE = /^(?:\.env(?:\..*)?|\.npmrc|\.pypirc|\.netrc|id_rsa|id_ed25519|id_ecdsa|id_dsa|authorized_keys|known_hosts|credentials(?:\.json)?|service-account\.json)$/i;
+const SENSITIVE_EXTENSION = /\.(?:pem|key|p12|pfx|kdbx|jks)$/i;
+
+function isExcludedPath(relativePath) {
+  const lower = relativePath.toLowerCase();
+  const segments = lower.split("/");
+  if (segments.some((segment) => EXCLUDED_DIRECTORIES.has(segment))) return true;
+  if (segments.some((segment) => segment === "secrets" || segment === "secret" || segment === "credentials")) return true;
+  const filename = segments.at(-1) ?? "";
+  return SENSITIVE_FILE.test(filename) || SENSITIVE_EXTENSION.test(filename) || lower.startsWith(".config/gcloud/");
+}
 
 function documentIdentity(vscode, document) {
   if (!document?.uri || document.uri.scheme !== "file") return null;
@@ -17,7 +29,7 @@ function documentIdentity(vscode, document) {
   if ((vscode.workspace.workspaceFolders ?? []).length > 1) {
     relativePath = `${folder.name}/${relativePath}`;
   }
-  if (relativePath.length > 2048) return null;
+  if (relativePath.length > 2048 || isExcludedPath(relativePath)) return null;
   const documentId = createHash("sha256").update(relativePath).digest("hex").slice(0, 32);
   return { documentId, path: relativePath };
 }
