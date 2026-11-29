@@ -9,7 +9,7 @@ An open-source collaborative development platform. The first editor adapter targ
 ## Implemented on the current feature line
 
 - Versioned protocol envelopes and runtime message validation.
-- Session lifecycle with owner/editor/viewer authorization and bearer-token hashing.
+- Session lifecycle with owner/editor/viewer authorization, bearer-token hashing, and per-address HTTP rate limits.
 - In-memory and PostgreSQL repositories, migrations, runtime storage selection, document journal, snapshot compaction, and idempotent transfer receipts.
 - Authenticated WebSocket presence, document subscriptions, Yjs updates, state-vector synchronization, and subscriber-scoped fan-out.
 - Bounded chunked transfers: 16 MiB maximum payload, 48 KiB raw chunks, SHA-256 verification, per-connection transfer limits, timeouts, and outbound backpressure.
