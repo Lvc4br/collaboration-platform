@@ -103,3 +103,13 @@ test("chunked sync start optionally carries a bounded server state vector", () =
     sha256: "a".repeat(64), syncStateVectorBase64: "not base64"
   })).valid, false);
 });
+
+
+test("document awareness removal validates participant and document identifiers", () => {
+  assert.equal(validateEnvelope(envelope("document.awareness.remove", {
+    documentId: "doc-1", participantId: "participant-1"
+  })).valid, true);
+  assert.equal(validateEnvelope(envelope("document.awareness.remove", {
+    documentId: "doc-1", participantId: "../other"
+  })).valid, false);
+});
