@@ -204,6 +204,115 @@ class DocumentSyncManager {
     }
   }
 
+  setParticipants(items) {
+    this.participants = new Map(items.map((participant) => [participant.participantId, participant]));
+    const activeIds = new Set(this.participants.keys());
+    for (const entry of this.entries.values()) {
+      for (const participantId of entry.remoteAwareness.keys()) {
+        if (!activeIds.has(participantId)) entry.remoteAwareness.delete(participantId);
+      }
+      this.renderAwareness(entry);
+    }
+    for (const [participantId, decoration] of this.decorations) {
+      if (!activeIds.has(participantId)) {
+        decoration.dispose();
+        this.decorations.delete(participantId);
+      }
+    }
+  }
+
+  handleLocalSelection(event) {
+    const editor = event.textEditor;
+    if (!editor?.document) return;
+    const entry = this.byUri.get(editor.document.uri.toString());
+    if (!entry || !entry.openSent) return;
+    const selection = event.selections?.[0] ?? editor.selection;
+    if (!selection) return;
+    entry.pendingAwareness = {
+      cursor: { line: selection.active.line, character: selection.active.character },
+      selection: {
+        anchorLine: selection.anchor.line, anchorCharacter: selection.anchor.character,
+        activeLine: selection.active.line, activeCharacter: selection.active.character
+      }
+    };
+    if (entry.awarenessTimer) return;
+    entry.awarenessTimer = setTimeout(() => {
+      entry.awarenessTimer = null;
+      if (!entry.pendingAwareness || !entry.openSent) return;
+      this.sendMessage("document.awareness", { documentId: entry.documentId, state: entry.pendingAwareness });
+      entry.pendingAwareness = null;
+    }, 50);
+  }
+
+  sendAwarenessForVisibleDocuments() {
+    for (const editor of this.vscode.window?.visibleTextEditors ?? []) {
+      this.handleLocalSelection({ textEditor: editor, selections: editor.selections });
+    }
+  }
+
+  getDecoration(participantId, participant) {
+    let decoration = this.decorations.get(participantId);
+    if (decoration) return decoration;
+    const palette = ["#3B82F6", "#16A34A", "#D97706", "#9333EA", "#DB2777", "#0891B2", "#DC2626", "#4F46E5"];
+    let hash = 0;
+    for (const character of participantId) hash = ((hash * 31) + character.charCodeAt(0)) >>> 0;
+    const color = palette[hash % palette.length];
+    const label = String(participant?.displayName ?? "Collaborator").slice(0, 24);
+    decoration = this.vscode.window.createTextEditorDecorationType({
+      backgroundColor: color + "22", borderColor: color, borderStyle: "solid", borderWidth: "1px",
+      overviewRulerColor: color, overviewRulerLane: this.vscode.OverviewRulerLane.Right,
+      after: { contentText: " " + label, color }
+    });
+    this.decorations.set(participantId, decoration);
+    return decoration;
+  }
+
+  renderAwareness(entry) {
+    const editors = (this.vscode.window?.visibleTextEditors ?? []).filter(
+      (editor) => editor.document.uri.toString() === entry.uriKey
+    );
+    for (const [participantId, state] of entry.remoteAwareness) {
+      const participant = this.participants.get(participantId);
+      if (participant?.self) continue;
+      const decoration = this.getDecoration(participantId, participant);
+      const lineCount = Math.max(1, entry.document.lineCount ?? 1);
+      const toPosition = (line, character) => {
+        const safeLine = Math.min(Math.max(0, line), lineCount - 1);
+        const maxCharacter = entry.document.lineAt ? entry.document.lineAt(safeLine).text.length : character;
+        return new this.vscode.Position(safeLine, Math.min(Math.max(0, character), maxCharacter));
+      };
+      const ranges = [];
+      if (state.selection) {
+        ranges.push(new this.vscode.Range(
+          toPosition(state.selection.anchorLine, state.selection.anchorCharacter),
+          toPosition(state.selection.activeLine, state.selection.activeCharacter)
+        ));
+      }
+      if (state.cursor) {
+        const cursor = toPosition(state.cursor.line, state.cursor.character);
+        ranges.push(new this.vscode.Range(cursor, cursor));
+      }
+      for (const editor of editors) editor.setDecorations(decoration, ranges);
+    }
+    for (const [participantId, decoration] of this.decorations) {
+      if (!entry.remoteAwareness.has(participantId)) {
+        for (const editor of editors) editor.setDecorations(decoration, []);
+      }
+    }
+  }
+
+  renderAllAwareness() {
+    for (const entry of this.entries.values()) this.renderAwareness(entry);
+  }
+
+  clearEntryDecorations(entry) {
+    const editors = (this.vscode.window?.visibleTextEditors ?? []).filter(
+      (editor) => editor.document.uri.toString() === entry.uriKey
+    );
+    for (const decoration of this.decorations.values()) {
+      for (const editor of editors) editor.setDecorations(decoration, []);
+    }
+  }
   async handleMessage(message) {
     const payload = message.payload ?? {};
     if (message.type === "protocol.error") {
@@ -307,10 +416,15 @@ class DocumentSyncManager {
   stop() {
     for (const entry of this.entries.values()) {
       if (entry.openSent) this.sendMessage("document.close", { documentId: entry.documentId });
+      if (entry.awarenessTimer) clearTimeout(entry.awarenessTimer);
+      this.clearEntryDecorations(entry);
       entry.ydoc.destroy();
     }
     this.entries.clear();
     this.byUri.clear();
+    for (const decoration of this.decorations.values()) decoration.dispose();
+    this.decorations.clear();
+    this.participants.clear();
     for (const disposable of this.disposables.splice(0)) disposable.dispose();
     this.started = false;
   }
