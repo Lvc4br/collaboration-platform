@@ -27,7 +27,9 @@ test("self-host secrets are generated randomly and excluded from source/build co
   const dockerignore = await readFile(new URL("../.dockerignore", import.meta.url), "utf8");
   assert.match(initializer, /randomBytes\(32\)/);
   assert.match(initializer, /chmod\(directory, 0o700\)/);
-  assert.match(initializer, /mode: 0o444/);
+  assert.equal([...initializer.matchAll(/mode: 0o444/g)].length, 2);
+  assert.match(initializer, /chmod\(passwordPath, 0o444\)/);
+  assert.match(initializer, /chmod\(databaseUrlPath, 0o444\)/);
   assert.match(gitignore, /\/secrets\//);
   assert.match(dockerignore, /secrets/);
 });
