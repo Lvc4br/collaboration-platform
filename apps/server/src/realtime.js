@@ -103,6 +103,9 @@ export function attachRealtime(server, {
       if (!await send("document.transfer.chunk", {
         documentId, transferId, chunkIndex, dataBase64: encode(chunk)
       })) return false;
+      // Yield between frames so the WebSocket implementation can flush the
+      // current chunk before the producer queues the next one.
+      await new Promise((resolve) => setTimeout(resolve, 0));
     }
 
     return send("document.transfer.complete", { documentId, transferId });
