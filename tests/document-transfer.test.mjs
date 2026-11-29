@@ -45,7 +45,7 @@ test("keeps incomplete transfers until abort and releases reservations", () => {
 });
 test("rejects document mismatch, invalid indices, and malformed base64", () => {
   const assembler = new DocumentTransferAssembler(), f = fixture(); start(assembler, f);
-  assert.throws(() => assembler.addChunk({ ...f, chunkIndex: 0, dataBase64: "YQ==" }), /Unknown transfer/);
+  assert.throws(() => assembler.addChunk({ ...f, documentId: "other-document", chunkIndex: 0, dataBase64: "YQ==" }), /Unknown transfer/);
   assert.throws(() => assembler.addChunk({ ...f, chunkIndex: -1, dataBase64: "YQ==" }), /chunkIndex/);
   assert.throws(() => assembler.addChunk({ ...f, chunkIndex: 0, dataBase64: "%%%!" }), /base64/);
   assembler.close();
