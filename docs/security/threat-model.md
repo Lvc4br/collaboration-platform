@@ -28,11 +28,12 @@
 
 ## Mitigations implemented on the current feature line
 - Random bearer credentials and server-side token-hash lookup.
-- Owner/editor/viewer authorization for session and document writes.
+- Owner/editor/viewer authorization for session and document writes, refreshed for already-connected sockets.
 - WebSocket authentication before session-room admission; credentials stay out of URLs.
 - Runtime schema validation, frame-size limits, 16 MiB transfer ceiling, 48 KiB chunks, SHA-256 verification, timeout cleanup, and transfer rate limits.
 - Document subscription checks and subscriber-scoped broadcasts.
 - Durable update journal, optimistic sequence checks, snapshot compaction, and idempotency receipts.
+- Active WebSocket grants are revalidated on inbound messages and heartbeat; revoked tokens/participants are disconnected.
 - VS Code SecretStorage for access tokens.
 - Explicit workspace-sharing consent, workspace-relative paths, and default exclusions for common secret files/directories and binary/out-of-workspace content.
 

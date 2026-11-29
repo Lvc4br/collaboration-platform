@@ -32,7 +32,7 @@ This file records the current feature-line state. The current collaborative edit
 - Token hash resolved server-side to session and participant.
 - Session-scoped in-memory rooms and multiple connections per participant.
 - Initial online participant snapshot, join/leave fan-out, and ping/pong heartbeat.
-- Document subscriptions, role checks, state-vector synchronization, and subscriber-only update fan-out.
+- Document subscriptions, role checks refreshed against the current session on every message, active socket revocation, state-vector synchronization, and subscriber-only update fan-out.
 - Large initial sync, incremental sync, and inbound updates use bounded 48 KiB chunks, 16 MiB transfer ceilings, SHA-256 validation, timeouts, per-connection rate limits, and awaited outbound sends.
 - Presence/awareness and document state remain single-process; distributed fan-out is not implemented.
 
@@ -48,7 +48,6 @@ This file records the current feature-line state. The current collaborative edit
 - Cursor and first-selection awareness with participant-colored decorations and Yjs relative anchors.
 
 ## Not implemented
-- Active WebSocket invalidation on token revocation.
 - Full account identity, organizations, SSO, and audit export.
 - General event rate limiting beyond transfer operations.
 - Terminal, filesystem execution, debugging, or port-forwarding sharing.
