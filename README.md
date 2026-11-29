@@ -46,7 +46,7 @@ npm run test:extension
 npm run start --workspace @collaboration-platform/server
 ```
 
-The development server binds to `127.0.0.1:4317` and uses in-memory storage by default. To use PostgreSQL, set `COLLABORATION_STORAGE=postgres` and `DATABASE_URL`; migrations run during startup. Production mode requires PostgreSQL and defaults to binding on `0.0.0.0`, so production deployments must be deliberately networked and protected.
+The development server binds to `127.0.0.1:4317`; the default server still uses in-memory storage in development. To use PostgreSQL, set `COLLABORATION_STORAGE=postgres` and `DATABASE_URL`; migrations run during startup. Production mode requires PostgreSQL and defaults to binding on `0.0.0.0`, so production deployments must be deliberately networked and protected.
 
 Open `apps/vscode-extension` in VS Code and press `F5` to launch an Extension Development Host. Start the server, create a session, and invite a second development host. Accept the workspace-sharing consent prompt before sharing file contents.
 
