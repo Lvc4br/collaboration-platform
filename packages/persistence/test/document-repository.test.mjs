@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { InMemoryDocumentRepository, PostgresDocumentRepository } from "../src/document-repository.js";
 
 test("in-memory document journal isolates sessions and deduplicates updates", async () => {
@@ -94,8 +95,8 @@ test("Postgres journal rejects an update ID collision with different bytes", asy
       if (sql.includes("SELECT snapshot_sequence")) {
         return { rows: [{ snapshot_sequence: "0", latest_sequence: "1" }] };
       }
-      if (sql.includes("SELECT update_data, sequence FROM collaboration_document_updates")) {
-        return { rows: [{ update_data: Buffer.from([1, 2]), sequence: "1" }] };
+      if (sql.includes("SELECT payload_hash, hash_algorithm, sequence")) {
+        return { rows: [{ payload_hash: createHash("sha256").update(Buffer.from([1, 2])).digest("hex"), hash_algorithm: "sha256", sequence: "1" }] };
       }
       return { rows: [] };
     },
@@ -170,4 +171,12 @@ test("in-memory journal rejects stale writers and preserves later updates during
   const remaining = await repository.getUpdates({ sessionId: "session-a", documentId: "doc" });
   assert.equal(remaining.length, 1);
   assert.equal(remaining[0].sequence, second.sequence);
+  assert.deepEqual(await repository.appendUpdate({
+    sessionId: "session-a", documentId: "doc", updateId: "u1", update: new Uint8Array([1]),
+    expectedSequence: 2
+  }), { stored: false, duplicate: true, sequence: first.sequence });
+  await assert.rejects(repository.appendUpdate({
+    sessionId: "session-a", documentId: "doc", updateId: "u1", update: new Uint8Array([9]),
+    expectedSequence: 2
+  }), /different payload/);
 });
