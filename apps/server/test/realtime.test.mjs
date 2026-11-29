@@ -145,6 +145,7 @@ test("Yjs document sync is session-scoped and viewer writes are rejected", { tim
     const viewer = connect(env.wsUrl, guest.accessToken);
     await once(viewer, "open");
     await nextMessage(viewer); // session snapshot
+    await nextMessage(owner); // session.join for the viewer
 
     const observerJoin = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
       method: "POST",
@@ -155,6 +156,8 @@ test("Yjs document sync is session-scoped and viewer writes are rejected", { tim
     const observer = connect(env.wsUrl, observerCredentials.accessToken);
     await once(observer, "open");
     await nextMessage(observer); // session snapshot; intentionally does not open the document
+    await nextMessage(owner); // session.join for the observer
+    await nextMessage(viewer); // session.join for the observer
 
     sendEnvelope(owner, "document.open", { documentId: "doc-main" }, host.sessionId);
     const ownerInitialSync = await nextMessage(owner);
