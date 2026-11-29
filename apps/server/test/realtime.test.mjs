@@ -132,6 +132,43 @@ function nextMessage(socket, label = "unspecified message") {
   });
 }
 
+function createMessageQueue(socket) {
+  const buffered = [];
+  const waiters = [];
+  socket.on("message", (data) => {
+    const message = JSON.parse(data.toString());
+    const index = waiters.findIndex((waiter) => waiter.type === message.type);
+    if (index >= 0) {
+      const [waiter] = waiters.splice(index, 1);
+      clearTimeout(waiter.timer);
+      waiter.resolve(message);
+    } else {
+      buffered.push(message);
+    }
+  });
+  socket.on("close", (code, reason) => {
+    for (const waiter of waiters.splice(0)) {
+      clearTimeout(waiter.timer);
+      waiter.reject(new Error(`WebSocket closed before ${waiter.type} (code ${code}): ${reason.toString()}`));
+    }
+  });
+  return {
+    next(type) {
+      const index = buffered.findIndex((message) => message.type === type);
+      if (index >= 0) return Promise.resolve(buffered.splice(index, 1)[0]);
+      return new Promise((resolve, reject) => {
+        const waiter = { type, resolve, reject, timer: null };
+        waiter.timer = setTimeout(() => {
+          const position = waiters.indexOf(waiter);
+          if (position >= 0) waiters.splice(position, 1);
+          reject(new Error(`Timed out waiting for queued websocket message type: ${type}.`));
+        }, 5000);
+        waiters.push(waiter);
+      });
+    }
+  };
+}
+
 function nextMessageType(socket, type, label = type) {
   return new Promise((resolve, reject) => {
     const cleanup = () => {
@@ -478,6 +515,110 @@ test("chunked Yjs updates are permission-checked, persisted as snapshots, and re
     observer.close();
   } finally {
     source.destroy();
+    await env.close();
+  }
+});
+
+
+test("large documents use chunked initial open and incremental sync responses", { timeout: 30000 }, async () => {
+  const documentRepository = new InMemoryDocumentRepository();
+  const env = await setup({ documentRepository });
+  const source = createSharedDocument();
+  const empty = createSharedDocument();
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const ownerSnapshot = nextMessage(owner, "large sync owner session snapshot");
+    await once(owner, "open");
+    await ownerSnapshot;
+    sendEnvelope(owner, "document.open", { documentId: "initial-large-sync" }, host.sessionId);
+    assert.equal((await nextMessage(owner, "owner small initial sync")).type, "document.sync.response");
+
+    source.getText().insert(0, "large initial document state ".repeat(5000));
+    const update = Buffer.from(source.encodeState());
+    const transferId = randomUUID();
+    const chunkSize = 48 * 1024;
+    sendEnvelope(owner, "document.transfer.start", {
+      documentId: "initial-large-sync", transferId, totalBytes: update.byteLength, chunkSize,
+      sha256: createHash("sha256").update(update).digest("hex")
+    }, host.sessionId);
+    for (let index = 0; index < Math.ceil(update.byteLength / chunkSize); index += 1) {
+      const chunk = update.subarray(index * chunkSize, (index + 1) * chunkSize);
+      sendEnvelope(owner, "document.transfer.chunk", {
+        documentId: "initial-large-sync", transferId, chunkIndex: index, dataBase64: chunk.toString("base64")
+      }, host.sessionId);
+    }
+    sendEnvelope(owner, "document.transfer.complete", { documentId: "initial-large-sync", transferId }, host.sessionId);
+
+    let persisted = null;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      persisted = await documentRepository.getDocumentSnapshot({
+        sessionId: host.sessionId, documentId: "initial-large-sync"
+      });
+      if (persisted?.snapshot?.byteLength > 64 * 1024) break;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.ok(persisted?.snapshot?.byteLength > 64 * 1024, "large document must be durably stored");
+
+    const join = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Late joiner", inviteToken: host.inviteToken })
+    });
+    const guest = await join.json();
+    const viewer = connect(env.wsUrl, guest.accessToken);
+    const viewerSnapshot = nextMessage(viewer, "late joiner session snapshot");
+    await once(viewer, "open");
+    await viewerSnapshot;
+    const queue = createMessageQueue(viewer);
+
+    sendEnvelope(viewer, "document.open", { documentId: "initial-large-sync" }, host.sessionId);
+    const openStart = await queue.next("document.transfer.start");
+    assert.equal(typeof openStart.payload.syncStateVectorBase64, "string");
+    const openBytes = Buffer.alloc(openStart.payload.totalBytes);
+    for (let index = 0; index < Math.ceil(openStart.payload.totalBytes / openStart.payload.chunkSize); index += 1) {
+      const chunkMessage = await queue.next("document.transfer.chunk");
+      Buffer.from(chunkMessage.payload.dataBase64, "base64")
+        .copy(openBytes, chunkMessage.payload.chunkIndex * openStart.payload.chunkSize);
+    }
+    const openComplete = await queue.next("document.transfer.complete");
+    assert.equal(openComplete.payload.transferId, openStart.payload.transferId);
+    assert.equal(createHash("sha256").update(openBytes).digest("hex"), openStart.payload.sha256);
+
+    const replica = createSharedDocument();
+    try {
+      replica.applySnapshot(openBytes);
+      assert.equal(replica.getText().toString(), source.getText().toString());
+
+      sendEnvelope(viewer, "document.sync.request", {
+        documentId: "initial-large-sync",
+        stateVectorBase64: Buffer.from(empty.encodeStateVector()).toString("base64")
+      }, host.sessionId);
+      const syncStart = await queue.next("document.transfer.start");
+      assert.equal(typeof syncStart.payload.syncStateVectorBase64, "string");
+      const syncBytes = Buffer.alloc(syncStart.payload.totalBytes);
+      for (let index = 0; index < Math.ceil(syncStart.payload.totalBytes / syncStart.payload.chunkSize); index += 1) {
+        const chunkMessage = await queue.next("document.transfer.chunk");
+        Buffer.from(chunkMessage.payload.dataBase64, "base64")
+          .copy(syncBytes, chunkMessage.payload.chunkIndex * syncStart.payload.chunkSize);
+      }
+      const syncComplete = await queue.next("document.transfer.complete");
+      assert.equal(syncComplete.payload.transferId, syncStart.payload.transferId);
+      assert.equal(createHash("sha256").update(syncBytes).digest("hex"), syncStart.payload.sha256);
+      const synced = createSharedDocument();
+      try {
+        synced.applySnapshot(syncBytes);
+        assert.equal(synced.getText().toString(), source.getText().toString());
+      } finally {
+        synced.destroy();
+      }
+    } finally {
+      replica.destroy();
+    }
+    owner.close();
+    viewer.close();
+  } finally {
+    source.destroy();
+    empty.destroy();
     await env.close();
   }
 });
