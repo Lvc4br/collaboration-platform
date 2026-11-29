@@ -203,3 +203,37 @@ test("applies a verified chunked sync transfer and closes document subscriptions
   remote.destroy();
   env.manager.stop();
 });
+
+test("reconnect sync recomputes local updates missing from the server state vector", async () => {
+  const env = fixture();
+  env.manager.start();
+  env.setConnected(true);
+  env.manager.openAll();
+  const entry = [...env.manager.entries.values()][0];
+  const empty = new Y.Doc();
+  const emptyVector = Buffer.from(Y.encodeStateVector(empty)).toString("base64");
+  const emptyUpdate = Buffer.from(Y.encodeStateAsUpdate(empty)).toString("base64");
+  await env.manager.handleMessage({
+    type: "document.sync.response",
+    payload: { documentId: entry.documentId, stateVectorBase64: emptyVector, updateBase64: emptyUpdate }
+  });
+
+  env.setConnected(false);
+  env.document.text = "offline edit";
+  env.workspace.fireChange(env.document);
+  assert.equal(env.sentUpdates.length, 0);
+
+  env.setConnected(true);
+  env.manager.openAll();
+  await env.manager.handleMessage({
+    type: "document.sync.response",
+    payload: { documentId: entry.documentId, stateVectorBase64: emptyVector, updateBase64: emptyUpdate }
+  });
+  assert.equal(env.sentUpdates.length, 1);
+  const serverReplica = new Y.Doc();
+  Y.applyUpdate(serverReplica, env.sentUpdates[0].update);
+  assert.equal(serverReplica.getText("content").toString(), "offline edit");
+  env.manager.stop();
+  empty.destroy();
+  serverReplica.destroy();
+});
