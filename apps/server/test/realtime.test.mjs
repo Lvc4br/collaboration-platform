@@ -21,7 +21,10 @@ async function setup() {
     async close() {
       realtime.close();
       for (const client of realtimeClients) client.terminate();
-      await new Promise((resolve) => server.close(resolve));
+      await new Promise((resolve) => {
+        server.close(resolve);
+        server.closeAllConnections();
+      });
     }
   };
 }
