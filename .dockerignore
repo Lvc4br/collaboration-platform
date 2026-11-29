@@ -11,3 +11,4 @@ build
 *.vsix
 *.log
 .DS_Store
+backups

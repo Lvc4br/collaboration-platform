@@ -32,4 +32,22 @@ test("self-host secrets are generated randomly and excluded from source/build co
   assert.match(initializer, /chmod\(databaseUrlPath, 0o444\)/);
   assert.match(gitignore, /\/secrets\//);
   assert.match(dockerignore, /secrets/);
+  assert.match(gitignore, /\/backups\//);
+  assert.match(dockerignore, /backups/);
+});
+
+test("self-host backup and restore commands use custom format and require destructive restore acknowledgements", async () => {
+  const backup = await readFile(new URL("../scripts/selfhost-backup.mjs", import.meta.url), "utf8");
+  const restore = await readFile(new URL("../scripts/selfhost-restore.mjs", import.meta.url), "utf8");
+  const packageJson = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+  assert.match(backup, /pg_dump", "-Fc"/);
+  assert.match(backup, /open\(output, "wx", 0o600\)/);
+  assert.match(backup, /handle\.createWriteStream/);
+  assert.match(backup, /unlink\(output\)/);
+  assert.match(restore, /--confirm-replace/);
+  assert.match(restore, /--server-stopped/);
+  assert.match(restore, /--single-transaction/);
+  assert.match(restore, /pg_restore/);
+  assert.equal(packageJson.scripts["selfhost:backup"], "node scripts/selfhost-backup.mjs");
+  assert.equal(packageJson.scripts["selfhost:restore"], "node scripts/selfhost-restore.mjs");
 });
