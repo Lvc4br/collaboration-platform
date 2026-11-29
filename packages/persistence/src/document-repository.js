@@ -190,8 +190,19 @@ export class PostgresDocumentRepository {
       if (throughSequence < currentSequence) {
         throw new RangeError("Snapshot sequence cannot move backwards.");
       }
-      if (throughSequence !== Number(locked.rows[0].latest_sequence)) {
-        throw new Error("Cannot compact a stale snapshot; newer updates must be replayed first.");
+      if (throughSequence > Number(locked.rows[0].latest_sequence)) {
+        throw new RangeError("Snapshot sequence is ahead of the committed journal.");
+      }
+      const boundary = await client.query(
+        `SELECT MAX(sequence) AS sequence FROM collaboration_document_updates
+         WHERE session_id = $1 AND document_id = $2 AND sequence <= $3`,
+        [sessionId, documentId, throughSequence]
+      );
+      const latestRepresentedSequence = boundary.rows[0]?.sequence == null
+        ? currentSequence
+        : Number(boundary.rows[0].sequence);
+      if (throughSequence !== latestRepresentedSequence) {
+        throw new RangeError("Snapshot sequence must match a committed update boundary.");
       }
 
       await client.query(
@@ -278,8 +289,14 @@ export class InMemoryDocumentRepository {
     validateSnapshot(snapshot, throughSequence);
     const document = this.#documents.get(this.#key(sessionId, documentId));
     if (!document) throw new Error("Document has not been initialized for this session.");
-    if (throughSequence < document.snapshotSequence || throughSequence !== document.sequence) {
-      throw new RangeError("Snapshot sequence is outside the document journal range or stale.");
+    if (throughSequence < document.snapshotSequence || throughSequence > document.sequence) {
+      throw new RangeError("Snapshot sequence is outside the document journal range.");
+    }
+    const represented = [...document.journal.values()]
+      .filter((item) => item.sequence <= throughSequence)
+      .reduce((latest, item) => Math.max(latest, item.sequence), document.snapshotSequence);
+    if (throughSequence !== represented) {
+      throw new RangeError("Snapshot sequence must match a committed update boundary.");
     }
     document.snapshot = new Uint8Array(snapshot);
     document.snapshotSequence = throughSequence;
