@@ -103,7 +103,8 @@ const payloadValidators = {
     isDocumentRef(p) && isTransferId(p.transferId) &&
     Number.isSafeInteger(p.totalBytes) && p.totalBytes > 0 && p.totalBytes <= MAX_DOCUMENT_TRANSFER_BYTES &&
     Number.isSafeInteger(p.chunkSize) && p.chunkSize > 0 && p.chunkSize <= MAX_DOCUMENT_TRANSFER_CHUNK_BYTES &&
-    isSha256(p.sha256),
+    isSha256(p.sha256) &&
+    (p.syncStateVectorBase64 === undefined || isBase64WithinLimit(p.syncStateVectorBase64, MAX_STATE_VECTOR_BYTES)),
   "document.transfer.chunk": (p) =>
     isDocumentRef(p) && isTransferId(p.transferId) &&
     Number.isSafeInteger(p.chunkIndex) && p.chunkIndex >= 0 &&

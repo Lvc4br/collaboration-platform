@@ -20,7 +20,7 @@ export type CollaborationMessage =
       cursor?: { documentUri: string; line: number; character: number };
     }>
   | ProtocolEnvelope<"document.transfer.start", {
-      documentId: string; transferId: string; totalBytes: number; chunkSize: number; sha256: string;
+      documentId: string; transferId: string; totalBytes: number; chunkSize: number; sha256: string; syncStateVectorBase64?: string;
     }>
   | ProtocolEnvelope<"document.transfer.chunk", {
       documentId: string; transferId: string; chunkIndex: number; dataBase64: string;

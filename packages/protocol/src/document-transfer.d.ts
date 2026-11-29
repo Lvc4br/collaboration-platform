@@ -9,6 +9,7 @@ export interface DocumentTransferStart {
   totalBytes: number;
   chunkSize: number;
   sha256: string;
+  syncStateVectorBase64?: string;
 }
 
 export interface DocumentTransferChunk {
