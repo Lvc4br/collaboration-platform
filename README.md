@@ -40,7 +40,7 @@ npm test
 npm run start --workspace @collaboration-platform/server
 ```
 
-The local server binds to `127.0.0.1:4317` and uses in-memory persistence by default. Open `apps/vscode-extension` in VS Code and press `F5` to launch an Extension Development Host. Start the server, then create or join a session from the Collaboration Activity Bar.
+The local server binds to `127.0.0.1:4317`. The default server still uses in-memory storage. PostgreSQL is not yet selected by the bootstrap on this feature branch; its integration is tracked separately in the persistence pull request. Open `apps/vscode-extension` in VS Code and press `F5` to launch an Extension Development Host. Start the server, then create or join a session from the Collaboration Activity Bar.
 
 Do not expose the prototype server publicly or use it with sensitive production workspaces.
 
