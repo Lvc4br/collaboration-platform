@@ -309,3 +309,44 @@ test("does not synchronize secrets, credentials, or generated dependency files",
   assert.equal(safe.manager.entries.size, 1);
   safe.manager.stop();
 });
+
+test("shares local cursor and selection and renders remote collaborator decorations", async () => {
+  const env = fixture({ text: "hello world" });
+  env.manager.start();
+  env.setConnected(true);
+  env.manager.openAll();
+  env.sentMessages.length = 0;
+  env.fireSelection({
+    anchor: { line: 0, character: 1 },
+    active: { line: 0, character: 4 }
+  });
+  await new Promise((resolve) => setTimeout(resolve, 70));
+  const awareness = env.sentMessages.find((message) => message.type === "document.awareness");
+  assert.deepEqual(awareness.payload.state, {
+    cursor: { line: 0, character: 4 },
+    selection: { anchorLine: 0, anchorCharacter: 1, activeLine: 0, activeCharacter: 4 }
+  });
+
+  env.manager.setParticipants([{ id: "peer-1", displayName: "Alice" }]);
+  const entry = [...env.manager.entries.values()][0];
+  await env.manager.handleMessage({
+    type: "document.awareness",
+    senderId: "peer-1",
+    payload: {
+      documentId: entry.documentId,
+      state: {
+        cursor: { line: 0, character: 7 },
+        selection: { anchorLine: 0, anchorCharacter: 5, activeLine: 0, activeCharacter: 7 }
+      }
+    }
+  });
+  assert.ok(entry.remoteAwareness.has("peer-1"));
+  const decoration = env.manager.decorations.get("peer-1");
+  assert.ok(decoration.options.after.contentText.includes("Alice"));
+  assert.equal(env.editor.decorations.get(decoration).length, 2);
+
+  env.manager.setParticipants([]);
+  assert.equal(entry.remoteAwareness.size, 0);
+  assert.equal(decoration.disposed, true);
+  env.manager.stop();
+});
