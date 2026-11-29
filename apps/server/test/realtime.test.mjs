@@ -109,15 +109,25 @@ import { createSharedDocument } from "../../../packages/documents/src/index.js";
 
 function nextMessage(socket) {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
+    const cleanup = () => {
+      clearTimeout(timer);
       socket.off("message", onMessage);
+      socket.off("close", onClose);
+    };
+    const timer = setTimeout(() => {
+      cleanup();
       reject(new Error("Timed out waiting for websocket message."));
     }, 3000);
     const onMessage = (data) => {
-      clearTimeout(timer);
+      cleanup();
       resolve(JSON.parse(data.toString()));
     };
+    const onClose = (code, reason) => {
+      cleanup();
+      reject(new Error(`WebSocket closed before expected message (code ${code}): ${reason.toString()}`));
+    };
     socket.once("message", onMessage);
+    socket.once("close", onClose);
   });
 }
 
