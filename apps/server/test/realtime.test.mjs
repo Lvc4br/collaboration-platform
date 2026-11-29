@@ -386,6 +386,7 @@ test("chunked Yjs updates are permission-checked, persisted as snapshots, and re
     const update = Buffer.from(source.encodeState());
     assert.ok(update.byteLength > 64 * 1024);
     const outboundStartPromise = nextMessage(observer, "outbound transfer start");
+    const ownerTransferErrorPromise = nextMessage(owner, "owner transfer error");
     const transferId = randomUUID();
     const chunkSize = 48 * 1024;
     sendEnvelope(owner, "document.transfer.start", {
@@ -401,7 +402,12 @@ test("chunked Yjs updates are permission-checked, persisted as snapshots, and re
     }
     sendEnvelope(owner, "document.transfer.complete", { documentId: "large-doc", transferId }, host.sessionId);
 
-    const start = await outboundStartPromise;
+    const outcome = await Promise.race([
+      outboundStartPromise.then((value) => ({ kind: "outbound", value })),
+      ownerTransferErrorPromise.then((value) => ({ kind: "error", value }))
+    ]);
+    assert.equal(outcome.kind, "outbound", JSON.stringify(outcome.value));
+    const start = outcome.value;
     assert.equal(start.type, "document.transfer.start");
     const received = Buffer.alloc(start.payload.totalBytes);
     for (let index = 0; index < Math.ceil(start.payload.totalBytes / start.payload.chunkSize); index += 1) {
