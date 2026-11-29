@@ -229,6 +229,67 @@ export class PostgresDocumentRepository {
     });
   }
 
+  async storeSnapshot({ sessionId, documentId, transferId, snapshot, expectedSequence }) {
+    validateDocumentKey(sessionId, documentId);
+    validateUpdate(transferId, new Uint8Array([1]));
+    validateSnapshot(snapshot, expectedSequence);
+    return this.#transaction(async (client) => {
+      const locked = await client.query(
+        `SELECT GREATEST(snapshot_sequence, COALESCE((SELECT MAX(sequence)
+          FROM collaboration_document_updates WHERE session_id = $1 AND document_id = $2), 0)) AS latest_sequence
+         FROM collaboration_documents WHERE session_id = $1 AND document_id = $2 FOR UPDATE`,
+        [sessionId, documentId]
+      );
+      if (!locked.rows[0]) throw new Error("Document has not been initialized for this session.");
+      const duplicate = await client.query(
+        `SELECT payload_hash, hash_algorithm, sequence FROM collaboration_document_update_receipts
+         WHERE session_id = $1 AND document_id = $2 AND update_id = $3`,
+        [sessionId, documentId, transferId]
+      );
+      if (duplicate.rows[0]) {
+        assertSameHash(duplicate.rows[0].payload_hash, duplicate.rows[0].hash_algorithm, snapshot);
+        return { stored: false, duplicate: true, sequence: Number(duplicate.rows[0].sequence) };
+      }
+      const latest = Number(locked.rows[0].latest_sequence);
+      if (latest !== expectedSequence) throw new Error("Document replica is stale; reopen and synchronize before writing.");
+      await client.query(
+        `UPDATE collaboration_documents SET snapshot_data = $3, snapshot_sequence = $4
+         WHERE session_id = $1 AND document_id = $2`,
+        [sessionId, documentId, Buffer.from(snapshot), expectedSequence]
+      );
+      await client.query(
+        `DELETE FROM collaboration_document_updates WHERE session_id = $1 AND document_id = $2`,
+        [sessionId, documentId]
+      );
+      await client.query(
+        `INSERT INTO collaboration_document_update_receipts
+          (session_id, document_id, update_id, payload_hash, hash_algorithm, sequence)
+         VALUES ($1, $2, $3, $4, 'sha256', $5)`,
+        [sessionId, documentId, transferId, hashUpdate(snapshot), expectedSequence]
+      );
+      return { stored: true, duplicate: false, sequence: expectedSequence };
+    });
+  }
+
+  async storeSnapshot({ sessionId, documentId, transferId, snapshot, expectedSequence }) {
+    const key = this.#key(sessionId, documentId);
+    validateUpdate(transferId, new Uint8Array([1]));
+    validateSnapshot(snapshot, expectedSequence);
+    const document = this.#documents.get(key);
+    if (!document) throw new Error("Document has not been initialized for this session.");
+    if (document.receipts.has(transferId)) {
+      const receipt = document.receipts.get(transferId);
+      assertSameHash(receipt.payloadHash, "sha256", snapshot);
+      return { stored: false, duplicate: true, sequence: receipt.sequence };
+    }
+    if (document.sequence !== expectedSequence) throw new Error("Document replica is stale; reopen and synchronize before writing.");
+    document.snapshot = new Uint8Array(snapshot);
+    document.snapshotSequence = expectedSequence;
+    document.journal.clear();
+    document.receipts.set(transferId, { payloadHash: hashUpdate(snapshot), sequence: expectedSequence });
+    return { stored: true, duplicate: false, sequence: expectedSequence };
+  }
+
   async deleteDocument({ sessionId, documentId }) {
     validateDocumentKey(sessionId, documentId);
     const result = await this.pool.query(
