@@ -2,9 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/yjs-snapshot-compaction]
   pull_request:
-    branches: [main, feat/vscode-extension-shell]
 
 permissions:
   contents: read
