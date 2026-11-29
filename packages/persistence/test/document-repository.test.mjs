@@ -10,10 +10,10 @@ test("in-memory document journal isolates sessions and deduplicates updates", as
   const update = new Uint8Array([1, 2, 3]);
   assert.deepEqual(await repository.appendUpdate({
     sessionId: "session-a", documentId: "src-main", updateId: "message-1", update
-  }), { stored: true, duplicate: false });
+  }), { stored: true, duplicate: false, sequence: 1 });
   assert.deepEqual(await repository.appendUpdate({
     sessionId: "session-a", documentId: "src-main", updateId: "message-1", update
-  }), { stored: false, duplicate: true });
+  }), { stored: false, duplicate: true, sequence: 1 });
 
   const stored = await repository.getUpdates({ sessionId: "session-a", documentId: "src-main" });
   assert.equal(stored.length, 1);
@@ -50,8 +50,9 @@ test("Postgres journal uses a transaction and stores binary updates idempotently
     async query(sql, values = []) {
       calls.push({ sql, values });
       if (sql.includes("SELECT document_id FROM collaboration_documents")) return { rows: [{ document_id: "doc" }] };
-      if (sql.includes("SELECT 1 FROM collaboration_document_updates")) return { rows: [] };
+      if (sql.includes("SELECT update_data, sequence FROM collaboration_document_updates")) return { rows: [] };
       if (sql.includes("COUNT(*)")) return { rows: [{ update_count: 0, total_bytes: "0" }] };
+      if (sql.includes("RETURNING sequence")) return { rows: [{ sequence: "1" }] };
       return { rows: [], rowCount: 1 };
     },
     release() { calls.push({ sql: "RELEASE" }); }
@@ -61,7 +62,7 @@ test("Postgres journal uses a transaction and stores binary updates idempotently
   const result = await repository.appendUpdate({
     sessionId: "session-a", documentId: "doc", updateId: "message-1", update: new Uint8Array([4, 5])
   });
-  assert.deepEqual(result, { stored: true, duplicate: false });
+  assert.deepEqual(result, { stored: true, duplicate: false, sequence: 1 });
   assert.equal(calls[0].sql, "BEGIN");
   assert.ok(calls.some((call) => call.sql.includes("INSERT INTO collaboration_document_updates")));
   assert.equal(calls.at(-2).sql, "COMMIT");
@@ -106,4 +107,40 @@ test("Postgres journal rejects an update ID collision with different bytes", asy
   }), /different payload/);
   assert.ok(calls.includes("ROLLBACK"));
   assert.ok(!calls.some((sql) => sql.includes("INSERT INTO collaboration_document_updates")));
+});
+
+test("in-memory snapshot compaction removes only updates represented by its sequence", async () => {
+  const repository = new InMemoryDocumentRepository();
+  await repository.ensureDocument({ sessionId: "session-a", documentId: "doc" });
+  const first = await repository.appendUpdate({
+    sessionId: "session-a", documentId: "doc", updateId: "u1", update: new Uint8Array([1])
+  });
+  const second = await repository.appendUpdate({
+    sessionId: "session-a", documentId: "doc", updateId: "u2", update: new Uint8Array([2])
+  });
+  const snapshot = new Uint8Array([8, 8]);
+  assert.deepEqual(await repository.compactDocument({
+    sessionId: "session-a", documentId: "doc", snapshot, throughSequence: first.sequence
+  }), { compacted: true, removedUpdates: 1, sequence: first.sequence });
+
+  const storedSnapshot = await repository.getDocumentSnapshot({ sessionId: "session-a", documentId: "doc" });
+  assert.deepEqual([...storedSnapshot.snapshot], [8, 8]);
+  assert.equal(storedSnapshot.sequence, first.sequence);
+  const remaining = await repository.getUpdates({ sessionId: "session-a", documentId: "doc" });
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining[0].sequence, second.sequence);
+  assert.deepEqual([...remaining[0].update], [2]);
+  await assert.rejects(repository.compactDocument({
+    sessionId: "session-a", documentId: "doc", snapshot, throughSequence: 0
+  }), /outside the document journal range/);
+});
+
+test("in-memory snapshots and returned update bytes are defensive copies", async () => {
+  const repository = new InMemoryDocumentRepository();
+  await repository.ensureDocument({ sessionId: "s", documentId: "doc" });
+  const snapshot = new Uint8Array([4, 5]);
+  await repository.compactDocument({ sessionId: "s", documentId: "doc", snapshot, throughSequence: 0 });
+  snapshot[0] = 99;
+  const loaded = await repository.getDocumentSnapshot({ sessionId: "s", documentId: "doc" });
+  assert.deepEqual([...loaded.snapshot], [4, 5]);
 });
