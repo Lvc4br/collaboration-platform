@@ -117,10 +117,6 @@ export class PostgresDocumentRepository {
         [sessionId, documentId]
       );
       if (!document.rows[0]) throw new Error("Document has not been initialized for this session.");
-      if (expectedSequence !== undefined &&
-          Number(document.rows[0].latest_sequence) !== expectedSequence) {
-        throw new Error("Document replica is stale; reopen and synchronize before writing.");
-      }
 
       const duplicate = await client.query(
         `SELECT update_data, sequence FROM collaboration_document_updates
@@ -130,6 +126,10 @@ export class PostgresDocumentRepository {
       if (duplicate.rows[0]) {
         assertSameUpdate(duplicate.rows[0].update_data, update);
         return { stored: false, duplicate: true, sequence: Number(duplicate.rows[0].sequence) };
+      }
+      if (expectedSequence !== undefined &&
+          Number(document.rows[0].latest_sequence) !== expectedSequence) {
+        throw new Error("Document replica is stale; reopen and synchronize before writing.");
       }
 
       const usage = await client.query(
@@ -249,13 +249,13 @@ export class InMemoryDocumentRepository {
     validateUpdate(updateId, update);
     const document = this.#documents.get(key);
     if (!document) throw new Error("Document has not been initialized for this session.");
-    if (expectedSequence !== undefined && expectedSequence !== document.sequence) {
-      throw new Error("Document replica is stale; reopen and synchronize before writing.");
-    }
     if (document.journal.has(updateId)) {
       const existing = document.journal.get(updateId);
       assertSameUpdate(existing.update, update);
       return { stored: false, duplicate: true, sequence: existing.sequence };
+    }
+    if (expectedSequence !== undefined && expectedSequence !== document.sequence) {
+      throw new Error("Document replica is stale; reopen and synchronize before writing.");
     }
     const totalBytes = [...document.journal.values()].reduce((sum, item) => sum + item.update.byteLength, 0);
     if (document.journal.size >= MAX_UPDATES_PER_DOCUMENT || totalBytes + update.byteLength > MAX_LOG_BYTES_PER_DOCUMENT) {
