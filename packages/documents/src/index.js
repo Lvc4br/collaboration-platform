@@ -1,6 +1,7 @@
 import * as Y from "yjs";
 
 export const MAX_DOCUMENT_UPDATE_BYTES = 64 * 1024;
+export const MAX_DOCUMENT_SNAPSHOT_BYTES = 16 * 1024 * 1024;
 export const MAX_STATE_VECTOR_BYTES = 64 * 1024;
 const MAX_DOCUMENT_GUID_LENGTH = 128;
 
@@ -28,6 +29,13 @@ export function createSharedDocument({ guid } = {}) {
     },
     encodeStateVector() {
       return Y.encodeStateVector(doc);
+    },
+    applySnapshot(snapshot) {
+      if (!(snapshot instanceof Uint8Array) || snapshot.byteLength < 1 ||
+          snapshot.byteLength > MAX_DOCUMENT_SNAPSHOT_BYTES) {
+        throw new RangeError("Document snapshot must contain between 1 byte and 16 MiB.");
+      }
+      Y.applyUpdate(doc, snapshot);
     },
     encodeUpdateSince(stateVector) {
       if (!(stateVector instanceof Uint8Array)) {
