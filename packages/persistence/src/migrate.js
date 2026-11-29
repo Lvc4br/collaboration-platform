@@ -20,17 +20,17 @@ export async function runMigrations(pool, { directory = DEFAULT_DIRECTORY } = {}
   try {
     await client.query("BEGIN");
     await client.query("SELECT pg_advisory_xact_lock(741923610)");
-    await client.query(`
+    await client.query(\`
       CREATE TABLE IF NOT EXISTS collaboration_schema_migrations (
         migration_name TEXT PRIMARY KEY,
         checksum CHAR(64) NOT NULL,
         applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
-    `);
+    \`);
 
     const applied = [];
     for (const name of names) {
-      const sql = await readFile(new URL(name, `file://${directory.replace(/\\/g, "/")}/`), "utf8");
+      const sql = await readFile(join(directory, name), "utf8");
       const checksum = createHash("sha256").update(sql).digest("hex");
       const existing = await client.query(
         "SELECT checksum FROM collaboration_schema_migrations WHERE migration_name = $1",
@@ -38,7 +38,7 @@ export async function runMigrations(pool, { directory = DEFAULT_DIRECTORY } = {}
       );
       if (existing.rows[0]) {
         if (existing.rows[0].checksum.trim() !== checksum) {
-          throw new Error(`Applied migration "${name}" has changed; create a new migration instead.`);
+          throw new Error(\`Applied migration "\${name}" has changed; create a new migration instead.\`);
         }
         continue;
       }
