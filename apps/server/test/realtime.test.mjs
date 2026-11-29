@@ -12,10 +12,11 @@ import {
 
 async function setup({
   repository = new InMemorySessionRepository(),
-  documentRepository = new InMemoryDocumentRepository()
+  documentRepository = new InMemoryDocumentRepository(),
+  eventRateLimits = {}
 } = {}) {
   const server = createCollaborationServer({ repository });
-  const realtime = attachRealtime(server, { repository, documentRepository });
+  const realtime = attachRealtime(server, { repository, documentRepository, eventRateLimits });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
@@ -775,6 +776,52 @@ test("revoked participant access closes an already-established websocket on its 
     assert.equal(departure.type, "session.leave");
     owner.close();
   } finally {
+    await env.close();
+  }
+});
+
+
+test("realtime document updates are rate limited per connection", { timeout: 15000 }, async () => {
+  const env = await setup({ eventRateLimits: { "document.update": 1 } });
+  const source = createSharedDocument();
+  try {
+    const host = await createSession(env.baseUrl);
+    const sender = connect(env.wsUrl, host.accessToken);
+    const senderSnapshot = nextMessage(sender, "rate limit sender snapshot");
+    await once(sender, "open");
+    await senderSnapshot;
+    const observer = connect(env.wsUrl, host.accessToken);
+    const observerSnapshot = nextMessage(observer, "rate limit observer snapshot");
+    await once(observer, "open");
+    await observerSnapshot;
+
+    sendEnvelope(sender, "document.open", { documentId: "rate-limit-doc" }, host.sessionId);
+    assert.equal((await nextMessage(sender, "rate limit sender document open")).type, "document.sync.response");
+    sendEnvelope(observer, "document.open", { documentId: "rate-limit-doc" }, host.sessionId);
+    assert.equal((await nextMessage(observer, "rate limit observer document open")).type, "document.sync.response");
+
+    source.getText().insert(0, "first update");
+    sendEnvelope(sender, "document.update", {
+      documentId: "rate-limit-doc",
+      updateBase64: Buffer.from(source.encodeState()).toString("base64"),
+      clientSequence: 1
+    }, host.sessionId);
+    assert.equal((await nextMessage(observer, "first accepted document update")).type, "document.update");
+
+    source.getText().insert(source.getText().length, " second update");
+    sendEnvelope(sender, "document.update", {
+      documentId: "rate-limit-doc",
+      updateBase64: Buffer.from(source.encodeState()).toString("base64"),
+      clientSequence: 2
+    }, host.sessionId);
+    const limited = await nextMessage(sender, "realtime document update rate limit");
+    assert.equal(limited.type, "protocol.error");
+    assert.equal(limited.payload.code, "RATE_LIMITED");
+    await expectNoMessage(observer);
+    sender.close();
+    observer.close();
+  } finally {
+    source.destroy();
     await env.close();
   }
 });
