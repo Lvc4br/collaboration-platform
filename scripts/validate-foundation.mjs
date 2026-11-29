@@ -2,7 +2,7 @@ import { access, readFile } from "node:fs/promises";
 
 const required = [
   "README.md", "LICENSE", "NOTICE", "CONTRIBUTING.md", "SECURITY.md",
-  "Dockerfile", "compose.yaml", ".dockerignore", ".env.example",
+  "Dockerfile", "compose.yaml", "compose.proxy.yaml", "Caddyfile", ".dockerignore", ".env.example",
   "docs/deployment/self-hosted-docker.md",
   "scripts/selfhost-backup.mjs", "scripts/selfhost-restore.mjs",
   "docs/architecture/overview.md", "docs/roadmap/README.md",
