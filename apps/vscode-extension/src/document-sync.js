@@ -4,6 +4,7 @@ const { createHash } = require("node:crypto");
 const LOCAL_ORIGIN = Symbol("collaboration-local");
 const REMOTE_ORIGIN = Symbol("collaboration-remote");
 const MAX_PENDING_BYTES = 16 * 1024 * 1024;
+const normalizeText = (value) => value.replace(/\\r\\n/g, "\\n").replace(/\\r/g, "\\n");
 
 function documentIdentity(vscode, document) {
   if (!document?.uri || document.uri.scheme !== "file") return null;
@@ -120,7 +121,7 @@ class DocumentSyncManager {
       this.queueApplyText(entry);
       return;
     }
-    const nextText = event.document.getText();
+    const nextText = normalizeText(event.document.getText());
     const currentText = entry.text.toString();
     if (nextText === currentText) return;
     entry.ydoc.transact(() => {
@@ -195,7 +196,7 @@ class DocumentSyncManager {
     entry.synced = true;
     if (!entry.initialized) {
       entry.initialized = true;
-      const localText = entry.document.getText();
+      const localText = normalizeText(entry.document.getText());
       if (this.session.role !== "viewer" && entry.text.length === 0 &&
           localText.length > 0 && entry.pendingUpdates.length === 0) {
         entry.ydoc.transact(() => entry.text.insert(0, localText), LOCAL_ORIGIN);
@@ -220,14 +221,16 @@ class DocumentSyncManager {
     if (entry.applyingRemote) return;
     const currentText = entry.document.getText();
     const sharedText = entry.text.toString();
-    if (currentText === sharedText) return;
+    if (normalizeText(currentText) === sharedText) return;
+    const editorText = entry.document.eol === this.vscode.EndOfLine.CRLF
+      ? sharedText.replace(/\\n/g, "\\r\\n") : sharedText;
     entry.applyingRemote = true;
     try {
       const edit = new this.vscode.WorkspaceEdit();
       edit.replace(
         entry.document.uri,
         new this.vscode.Range(entry.document.positionAt(0), entry.document.positionAt(currentText.length)),
-        sharedText
+        editorText
       );
       const applied = await this.vscode.workspace.applyEdit(edit);
       if (!applied) this.output?.appendLine(`VS Code rejected a remote edit for ${entry.path}.`);
