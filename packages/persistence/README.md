@@ -5,33 +5,32 @@ Persistence boundary for collaboration sessions.
 ## Adapters
 
 - `InMemorySessionRepository`: deterministic development/test adapter.
-- `PostgresSessionRepository`: adapter for an injected node-postgres compatible pool.
-
-The package intentionally does not install or construct a PostgreSQL driver. The application owns connection configuration, TLS, pool sizing, secrets, and lifecycle.
+- `PostgresSessionRepository`: transactional adapter for a node-postgres pool.
+- `runMigrations`: ordered, advisory-lock-protected SQL migration runner.
+- `createSessionRepositoryFromEnvironment`: selects memory or PostgreSQL based on environment.
 
 ## PostgreSQL setup
 
-Apply `migrations/001_initial.sql` to a PostgreSQL database before using the adapter. Then inject a configured `pg.Pool`:
+Install the optional server driver from the repository root:
 
-```js
-import pg from "pg";
-import { PostgresSessionRepository } from "@collaboration-platform/persistence";
-
-const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-const repository = new PostgresSessionRepository(pool);
+```bash
+npm install --workspace @collaboration-platform/server pg
 ```
+
+Set `DATABASE_URL` to a PostgreSQL connection string. The server checks the database schema at startup. For a controlled local setup, `MIGRATE_ON_START=true` applies pending migrations automatically; for deployments, prefer a separate migration step and leave it disabled.
+
+`PGSSL=true` enables TLS with certificate verification. Never disable certificate verification for a remote production database.
 
 The adapter stores only SHA-256 hashes of bearer and invitation tokens. Raw tokens are returned only at creation/join time and are never persisted.
 
-## Transaction and concurrency model
+## Migration behavior
 
-Session creation, joining, role changes, and leaving use transactions. Operations that mutate a session lock its session row with `SELECT ... FOR UPDATE`, serializing concurrent membership and permission changes for that session.
+Migration files use the format `NNN_description.sql`. The runner records successful migrations in `collaboration_schema_migrations`, applies each migration transactionally, and uses a PostgreSQL advisory lock to prevent two instances from migrating simultaneously.
 
 ## Operational requirements
 
-- Use TLS for remote database connections.
 - Keep `DATABASE_URL` in a secret manager/environment, never in source control.
-- Use a least-privilege database role.
-- Apply migrations through a controlled deployment process.
+- Use TLS for remote database connections and a least-privilege database role.
+- Run migrations as a controlled deployment operation.
 - Back up the database and test restoration.
-- This adapter is not yet wired into the default local server bootstrap; the next integration step will select it from deployment configuration.
+- The local server still binds to loopback by default and is not production-ready.
