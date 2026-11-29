@@ -23,6 +23,7 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] Join/leave presence fan-out, including multi-connection counting.
 - [x] Ping/pong heartbeat and bounded frame sizes.
 - [x] Transfer rate limits, per-connection memory bounds, timeouts, and outbound backpressure.
+- [x] Per-address HTTP rate limits for session creation, join, read, role change, and leave.
 - [x] VS Code connection status, participant list, and bounded reconnect.
 - [ ] General event rate limiting and broader abuse testing.
 - [ ] Multi-instance fan-out and distributed presence.

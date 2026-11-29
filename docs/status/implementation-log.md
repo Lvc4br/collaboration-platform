@@ -16,6 +16,7 @@ This file records the current feature-line state. The current collaborative edit
 - Owner/editor/viewer roles.
 - Random bearer credentials; persistence stores token hashes.
 - HTTP JSON body limited to 8 KiB.
+- Per-address fixed-window limits on session creation, joining, reads, role changes, and leave operations; 429 responses include Retry-After.
 - Development entry point binds to `127.0.0.1`.
 - PostgreSQL is selectable through `COLLABORATION_STORAGE=postgres`; production mode requires PostgreSQL and runs migrations at startup.
 

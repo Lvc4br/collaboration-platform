@@ -4,21 +4,31 @@ import { createSession } from "../../../packages/sessions/src/index.js";
 import { InMemorySessionRepository } from "../../../packages/persistence/src/index.js";
 
 const BODY_LIMIT = 8 * 1024;
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const DEFAULT_RATE_LIMITS = Object.freeze({
+  createSession: 10,
+  joinSession: 20,
+  readSession: 120,
+  changeRole: 30,
+  leaveSession: 20
+});
 const tokenHash = (token) => createHash("sha256").update(token).digest("hex");
 const newToken = () => randomBytes(32).toString("base64url");
 
 class HttpError extends Error {
-  constructor(status, message) {
+  constructor(status, message, headers = {}) {
     super(message);
     this.status = status;
+    this.headers = headers;
   }
 }
 
-function send(response, status, data) {
+function send(response, status, data, headers = {}) {
   response.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store",
-    "x-content-type-options": "nosniff"
+    "x-content-type-options": "nosniff",
+    ...headers
   });
   response.end(JSON.stringify(data));
 }
@@ -55,7 +65,50 @@ function bearerToken(request) {
   return match[1];
 }
 
-export function createCollaborationServer({ repository = new InMemorySessionRepository() } = {}) {
+export function createCollaborationServer({ repository = new InMemorySessionRepository(), rateLimits = {} } = {}) {
+  const limits = { ...DEFAULT_RATE_LIMITS, ...rateLimits };
+  for (const [name, limit] of Object.entries(limits)) {
+    if (!Number.isSafeInteger(limit) || limit < 1) {
+      throw new RangeError(`Rate limit ${name} must be a positive safe integer.`);
+    }
+  }
+  const rateLimitBuckets = new Map();
+  let rateLimitOperations = 0;
+
+  function enforceRateLimit(request, key) {
+    const limit = limits[key];
+    if (limit === undefined) throw new TypeError(`Unknown rate limit: ${key}`);
+    const now = Date.now();
+    const address = request.socket.remoteAddress ?? "unknown";
+    const bucketKey = `${address}:${key}`;
+    let bucket = rateLimitBuckets.get(bucketKey);
+    if (!bucket) {
+      if (rateLimitBuckets.size >= 10_000) {
+        for (const [existingKey, item] of rateLimitBuckets) {
+          if (now - item.startedAt >= RATE_LIMIT_WINDOW_MS) rateLimitBuckets.delete(existingKey);
+        }
+        if (rateLimitBuckets.size >= 10_000) {
+          throw new HttpError(429, "Rate-limit capacity is temporarily exhausted.", { "retry-after": "60" });
+        }
+      }
+      bucket = { startedAt: now, count: 0 };
+      rateLimitBuckets.set(bucketKey, bucket);
+    } else if (now - bucket.startedAt >= RATE_LIMIT_WINDOW_MS) {
+      bucket.startedAt = now;
+      bucket.count = 0;
+    }
+    if (bucket.count >= limit) {
+      const retryAfter = Math.max(1, Math.ceil((RATE_LIMIT_WINDOW_MS - (now - bucket.startedAt)) / 1000));
+      throw new HttpError(429, "Too many requests. Retry after the rate-limit window.", { "retry-after": String(retryAfter) });
+    }
+    bucket.count += 1;
+    if (++rateLimitOperations % 256 === 0) {
+      for (const [key, item] of rateLimitBuckets) {
+        if (now - item.startedAt >= RATE_LIMIT_WINDOW_MS) rateLimitBuckets.delete(key);
+      }
+    }
+  }
+
   const server = createServer(async (request, response) => {
     try {
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
@@ -66,6 +119,7 @@ export function createCollaborationServer({ repository = new InMemorySessionRepo
       }
 
       if (request.method === "POST" && path === "/v1/sessions") {
+        enforceRateLimit(request, "createSession");
         const body = await readJson(request);
         const sessionId = randomUUID();
         const ownerParticipantId = randomUUID();
@@ -95,6 +149,7 @@ export function createCollaborationServer({ repository = new InMemorySessionRepo
 
       const joinMatch = /^\/v1\/sessions\/([0-9a-f-]+)\/join$/.exec(path);
       if (request.method === "POST" && joinMatch) {
+        enforceRateLimit(request, "joinSession");
         const sessionId = joinMatch[1];
         const body = await readJson(request);
         const accessToken = newToken();
@@ -122,6 +177,7 @@ export function createCollaborationServer({ repository = new InMemorySessionRepo
 
       const sessionMatch = /^\/v1\/sessions\/([0-9a-f-]+)$/.exec(path);
       if (request.method === "GET" && sessionMatch) {
+        enforceRateLimit(request, "readSession");
         const sessionId = sessionMatch[1];
         const identity = await repository.getAccessIdentity(tokenHash(bearerToken(request)));
         if (!identity || identity.sessionId !== sessionId) {
@@ -134,6 +190,7 @@ export function createCollaborationServer({ repository = new InMemorySessionRepo
 
       const roleMatch = /^\/v1\/sessions\/([0-9a-f-]+)\/participants\/([0-9a-f-]+)$/.exec(path);
       if (request.method === "PATCH" && roleMatch) {
+        enforceRateLimit(request, "changeRole");
         const [, sessionId, targetId] = roleMatch;
         const identity = await repository.getAccessIdentity(tokenHash(bearerToken(request)));
         if (!identity || identity.sessionId !== sessionId) {
@@ -158,6 +215,7 @@ export function createCollaborationServer({ repository = new InMemorySessionRepo
 
       const leaveMatch = /^\/v1\/sessions\/([0-9a-f-]+)\/participants\/me$/.exec(path);
       if (request.method === "DELETE" && leaveMatch) {
+        enforceRateLimit(request, "leaveSession");
         const sessionId = leaveMatch[1];
         const accessToken = bearerToken(request);
         const accessTokenHash = tokenHash(accessToken);
@@ -182,7 +240,7 @@ export function createCollaborationServer({ repository = new InMemorySessionRepo
         return;
       }
       const status = error instanceof HttpError ? error.status : 500;
-      send(response, status, { error: error.message || "Request failed." });
+      send(response, status, { error: error.message || "Request failed." }, error.headers ?? {});
     }
   });
 
