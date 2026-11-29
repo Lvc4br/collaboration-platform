@@ -9,10 +9,9 @@ test("package metadata identifies project and license", async () => {
   assert.ok(pkg.engines.node.includes("22"));
 });
 
-test("README accurately describes current pre-alpha implementation", async () => {
+test("README accurately describes the persistence integration status", async () => {
   const readme = await readFile(new URL("../README.md", import.meta.url), "utf8");
   assert.match(readme, /pre-alpha/i);
-  assert.match(readme, /no production authentication/i);
-  assert.match(readme, /durable persistence/i);
-  assert.match(readme, /remote execution/i);
+  assert.match(readme, /default server still uses in-memory storage/i);
+  assert.match(readme, /PostgreSQL is not yet selected by the bootstrap/i);
 });
