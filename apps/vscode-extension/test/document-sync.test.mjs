@@ -40,7 +40,7 @@ function createHarness(initialText = "local text") {
   return { controller, document, sent };
 }
 
-test("editor opens a stable session document and adopts remote Yjs text", () => {
+test("editor opens a stable session document and adopts remote Yjs text", async () => {
   const { controller, document, sent } = createHarness();
   controller.setConnected(true);
   assert.equal(sent[0].type, "document.open");
@@ -50,7 +50,7 @@ test("editor opens a stable session document and adopts remote Yjs text", () => 
   const remote = new Y.Doc();
   remote.getText("content").insert(0, "remote shared text");
   const updateBase64 = Buffer.from(Y.encodeStateAsUpdate(remote)).toString("base64");
-  assert.equal(controller.handleMessage({
+  assert.equal(await controller.handleMessage({
     type: "document.sync.response",
     payload: { documentId, updateBase64 }
   }), true);
@@ -65,7 +65,7 @@ test("local editor changes are encoded as Yjs updates without echoing remote cha
   const documentId = sent[0].payload.documentId;
   const remote = new Y.Doc();
   remote.getText("content").insert(0, "remote");
-  controller.handleMessage({
+  await controller.handleMessage({
     type: "document.sync.response",
     payload: { documentId, updateBase64: Buffer.from(Y.encodeStateAsUpdate(remote)).toString("base64") }
   });
