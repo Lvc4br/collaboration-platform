@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-const MAX_UPDATE_BYTES = 64 * 1024;
+const MAX_UPDATE_BYTES = 16 * 1024 * 1024;
 const MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024;
 const MAX_UPDATES_PER_DOCUMENT = 10_000;
 const MAX_LOG_BYTES_PER_DOCUMENT = 16 * 1024 * 1024;
@@ -20,7 +20,7 @@ function validateUpdate(updateId, update) {
     throw new TypeError("updateId must be a safe identifier of at most 128 characters.");
   }
   if (!(update instanceof Uint8Array) || update.byteLength < 1 || update.byteLength > MAX_UPDATE_BYTES) {
-    throw new RangeError("Document update must contain between 1 byte and 64 KiB.");
+    throw new RangeError("Document update must contain between 1 byte and 16 MiB.");
   }
 }
 
