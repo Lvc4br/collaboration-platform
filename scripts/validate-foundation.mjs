@@ -3,7 +3,8 @@ import { access, readFile } from "node:fs/promises";
 const required = [
   "README.md", "LICENSE", "NOTICE", "CONTRIBUTING.md", "SECURITY.md",
   "Dockerfile", "compose.yaml", ".dockerignore", ".env.example",
-  "docs/deployment/self-hosted-docker.md",\n  "scripts/selfhost-backup.mjs", "scripts/selfhost-restore.mjs",
+  "docs/deployment/self-hosted-docker.md",
+  "scripts/selfhost-backup.mjs", "scripts/selfhost-restore.mjs",
   "docs/architecture/overview.md", "docs/roadmap/README.md",
   "packages/protocol/src/index.js", "packages/protocol/src/index.d.ts",
   "packages/capabilities/src/index.js",
