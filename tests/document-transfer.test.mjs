@@ -78,3 +78,16 @@ test("expires inactive transfers and releases reserved memory", async () => {
   assert.throws(() => assembler.complete(f), /Unknown transfer/);
   assembler.close();
 });
+
+
+test("releases all transfers for a closed document without affecting other documents", () => {
+  const assembler = new DocumentTransferAssembler();
+  const first = fixture();
+  const second = { ...fixture(), documentId: "document-2" };
+  start(assembler, first);
+  start(assembler, second);
+  assembler.abortDocument(first.documentId);
+  assert.equal(assembler.activeCount, 1);
+  assert.equal(assembler.reservedBytes, second.bytes.length);
+  assembler.close();
+});
