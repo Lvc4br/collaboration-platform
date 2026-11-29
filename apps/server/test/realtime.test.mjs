@@ -60,12 +60,13 @@ test("authenticated websocket receives snapshot and presence join is session sco
     });
     assert.equal(join.status, 201);
     const guest = await join.json();
+    const ownerPresence = once(ownerSocket, "message");
     const guestSocket = connect(env.wsUrl, guest.accessToken);
     await once(guestSocket, "open");
     const [guestSnapshot] = await once(guestSocket, "message");
     assert.equal(JSON.parse(guestSnapshot.toString()).type, "session.snapshot");
 
-    const [presence] = await once(ownerSocket, "message");
+    const [presence] = await ownerPresence;
     const event = JSON.parse(presence.toString());
     assert.equal(event.type, "session.join");
     assert.equal(event.payload.displayName, "Guest");
