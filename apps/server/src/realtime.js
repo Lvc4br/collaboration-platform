@@ -165,7 +165,7 @@ export function attachRealtime(server, {
       if (state.byteLength > 64 * 1024 || vector.byteLength > 64 * 1024) {
         entry.subscribers.delete(socket);
         socket.documentIds.delete(documentId);
-          sendProtocolError(socket, socket.sessionId, "DOCUMENT_TOO_LARGE", "Document state exceeds the transport limit.");
+        sendProtocolError(socket, socket.sessionId, "DOCUMENT_TOO_LARGE", "Document state exceeds the transport limit.");
         return;
       }
       safeSend(socket, createEnvelope({
@@ -251,7 +251,6 @@ export function attachRealtime(server, {
     if (type === "document.close") {
       entry.subscribers.delete(socket);
       socket.documentIds.delete(documentId);
-      releaseDocumentIfIdle(socket.sessionId, documentId, entry);
     }
   }
   function handleConnection(socket, identity, session) {
