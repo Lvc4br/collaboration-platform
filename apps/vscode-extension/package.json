@@ -120,7 +120,7 @@
     }
   },
   "scripts": {
-    "lint": "node --check src/extension.js",
+    "lint": "node --check src/extension.js && node --check src/document-transfer.js",
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
