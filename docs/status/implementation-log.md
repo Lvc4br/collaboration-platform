@@ -48,10 +48,14 @@ This file records the current feature-line state. The current collaborative edit
 - Yjs text synchronization for local and remote edits, large updates, viewer read-only behavior, and pending local update reconciliation on reconnect.
 - Cursor and first-selection awareness with participant-colored decorations and Yjs relative anchors.
 
+## Capability policy foundation
+- A standalone capability-grant domain requires explicit approval by the local host, grants only to editor participants, binds each grant to a session/resource/action set, expires within one hour, and supports local-host revocation.
+- Structured audit events reject arbitrary metadata. The package does not execute commands or access local resources.
+
 ## Not implemented
 - Full account identity, organizations, SSO, and audit export.
 - Distributed rate limiting and broader load/abuse testing.
-- Terminal, filesystem execution, debugging, or port-forwarding sharing.
+- Local agent and terminal, filesystem execution, debugging, or port-forwarding sharing.
 - Multi-instance pub/sub, distributed awareness, and horizontal scaling.
 - Cloud hosting, relay, P2P, production deployment automation.
 - Production-ready VSIX publishing and marketplace release.
