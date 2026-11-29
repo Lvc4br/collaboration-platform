@@ -318,17 +318,27 @@ test("shares local cursor and selection and renders remote collaborator decorati
   env.manager.start();
   env.setConnected(true);
   env.manager.openAll();
+  const entry = [...env.manager.entries.values()][0];
+  const empty = new Y.Doc();
+  await env.manager.handleMessage({
+    type: "document.sync.response",
+    payload: { documentId: entry.documentId, stateVectorBase64: "AA==",
+      updateBase64: Buffer.from(Y.encodeStateAsUpdate(empty)).toString("base64") }
+  });
+  empty.destroy();
   env.sentMessages.length = 0;
   env.fireSelection({
     anchor: { line: 0, character: 1 },
-    active: { line: 0, character: 4 }
+    active: { line: 0, character: 4 },
+    isEmpty: false
   });
   await new Promise((resolve) => setTimeout(resolve, 70));
-  const awareness = env.sentMessages.find((message) => message.type === "document.awareness");
-  assert.deepEqual(awareness.payload.state, {
-    cursor: { line: 0, character: 4 },
-    selection: { anchorLine: 0, anchorCharacter: 1, activeLine: 0, activeCharacter: 4 }
+  const awareness = env.sentMessages.filter((message) => message.type === "document.awareness").at(-1);
+  assert.deepEqual(awareness.payload.state.cursor, { line: 0, character: 4 });
+  assert.deepEqual(awareness.payload.state.selection, {
+    anchorLine: 0, anchorCharacter: 1, activeLine: 0, activeCharacter: 4
   });
+  assert.equal(typeof awareness.payload.state.relative.cursor, "string");
 
   env.manager.setParticipants([{ id: "peer-1", displayName: "Alice" }]);
   const entry = [...env.manager.entries.values()][0];
