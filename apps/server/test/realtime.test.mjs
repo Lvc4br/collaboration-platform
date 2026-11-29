@@ -20,7 +20,10 @@ async function setup() {
     repository, server, realtime, baseUrl, wsUrl,
     async close() {
       realtime.close();
-      for (const client of realtimeClients) client.terminate();
+      for (const client of realtimeClients) {
+        if (client.readyState === WebSocket.OPEN) client.close();
+        else if (client.readyState === WebSocket.CONNECTING) client.terminate();
+      }
       await new Promise((resolve) => {
         server.close(resolve);
         server.closeAllConnections();
@@ -55,7 +58,9 @@ test("authenticated websocket receives snapshot and presence join is session sco
     const ownerSnapshot = once(ownerSocket, "message");
     await once(ownerSocket, "open");
     const [snapshot] = await ownerSnapshot;
-    assert.equal(JSON.parse(snapshot.toString()).type, "session.snapshot");
+    const ownerSnapshotData = JSON.parse(snapshot.toString());
+    assert.equal(ownerSnapshotData.type, "session.snapshot");
+    assert.equal(ownerSnapshotData.participants[0].role, "owner");
 
     const join = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
       method: "POST",
@@ -69,7 +74,9 @@ test("authenticated websocket receives snapshot and presence join is session sco
     const guestSnapshotPromise = once(guestSocket, "message");
     await once(guestSocket, "open");
     const [guestSnapshot] = await guestSnapshotPromise;
-    assert.equal(JSON.parse(guestSnapshot.toString()).type, "session.snapshot");
+    const guestSnapshotData = JSON.parse(guestSnapshot.toString());
+    assert.equal(guestSnapshotData.type, "session.snapshot");
+    assert.equal(guestSnapshotData.participants.find((item) => item.displayName === "Guest").role, "viewer");
 
     const [presence] = await ownerPresence;
     const event = JSON.parse(presence.toString());
@@ -86,9 +93,9 @@ test("websocket upgrade rejects missing bearer credentials", { timeout: 10000 },
   const env = await setup();
   try {
     const socket = new WebSocket(env.wsUrl);
-    const [response] = await once(socket, "unexpected-response");
+    const [, response] = await once(socket, "unexpected-response");
     assert.equal(response.statusCode, 401);
-    socket.terminate();
+    // The server has rejected the upgrade; the client socket may still be CONNECTING.
   } finally {
     await env.close();
   }
