@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 
 const DEFAULT_DIRECTORY = fileURLToPath(new URL("../migrations/", import.meta.url));
 const MIGRATION_NAME = /^\d{3}_[a-z0-9_]+\.sql$/;
