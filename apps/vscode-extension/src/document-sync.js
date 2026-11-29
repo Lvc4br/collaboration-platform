@@ -1,0 +1,251 @@
+const Y = require("yjs");
+const { createHash } = require("node:crypto");
+
+const LOCAL_ORIGIN = Symbol("collaboration-local");
+const REMOTE_ORIGIN = Symbol("collaboration-remote");
+const MAX_PENDING_BYTES = 16 * 1024 * 1024;
+
+function documentIdentity(vscode, document) {
+  if (!document?.uri || document.uri.scheme !== "file") return null;
+  const folder = vscode.workspace.getWorkspaceFolder(document.uri);
+  if (!folder) return null;
+  let relativePath = vscode.workspace.asRelativePath(document.uri, false).replace(/\\/g, "/");
+  if (!relativePath || relativePath.startsWith("../") || relativePath === ".." || relativePath.startsWith("/")) {
+    return null;
+  }
+  if ((vscode.workspace.workspaceFolders ?? []).length > 1) {
+    relativePath = `${folder.name}/${relativePath}`;
+  }
+  if (relativePath.length > 2048) return null;
+  const documentId = createHash("sha256").update(relativePath).digest("hex").slice(0, 32);
+  return { documentId, path: relativePath };
+}
+
+class DocumentSyncManager {
+  constructor({ vscode, session, sendMessage, sendDocumentUpdate, output }) {
+    this.vscode = vscode;
+    this.session = session;
+    this.sendMessage = sendMessage;
+    this.sendDocumentUpdate = sendDocumentUpdate;
+    this.output = output;
+    this.entries = new Map();
+    this.byUri = new Map();
+    this.disposables = [];
+    this.started = false;
+  }
+
+  start() {
+    if (this.started) return;
+    this.started = true;
+    this.disposables.push(
+      this.vscode.workspace.onDidOpenTextDocument((document) => this.openDocument(document)),
+      this.vscode.workspace.onDidCloseTextDocument((document) => this.closeDocument(document)),
+      this.vscode.workspace.onDidChangeTextDocument((event) => this.handleLocalChange(event))
+    );
+    for (const document of this.vscode.workspace.textDocuments ?? []) this.openDocument(document);
+  }
+
+  openAll() {
+    for (const entry of this.entries.values()) {
+      entry.synced = false;
+      entry.initialSyncing = true;
+      entry.openSent = this.sendMessage("document.open", {
+        documentId: entry.documentId,
+        path: entry.path
+      }) === true;
+    }
+  }
+
+  openDocument(document) {
+    const identity = documentIdentity(this.vscode, document);
+    if (!identity) return null;
+    const uriKey = document.uri.toString();
+    const existing = this.byUri.get(uriKey);
+    if (existing) {
+      existing.document = document;
+      return existing;
+    }
+
+    const ydoc = new Y.Doc({ guid: identity.documentId });
+    const text = ydoc.getText("content");
+    const entry = {
+      ...identity,
+      uriKey,
+      document,
+      ydoc,
+      text,
+      synced: false,
+      initialized: false,
+      initialSyncing: true,
+      openSent: false,
+      applyingRemote: false,
+      pendingUpdates: [],
+      pendingBytes: 0,
+      clientSequence: 0,
+      flushing: false,
+      applyQueue: Promise.resolve()
+    };
+
+    ydoc.on("update", (update, origin) => {
+      if (origin !== LOCAL_ORIGIN) return;
+      this.queueLocalUpdate(entry, update);
+    });
+    text.observe((event) => {
+      if (event.transaction.origin === REMOTE_ORIGIN && entry.initialized && !entry.initialSyncing) {
+        this.queueApplyText(entry);
+      }
+    });
+
+    this.entries.set(entry.documentId, entry);
+    this.byUri.set(uriKey, entry);
+    if (this.sendMessage("document.open", { documentId: entry.documentId, path: entry.path }) === true) {
+      entry.openSent = true;
+    }
+    return entry;
+  }
+
+  closeDocument(document) {
+    const entry = this.byUri.get(document.uri.toString());
+    if (!entry) return;
+    if (entry.openSent) this.sendMessage("document.close", { documentId: entry.documentId });
+    this.byUri.delete(entry.uriKey);
+    this.entries.delete(entry.documentId);
+    entry.ydoc.destroy();
+  }
+
+  handleLocalChange(event) {
+    const entry = this.byUri.get(event.document.uri.toString());
+    if (!entry || entry.applyingRemote) return;
+    if (this.session.role === "viewer") {
+      this.queueApplyText(entry);
+      return;
+    }
+    const nextText = event.document.getText();
+    const currentText = entry.text.toString();
+    if (nextText === currentText) return;
+    entry.ydoc.transact(() => {
+      if (entry.text.length > 0) entry.text.delete(0, entry.text.length);
+      if (nextText.length > 0) entry.text.insert(0, nextText);
+    }, LOCAL_ORIGIN);
+  }
+
+  queueLocalUpdate(entry, update) {
+    const bytes = new Uint8Array(update);
+    if (entry.pendingBytes + bytes.byteLength > MAX_PENDING_BYTES) {
+      const consolidated = Y.encodeStateAsUpdate(entry.ydoc);
+      if (consolidated.byteLength > MAX_PENDING_BYTES) {
+        this.output?.appendLine(`Local pending state for ${entry.path} exceeds 16 MiB; waiting for reconnection is unsafe.`);
+        return;
+      }
+      entry.pendingUpdates = [consolidated];
+      entry.pendingBytes = consolidated.byteLength;
+    } else {
+      entry.pendingUpdates.push(bytes);
+      entry.pendingBytes += bytes.byteLength;
+    }
+    void this.flushPending(entry);
+  }
+
+  async flushPending(entry) {
+    if (entry.flushing || !entry.synced || this.session.role === "viewer") return;
+    entry.flushing = true;
+    try {
+      while (entry.pendingUpdates.length > 0 && entry.synced) {
+        const update = entry.pendingUpdates[0];
+        const nextSequence = entry.clientSequence + 1;
+        const sent = await this.sendDocumentUpdate(entry.documentId, update, nextSequence);
+        if (!sent) break;
+        entry.pendingUpdates.shift();
+        entry.pendingBytes -= update.byteLength;
+        entry.clientSequence = nextSequence;
+      }
+    } catch (error) {
+      this.output?.appendLine(`Could not synchronize ${entry.path}: ${error.message}`);
+    } finally {
+      entry.flushing = false;
+    }
+  }
+
+  async handleMessage(message) {
+    const payload = message.payload ?? {};
+    const entry = this.entries.get(payload.documentId);
+    if (!entry) return;
+    if (message.type === "document.sync.response") {
+      entry.initialSyncing = true;
+      Y.applyUpdate(entry.ydoc, Buffer.from(payload.updateBase64, "base64"), REMOTE_ORIGIN);
+      await this.finishSync(entry);
+    } else if (message.type === "document.update") {
+      Y.applyUpdate(entry.ydoc, Buffer.from(payload.updateBase64, "base64"), REMOTE_ORIGIN);
+    } else if (message.type === "protocol.error") {
+      this.output?.appendLine(`Server rejected document operation for ${entry.path}: ${payload.code} — ${payload.message}`);
+    }
+  }
+
+  async handleTransfer(transfer) {
+    const entry = this.entries.get(transfer.documentId);
+    if (!entry) return;
+    const isSync = Boolean(transfer.syncStateVectorBase64);
+    if (isSync) entry.initialSyncing = true;
+    Y.applyUpdate(entry.ydoc, transfer.bytes, REMOTE_ORIGIN);
+    if (isSync) await this.finishSync(entry);
+  }
+
+  async finishSync(entry) {
+    entry.initialSyncing = false;
+    entry.synced = true;
+    if (!entry.initialized) {
+      entry.initialized = true;
+      const localText = entry.document.getText();
+      if (this.session.role !== "viewer" && entry.text.length === 0 &&
+          localText.length > 0 && entry.pendingUpdates.length === 0) {
+        entry.ydoc.transact(() => entry.text.insert(0, localText), LOCAL_ORIGIN);
+      } else {
+        await this.queueApplyText(entry);
+      }
+    } else {
+      await this.queueApplyText(entry);
+    }
+    await this.flushPending(entry);
+  }
+
+  queueApplyText(entry) {
+    if (entry.initialSyncing) return entry.applyQueue;
+    entry.applyQueue = entry.applyQueue
+      .then(() => this.applyTextToEditor(entry))
+      .catch((error) => this.output?.appendLine(`Could not apply remote text to ${entry.path}: ${error.message}`));
+    return entry.applyQueue;
+  }
+
+  async applyTextToEditor(entry) {
+    if (entry.applyingRemote) return;
+    const currentText = entry.document.getText();
+    const sharedText = entry.text.toString();
+    if (currentText === sharedText) return;
+    entry.applyingRemote = true;
+    try {
+      const edit = new this.vscode.WorkspaceEdit();
+      edit.replace(
+        entry.document.uri,
+        new this.vscode.Range(entry.document.positionAt(0), entry.document.positionAt(currentText.length)),
+        sharedText
+      );
+      const applied = await this.vscode.workspace.applyEdit(edit);
+      if (!applied) this.output?.appendLine(`VS Code rejected a remote edit for ${entry.path}.`);
+    } finally {
+      entry.applyingRemote = false;
+    }
+  }
+
+  stop() {
+    for (const entry of this.entries.values()) {
+      if (entry.openSent) this.sendMessage("document.close", { documentId: entry.documentId });
+      entry.ydoc.destroy();
+    }
+    this.entries.clear();
+    this.byUri.clear();
+    for (const disposable of this.disposables.splice(0)) disposable.dispose();
+    this.started = false;
+  }
+}
+
+module.exports = { DocumentSyncManager };
