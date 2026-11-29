@@ -99,16 +99,28 @@ export class PostgresDocumentRepository {
     };
   }
 
-  async appendUpdate({ sessionId, documentId, updateId, update }) {
+  async appendUpdate({ sessionId, documentId, updateId, update, expectedSequence }) {
     validateDocumentKey(sessionId, documentId);
     validateUpdate(updateId, update);
+    if (expectedSequence !== undefined && (!Number.isSafeInteger(expectedSequence) || expectedSequence < 0)) {
+      throw new TypeError("expectedSequence must be a non-negative safe integer.");
+    }
     return this.#transaction(async (client) => {
       const document = await client.query(
-        `SELECT document_id FROM collaboration_documents
+        `SELECT snapshot_sequence,
+          GREATEST(snapshot_sequence, COALESCE((
+            SELECT MAX(sequence) FROM collaboration_document_updates
+            WHERE session_id = $1 AND document_id = $2
+          ), 0)) AS latest_sequence
+         FROM collaboration_documents
          WHERE session_id = $1 AND document_id = $2 FOR UPDATE`,
         [sessionId, documentId]
       );
       if (!document.rows[0]) throw new Error("Document has not been initialized for this session.");
+      if (expectedSequence !== undefined &&
+          Number(document.rows[0].latest_sequence) !== expectedSequence) {
+        throw new Error("Document replica is stale; reopen and synchronize before writing.");
+      }
 
       const duplicate = await client.query(
         `SELECT update_data, sequence FROM collaboration_document_updates
@@ -164,7 +176,12 @@ export class PostgresDocumentRepository {
     validateSnapshot(snapshot, throughSequence);
     return this.#transaction(async (client) => {
       const locked = await client.query(
-        `SELECT snapshot_sequence FROM collaboration_documents
+        `SELECT snapshot_sequence,
+          GREATEST(snapshot_sequence, COALESCE((
+            SELECT MAX(sequence) FROM collaboration_document_updates
+            WHERE session_id = $1 AND document_id = $2
+          ), 0)) AS latest_sequence
+         FROM collaboration_documents
          WHERE session_id = $1 AND document_id = $2 FOR UPDATE`,
         [sessionId, documentId]
       );
@@ -172,6 +189,9 @@ export class PostgresDocumentRepository {
       const currentSequence = Number(locked.rows[0].snapshot_sequence);
       if (throughSequence < currentSequence) {
         throw new RangeError("Snapshot sequence cannot move backwards.");
+      }
+      if (throughSequence !== Number(locked.rows[0].latest_sequence)) {
+        throw new Error("Cannot compact a stale snapshot; newer updates must be replayed first.");
       }
 
       await client.query(
@@ -224,11 +244,14 @@ export class InMemoryDocumentRepository {
     };
   }
 
-  async appendUpdate({ sessionId, documentId, updateId, update }) {
+  async appendUpdate({ sessionId, documentId, updateId, update, expectedSequence }) {
     const key = this.#key(sessionId, documentId);
     validateUpdate(updateId, update);
     const document = this.#documents.get(key);
     if (!document) throw new Error("Document has not been initialized for this session.");
+    if (expectedSequence !== undefined && expectedSequence !== document.sequence) {
+      throw new Error("Document replica is stale; reopen and synchronize before writing.");
+    }
     if (document.journal.has(updateId)) {
       const existing = document.journal.get(updateId);
       assertSameUpdate(existing.update, update);
@@ -255,8 +278,8 @@ export class InMemoryDocumentRepository {
     validateSnapshot(snapshot, throughSequence);
     const document = this.#documents.get(this.#key(sessionId, documentId));
     if (!document) throw new Error("Document has not been initialized for this session.");
-    if (throughSequence < document.snapshotSequence || throughSequence > document.sequence) {
-      throw new RangeError("Snapshot sequence is outside the document journal range.");
+    if (throughSequence < document.snapshotSequence || throughSequence !== document.sequence) {
+      throw new RangeError("Snapshot sequence is outside the document journal range or stale.");
     }
     document.snapshot = new Uint8Array(snapshot);
     document.snapshotSequence = throughSequence;
