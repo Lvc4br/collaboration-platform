@@ -83,6 +83,9 @@ export class DocumentTransferAssembler {
     const expectedBytes = chunkIndex === transfer.totalChunks - 1
       ? transfer.totalBytes - chunkIndex * transfer.chunkSize : transfer.chunkSize;
     const bytes = decodeChunk(dataBase64, expectedBytes);
+    clearTimeout(transfer.timer);
+    transfer.timer = setTimeout(() => this.#drop(transferId), this.limits.timeoutMs);
+    transfer.timer.unref?.();
     const previous = transfer.chunks.get(chunkIndex);
     if (previous) {
       if (!previous.equals(bytes)) fail("Conflicting duplicate chunk.");
@@ -112,6 +115,12 @@ export class DocumentTransferAssembler {
     const transfer = this.#get(transferId, documentId);
     this.#drop(transferId);
     return transfer.totalBytes;
+  }
+
+  abortDocument(documentId) {
+    for (const [id, transfer] of this.#transfers) {
+      if (transfer.documentId === documentId) this.#drop(id);
+    }
   }
 
   close() {

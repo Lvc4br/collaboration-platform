@@ -108,6 +108,30 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     assert.equal(afterSnapshot.length, 1);
     assert.equal(afterSnapshot[0].sequence, next.sequence);
 
+    const transferredUpdate = Uint8Array.from([10, 11, 12, 13]);
+    const transferredSnapshot = Uint8Array.from([20, 21, 22, 23, 24]);
+    const transferId = randomUUID();
+    assert.deepEqual(await documents.storeSnapshot({
+      sessionId, documentId: "workspace-main", transferId,
+      update: transferredUpdate, snapshot: transferredSnapshot, expectedSequence: next.sequence
+    }), { stored: true, duplicate: false, sequence: next.sequence });
+    assert.deepEqual(await documents.getUpdates({ sessionId, documentId: "workspace-main" }), []);
+    const transferredRestore = await documents.getDocumentSnapshot({ sessionId, documentId: "workspace-main" });
+    assert.deepEqual([...transferredRestore.snapshot], [...transferredSnapshot]);
+    assert.equal(transferredRestore.sequence, next.sequence);
+    assert.deepEqual(await documents.storeSnapshot({
+      sessionId, documentId: "workspace-main", transferId,
+      update: transferredUpdate, snapshot: transferredSnapshot, expectedSequence: next.sequence
+    }), { stored: false, duplicate: true, sequence: next.sequence });
+    await assert.rejects(documents.storeSnapshot({
+      sessionId, documentId: "workspace-main", transferId,
+      update: Uint8Array.from([99]), snapshot: transferredSnapshot, expectedSequence: next.sequence
+    }), /different payload/);
+    await assert.rejects(documents.storeSnapshot({
+      sessionId, documentId: "workspace-main", transferId: randomUUID(),
+      update: transferredUpdate, snapshot: transferredSnapshot, expectedSequence: 0
+    }), /replica is stale/);
+
     await scopedPool.query("DELETE FROM collaboration_sessions WHERE id = $1", [sessionId]);
     assert.deepEqual(await documents.getUpdates({ sessionId, documentId: "workspace-main" }), []);
   } finally {

@@ -1,6 +1,7 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
 import { createEnvelope, validateEnvelope } from "../../../packages/protocol/src/index.js";
+import { DocumentTransferAssembler } from "../../../packages/protocol/src/document-transfer.js";
 import { createSharedDocument } from "../../../packages/documents/src/index.js";
 import { InMemoryDocumentRepository } from "../../../packages/persistence/src/index.js";
 
@@ -9,6 +10,8 @@ const MAX_DOCUMENTS_PER_SESSION = 64;
 const SNAPSHOT_COMPACT_UPDATE_THRESHOLD = 500;
 const SNAPSHOT_COMPACT_BYTES_THRESHOLD = 1024 * 1024;
 const HEARTBEAT_INTERVAL_MS = 30_000;
+const MAX_OUTBOUND_BUFFER_BYTES = 2 * 1024 * 1024;
+const TRANSFER_CHUNK_BYTES = 48 * 1024;
 const hashToken = (token) => createHash("sha256").update(token).digest("hex");
 
 const readBearer = (request) => {
@@ -17,7 +20,31 @@ const readBearer = (request) => {
 };
 
 function safeSend(socket, value) {
-  if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(value));
+  if (socket.readyState !== WebSocket.OPEN) return false;
+  if (socket.bufferedAmount > MAX_OUTBOUND_BUFFER_BYTES) {
+    socket.close(1013, "Realtime client is too slow.");
+    return false;
+  }
+  socket.send(JSON.stringify(value));
+  return true;
+}
+
+function safeSendAsync(socket, value) {
+  if (socket.readyState !== WebSocket.OPEN) return Promise.resolve(false);
+  if (socket.bufferedAmount > MAX_OUTBOUND_BUFFER_BYTES) {
+    socket.close(1013, "Realtime client is too slow.");
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      socket.close(1013, "Realtime client did not accept document data in time.");
+      resolve(false);
+    }, 5000);
+    socket.send(JSON.stringify(value), (error) => {
+      clearTimeout(timer);
+      resolve(!error && socket.readyState === WebSocket.OPEN);
+    });
+  });
 }
 
 function encode(bytes) {
@@ -35,7 +62,7 @@ export function attachRealtime(server, {
   if (!repository || typeof repository.getAccessIdentity !== "function") {
     throw new TypeError("A session repository with getAccessIdentity is required.");
   }
-  for (const method of ["ensureDocument", "getDocumentSnapshot", "appendUpdate", "getUpdates", "compactDocument"]) {
+  for (const method of ["ensureDocument", "getDocumentSnapshot", "appendUpdate", "getUpdates", "compactDocument", "storeSnapshot"]) {
     if (typeof documentRepository?.[method] !== "function") {
       throw new TypeError(`A document repository with ${method} is required.`);
     }
@@ -151,6 +178,7 @@ export function attachRealtime(server, {
   }
 
   function closeSocketDocuments(socket) {
+    socket.transferAssembler?.close();
     for (const documentId of socket.documentIds ?? []) {
       const entry = documents.get(documentKey(socket.sessionId, documentId));
       if (!entry) continue;
@@ -163,6 +191,17 @@ export function attachRealtime(server, {
     const result = entry.writeQueue.then(operation);
     entry.writeQueue = result.catch(() => {});
     return result;
+  }
+
+  function allowTransferOperation(socket, kind) {
+    const now = Date.now();
+    if (!socket.transferRate || now - socket.transferRate.startedAt >= 60_000) {
+      socket.transferRate = { startedAt: now, starts: 0, chunks: 0, controls: 0 };
+    }
+    const rate = socket.transferRate;
+    if (kind === "start") return ++rate.starts <= 8;
+    if (kind === "chunk") return ++rate.chunks <= 400;
+    return ++rate.controls <= 32;
   }
 
   function sendProtocolError(socket, sessionId, code, message) {
@@ -281,6 +320,100 @@ export function attachRealtime(server, {
       return;
     }
 
+    if (type === "document.transfer.start") {
+      if (!allowTransferOperation(socket, "start")) {
+        sendProtocolError(socket, socket.sessionId, "RATE_LIMITED", "Too many document transfers; retry later.");
+        return;
+      }
+      if (participant.role === "viewer") {
+        sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.");
+        return;
+      }
+      socket.transferAssembler.start(payload);
+      return;
+    }
+
+    if (type === "document.transfer.chunk") {
+      if (!allowTransferOperation(socket, "chunk")) {
+        sendProtocolError(socket, socket.sessionId, "RATE_LIMITED", "Too many document chunks; retry later.");
+        return;
+      }
+      if (participant.role === "viewer") {
+        sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.");
+        return;
+      }
+      socket.transferAssembler.addChunk(payload);
+      return;
+    }
+
+    if (type === "document.transfer.abort") {
+      if (!allowTransferOperation(socket, "control")) {
+        sendProtocolError(socket, socket.sessionId, "RATE_LIMITED", "Too many transfer control messages; retry later.");
+        return;
+      }
+      socket.transferAssembler.abort(payload);
+      return;
+    }
+
+    if (type === "document.transfer.complete") {
+      if (!allowTransferOperation(socket, "control")) {
+        sendProtocolError(socket, socket.sessionId, "RATE_LIMITED", "Too many transfer control messages; retry later.");
+        return;
+      }
+      if (participant.role === "viewer") {
+        sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.");
+        return;
+      }
+      const transferredUpdate = socket.transferAssembler.complete(payload);
+      await enqueueDocumentWrite(entry, async () => {
+        const candidate = createSharedDocument({ guid: documentKey(socket.sessionId, documentId) });
+        try {
+          candidate.applyUpdate(entry.shared.encodeState());
+          candidate.applySnapshot(transferredUpdate);
+          const snapshot = candidate.encodeState();
+          const stored = await documentRepository.storeSnapshot({
+            sessionId: socket.sessionId,
+            documentId,
+            transferId: payload.transferId,
+            update: transferredUpdate,
+            snapshot,
+            expectedSequence: entry.lastSequence
+          });
+          if (stored.stored) {
+            entry.shared.applySnapshot(transferredUpdate);
+            entry.updatesSinceSnapshot = 0;
+            entry.bytesSinceSnapshot = 0;
+          }
+        } finally {
+          candidate.destroy();
+        }
+
+        const outgoingTransferId = randomUUID();
+        const chunkCount = Math.ceil(transferredUpdate.byteLength / TRANSFER_CHUNK_BYTES);
+        const digest = createHash("sha256").update(transferredUpdate).digest("hex");
+        for (const peer of [...entry.subscribers]) {
+          if (peer === socket || peer.readyState !== WebSocket.OPEN) continue;
+          let sent = await safeSendAsync(peer, createEnvelope({
+            type: "document.transfer.start", sessionId: socket.sessionId, senderId: participant.id,
+            payload: { documentId, transferId: outgoingTransferId,
+              totalBytes: transferredUpdate.byteLength, chunkSize: TRANSFER_CHUNK_BYTES, sha256: digest }
+          }));
+          for (let index = 0; sent && index < chunkCount && peer.readyState === WebSocket.OPEN; index += 1) {
+            const chunk = transferredUpdate.subarray(index * TRANSFER_CHUNK_BYTES, (index + 1) * TRANSFER_CHUNK_BYTES);
+            sent = await safeSendAsync(peer, createEnvelope({
+              type: "document.transfer.chunk", sessionId: socket.sessionId, senderId: participant.id,
+              payload: { documentId, transferId: outgoingTransferId, chunkIndex: index, dataBase64: encode(chunk) }
+            }));
+          }
+          if (sent && peer.readyState === WebSocket.OPEN) await safeSendAsync(peer, createEnvelope({
+            type: "document.transfer.complete", sessionId: socket.sessionId, senderId: participant.id,
+            payload: { documentId, transferId: outgoingTransferId }
+          }));
+        }
+      });
+      return;
+    }
+
     if (type === "document.awareness") {
       broadcastDocument(entry, createEnvelope({
         type: "document.awareness",
@@ -293,6 +426,7 @@ export function attachRealtime(server, {
 
     if (type === "document.close") {
       entry.subscribers.delete(socket);
+      socket.transferAssembler.abortDocument(documentId);
       socket.documentIds.delete(documentId);
     }
   }
@@ -310,6 +444,7 @@ export function attachRealtime(server, {
     socket.sessionId = identity.sessionId;
     socket.participantId = participant.id;
     socket.documentIds = new Set();
+    socket.transferAssembler = new DocumentTransferAssembler();
 
     const firstConnection = addPresence(identity.sessionId, participant);
     const online = [...(participantConnections.get(identity.sessionId) ?? new Map())].map(([id, item]) => ({

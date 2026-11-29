@@ -78,3 +78,32 @@ test("expires inactive transfers and releases reserved memory", async () => {
   assert.throws(() => assembler.complete(f), /Unknown transfer/);
   assembler.close();
 });
+
+
+test("releases all transfers for a closed document without affecting other documents", () => {
+  const assembler = new DocumentTransferAssembler();
+  const first = fixture();
+  const second = { ...fixture(), documentId: "document-2" };
+  start(assembler, first);
+  start(assembler, second);
+  assembler.abortDocument(first.documentId);
+  assert.equal(assembler.activeCount, 1);
+  assert.equal(assembler.reservedBytes, second.bytes.length);
+  assembler.close();
+});
+
+
+test("transfer timeout is refreshed by valid chunk activity", async () => {
+  const assembler = new DocumentTransferAssembler({ timeoutMs: 40 });
+  const f = fixture();
+  start(assembler, f);
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  const chunk = f.bytes.subarray(0, f.chunkSize);
+  assembler.addChunk({ transferId: f.transferId, documentId: f.documentId, chunkIndex: 0, dataBase64: chunk.toString("base64") });
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(assembler.activeCount, 1);
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(assembler.activeCount, 0);
+  assert.equal(assembler.reservedBytes, 0);
+  assembler.close();
+});

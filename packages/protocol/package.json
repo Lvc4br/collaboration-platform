@@ -10,6 +10,9 @@
       "types": "./src/index.d.ts",
       "import": "./src/index.js"
     },
-    "./document-transfer": "./src/document-transfer.js"
+    "./document-transfer": {
+      "types": "./src/document-transfer.d.ts",
+      "import": "./src/document-transfer.js"
+    }
   }
 }

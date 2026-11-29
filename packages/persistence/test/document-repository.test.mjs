@@ -180,3 +180,18 @@ test("in-memory journal rejects stale writers and preserves later updates during
     expectedSequence: 2
   }), /different payload/);
 });
+
+
+test("in-memory transferred snapshots are atomic, stale-safe, and idempotent", async () => {
+  const repository = new InMemoryDocumentRepository();
+  await repository.ensureDocument({ sessionId: "session-a", documentId: "large-doc" });
+  const initial = await repository.appendUpdate({ sessionId: "session-a", documentId: "large-doc", updateId: "before-transfer", update: new Uint8Array([1, 2]), expectedSequence: 0 });
+  const snapshot = new Uint8Array([9, 8, 7]);
+  const transferId = "123e4567-e89b-42d3-a456-426614174000";
+  assert.deepEqual(await repository.storeSnapshot({ sessionId: "session-a", documentId: "large-doc", transferId, update: new Uint8Array([4, 5]), snapshot, expectedSequence: initial.sequence }), { stored: true, duplicate: false, sequence: initial.sequence });
+  assert.deepEqual(await repository.getUpdates({ sessionId: "session-a", documentId: "large-doc" }), []);
+  assert.deepEqual([...(await repository.getDocumentSnapshot({ sessionId: "session-a", documentId: "large-doc" })).snapshot], [9, 8, 7]);
+  assert.deepEqual(await repository.storeSnapshot({ sessionId: "session-a", documentId: "large-doc", transferId, update: new Uint8Array([4, 5]), snapshot, expectedSequence: initial.sequence }), { stored: false, duplicate: true, sequence: initial.sequence });
+  await assert.rejects(repository.storeSnapshot({ sessionId: "session-a", documentId: "large-doc", transferId: "123e4567-e89b-42d3-a456-426614174001", update: new Uint8Array([6]), snapshot: new Uint8Array([1]), expectedSequence: 0 }), /replica is stale/);
+  await assert.rejects(repository.storeSnapshot({ sessionId: "session-a", documentId: "large-doc", transferId, update: new Uint8Array([4, 6]), snapshot: new Uint8Array([1]), expectedSequence: initial.sequence }), /different payload/);
+});
