@@ -22,7 +22,7 @@ docker compose ps
 curl http://127.0.0.1:4317/health
 ```
 
-The initializer generates a random 256-bit PostgreSQL password and a matching connection URL under `./secrets/`. Files are created with owner-only permissions where supported. The directory is excluded from Git and Docker build contexts. Do not copy these files into tickets, chat, or source control.
+The initializer generates a random 256-bit PostgreSQL password and a matching connection URL under `./secrets/`. The secret directory is restricted to the owner (0700); files are read-only (0444) so the non-root container user can read Compose's bind-mounted file secrets. On systems with POSIX permissions, other host users cannot traverse the secret directory. The directory is excluded from Git and Docker build contexts. Do not copy these files into tickets, chat, or source control.
 
 The server reads `DATABASE_URL_FILE` from a mounted Docker secret. PostgreSQL reads its password from `POSTGRES_PASSWORD_FILE`. Migrations run automatically at startup.
 
