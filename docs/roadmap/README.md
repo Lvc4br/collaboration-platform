@@ -50,7 +50,8 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [ ] VSIX packaging, accessibility, localization, UX polish, and marketplace release.
 
 ## M5 — Secure local capabilities
-- [ ] Local agent and explicit capability grants.
+- [x] Scoped capability-grant domain with local-host consent, editor-only grants, expiry, resource/action checks, revocation, and structured audit events.
+- [ ] Local agent and explicit capability grants wired to OS-level operations.
 - [ ] Private/shared terminal with command consent and audit.
 - [ ] Debugging and port forwarding with consent and audit.
 - [ ] Revocation and local emergency stop.
