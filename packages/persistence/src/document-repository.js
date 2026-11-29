@@ -1,4 +1,5 @@
 const MAX_UPDATE_BYTES = 64 * 1024;
+const MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024;
 const MAX_UPDATES_PER_DOCUMENT = 10_000;
 const MAX_LOG_BYTES_PER_DOCUMENT = 16 * 1024 * 1024;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -21,8 +22,17 @@ function validateUpdate(updateId, update) {
   }
 }
 
+function validateSnapshot(snapshot, throughSequence) {
+  if (!(snapshot instanceof Uint8Array) || snapshot.byteLength < 1 || snapshot.byteLength > MAX_SNAPSHOT_BYTES) {
+    throw new RangeError("Document snapshot must contain between 1 byte and 16 MiB.");
+  }
+  if (!Number.isSafeInteger(throughSequence) || throughSequence < 0) {
+    throw new TypeError("throughSequence must be a non-negative safe integer.");
+  }
+}
+
 function asBytes(value) {
-  return value instanceof Uint8Array ? new Uint8Array(value) : new Uint8Array(value);
+  return new Uint8Array(value);
 }
 
 function sameBytes(left, right) {
@@ -38,8 +48,9 @@ function assertSameUpdate(existing, incoming) {
 }
 
 /**
- * Append-only PostgreSQL journal for Yjs updates.
- * A node-postgres compatible Pool is injected by the application.
+ * PostgreSQL snapshot + append-only Yjs update journal.
+ * Compaction replaces the snapshot and removes only journal rows at or below
+ * the caller's known sequence. Later updates remain available for replay.
  */
 export class PostgresDocumentRepository {
   constructor(pool) {
@@ -73,6 +84,21 @@ export class PostgresDocumentRepository {
     );
   }
 
+  async getDocumentSnapshot({ sessionId, documentId }) {
+    validateDocumentKey(sessionId, documentId);
+    const result = await this.pool.query(
+      `SELECT snapshot_data, snapshot_sequence
+       FROM collaboration_documents WHERE session_id = $1 AND document_id = $2`,
+      [sessionId, documentId]
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    return {
+      snapshot: row.snapshot_data ? asBytes(row.snapshot_data) : null,
+      sequence: Number(row.snapshot_sequence)
+    };
+  }
+
   async appendUpdate({ sessionId, documentId, updateId, update }) {
     validateDocumentKey(sessionId, documentId);
     validateUpdate(updateId, update);
@@ -85,13 +111,13 @@ export class PostgresDocumentRepository {
       if (!document.rows[0]) throw new Error("Document has not been initialized for this session.");
 
       const duplicate = await client.query(
-        `SELECT update_data FROM collaboration_document_updates
+        `SELECT update_data, sequence FROM collaboration_document_updates
          WHERE session_id = $1 AND document_id = $2 AND update_id = $3`,
         [sessionId, documentId, updateId]
       );
       if (duplicate.rows[0]) {
         assertSameUpdate(duplicate.rows[0].update_data, update);
-        return { stored: false, duplicate: true };
+        return { stored: false, duplicate: true, sequence: Number(duplicate.rows[0].sequence) };
       }
 
       const usage = await client.query(
@@ -107,29 +133,60 @@ export class PostgresDocumentRepository {
         throw new RangeError("Document update journal limit reached; compaction is required.");
       }
 
-      await client.query(
+      const inserted = await client.query(
         `INSERT INTO collaboration_document_updates
           (session_id, document_id, update_id, update_data)
-         VALUES ($1, $2, $3, $4)`,
+         VALUES ($1, $2, $3, $4) RETURNING sequence`,
         [sessionId, documentId, updateId, Buffer.from(update)]
       );
-      return { stored: true, duplicate: false };
+      return { stored: true, duplicate: false, sequence: Number(inserted.rows[0].sequence) };
     });
   }
 
   async getUpdates({ sessionId, documentId }) {
     validateDocumentKey(sessionId, documentId);
     const result = await this.pool.query(
-      `SELECT update_id, update_data
+      `SELECT update_id, update_data, sequence
        FROM collaboration_document_updates
        WHERE session_id = $1 AND document_id = $2
-       ORDER BY created_at ASC, update_id ASC`,
+       ORDER BY sequence ASC`,
       [sessionId, documentId]
     );
     return result.rows.map((row) => ({
       updateId: row.update_id,
-      update: asBytes(row.update_data)
+      update: asBytes(row.update_data),
+      sequence: Number(row.sequence)
     }));
+  }
+
+  async compactDocument({ sessionId, documentId, snapshot, throughSequence }) {
+    validateDocumentKey(sessionId, documentId);
+    validateSnapshot(snapshot, throughSequence);
+    return this.#transaction(async (client) => {
+      const locked = await client.query(
+        `SELECT snapshot_sequence FROM collaboration_documents
+         WHERE session_id = $1 AND document_id = $2 FOR UPDATE`,
+        [sessionId, documentId]
+      );
+      if (!locked.rows[0]) throw new Error("Document has not been initialized for this session.");
+      const currentSequence = Number(locked.rows[0].snapshot_sequence);
+      if (throughSequence < currentSequence) {
+        throw new RangeError("Snapshot sequence cannot move backwards.");
+      }
+
+      await client.query(
+        `UPDATE collaboration_documents
+         SET snapshot_data = $3, snapshot_sequence = $4
+         WHERE session_id = $1 AND document_id = $2`,
+        [sessionId, documentId, Buffer.from(snapshot), throughSequence]
+      );
+      const deleted = await client.query(
+        `DELETE FROM collaboration_document_updates
+         WHERE session_id = $1 AND document_id = $2 AND sequence <= $3`,
+        [sessionId, documentId, throughSequence]
+      );
+      return { compacted: true, removedUpdates: deleted.rowCount ?? 0, sequence: throughSequence };
+    });
   }
 
   async deleteDocument({ sessionId, documentId }) {
@@ -153,30 +210,60 @@ export class InMemoryDocumentRepository {
 
   async ensureDocument(input) {
     const key = this.#key(input.sessionId, input.documentId);
-    if (!this.#documents.has(key)) this.#documents.set(key, new Map());
+    if (!this.#documents.has(key)) {
+      this.#documents.set(key, { snapshot: null, snapshotSequence: 0, sequence: 0, journal: new Map() });
+    }
+  }
+
+  async getDocumentSnapshot({ sessionId, documentId }) {
+    const document = this.#documents.get(this.#key(sessionId, documentId));
+    if (!document) return null;
+    return {
+      snapshot: document.snapshot ? new Uint8Array(document.snapshot) : null,
+      sequence: document.snapshotSequence
+    };
   }
 
   async appendUpdate({ sessionId, documentId, updateId, update }) {
     const key = this.#key(sessionId, documentId);
     validateUpdate(updateId, update);
-    const journal = this.#documents.get(key);
-    if (!journal) throw new Error("Document has not been initialized for this session.");
-    if (journal.has(updateId)) {
-      assertSameUpdate(journal.get(updateId), update);
-      return { stored: false, duplicate: true };
+    const document = this.#documents.get(key);
+    if (!document) throw new Error("Document has not been initialized for this session.");
+    if (document.journal.has(updateId)) {
+      const existing = document.journal.get(updateId);
+      assertSameUpdate(existing.update, update);
+      return { stored: false, duplicate: true, sequence: existing.sequence };
     }
-    const totalBytes = [...journal.values()].reduce((sum, item) => sum + item.byteLength, 0);
-    if (journal.size >= MAX_UPDATES_PER_DOCUMENT || totalBytes + update.byteLength > MAX_LOG_BYTES_PER_DOCUMENT) {
+    const totalBytes = [...document.journal.values()].reduce((sum, item) => sum + item.update.byteLength, 0);
+    if (document.journal.size >= MAX_UPDATES_PER_DOCUMENT || totalBytes + update.byteLength > MAX_LOG_BYTES_PER_DOCUMENT) {
       throw new RangeError("Document update journal limit reached; compaction is required.");
     }
-    journal.set(updateId, new Uint8Array(update));
-    return { stored: true, duplicate: false };
+    const sequence = ++document.sequence;
+    document.journal.set(updateId, { update: new Uint8Array(update), sequence });
+    return { stored: true, duplicate: false, sequence };
   }
 
   async getUpdates({ sessionId, documentId }) {
-    const journal = this.#documents.get(this.#key(sessionId, documentId));
-    if (!journal) return [];
-    return [...journal].map(([updateId, update]) => ({ updateId, update: new Uint8Array(update) }));
+    const document = this.#documents.get(this.#key(sessionId, documentId));
+    if (!document) return [];
+    return [...document.journal].map(([updateId, item]) => ({
+      updateId, update: new Uint8Array(item.update), sequence: item.sequence
+    }));
+  }
+
+  async compactDocument({ sessionId, documentId, snapshot, throughSequence }) {
+    validateSnapshot(snapshot, throughSequence);
+    const document = this.#documents.get(this.#key(sessionId, documentId));
+    if (!document) throw new Error("Document has not been initialized for this session.");
+    if (throughSequence < document.snapshotSequence || throughSequence > document.sequence) {
+      throw new RangeError("Snapshot sequence is outside the document journal range.");
+    }
+    document.snapshot = new Uint8Array(snapshot);
+    document.snapshotSequence = throughSequence;
+    for (const [updateId, item] of document.journal) {
+      if (item.sequence <= throughSequence) document.journal.delete(updateId);
+    }
+    return { compacted: true, removedUpdates: [...document.journal.values()].filter((item) => item.sequence <= throughSequence).length, sequence: throughSequence };
   }
 
   async deleteDocument({ sessionId, documentId }) {
