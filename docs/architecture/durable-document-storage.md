@@ -81,7 +81,7 @@ When a journal limit is reached, writes fail with an explicit compaction-require
 
 - No snapshot/compaction mechanism yet; documents eventually hit journal quotas or sync payload limits.
 - Replay currently reads the complete update journal.
-- A real PostgreSQL service-container integration suite is still required in CI.
+- CI now provisions PostgreSQL 16 and exercises migrations, journal replay, idempotency conflicts, and session-delete cascades when the integration database URL is present.
 - PostgreSQL integration tests against a real database are still required; current persistence tests use an in-memory adapter and deterministic Pool stubs.
 - Multi-instance fan-out and cross-instance document coordination are not implemented.
 - Active permission changes are not yet propagated to already-connected sockets.
