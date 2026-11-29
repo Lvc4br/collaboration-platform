@@ -60,11 +60,7 @@ docker compose up -d
 # Stop services; persistent database volume is retained
 docker compose down
 
-# Create a logical backup
-docker compose exec -T database pg_dump -U collaboration collaboration > collaboration-backup.sql
-
-# Restore a backup into an initialized database
-cat collaboration-backup.sql | docker compose exec -T database psql -U collaboration -d collaboration
+Use the guarded `npm run selfhost:backup` and `npm run selfhost:restore` commands documented in the Backup and restore section below.
 ```
 
 Backups contain collaboration data and must be protected like source code and credentials. Test restores before relying on a backup.
