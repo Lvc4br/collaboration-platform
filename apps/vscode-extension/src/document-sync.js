@@ -148,9 +148,10 @@ class DocumentSyncManager {
   }
 
   async flushPending(entry) {
-    if (entry.flushing || !entry.synced || this.session.role === "viewer") return;
+    if (entry.flushing) return entry.flushPromise;
+    if (!entry.synced || this.session.role === "viewer") return;
     entry.flushing = true;
-    try {
+    entry.flushPromise = (async () => {
       while (entry.pendingUpdates.length > 0 && entry.synced) {
         const update = entry.pendingUpdates[0];
         const nextSequence = entry.clientSequence + 1;
@@ -160,10 +161,14 @@ class DocumentSyncManager {
         entry.pendingBytes -= update.byteLength;
         entry.clientSequence = nextSequence;
       }
+    })();
+    try {
+      await entry.flushPromise;
     } catch (error) {
       this.output?.appendLine(`Could not synchronize ${entry.path}: ${error.message}`);
     } finally {
       entry.flushing = false;
+      entry.flushPromise = null;
     }
   }
 
