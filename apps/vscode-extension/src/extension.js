@@ -1,5 +1,7 @@
 const vscode = require("vscode");
 const WebSocket = require("ws");
+const { randomUUID } = require("node:crypto");
+const { DocumentSyncController } = require("./document-sync");
 const { DocumentTransferReceiver } = require("./document-transfer-receiver");
 
 const TOKEN_KEY = "collaborationPlatform.accessToken";
@@ -20,12 +22,13 @@ async function api(path, options = {}) {
 }
 
 class RealtimeConnection {
-  constructor({ session, token, onState, onParticipants, onDocumentTransfer }) {
+  constructor({ session, token, onState, onParticipants, onDocumentTransfer, onDocumentMessage }) {
     this.session = session;
     this.token = token;
     this.onState = onState;
     this.onParticipants = onParticipants;
     this.onDocumentTransfer = onDocumentTransfer;
+    this.onDocumentMessage = onDocumentMessage;
     this.socket = null;
     this.stopped = false;
     this.retry = 0;
@@ -85,6 +88,10 @@ class RealtimeConnection {
         console.error("[Collaboration] Rejected document transfer:", error.message);
         return;
       }
+      if (event.type === "document.sync.response" || event.type === "document.update") {
+        this.onDocumentMessage?.(event);
+        return;
+      }
       if (event.type === "session.snapshot" && Array.isArray(event.participants)) {
         this.participants = new Map([[this.session.participantId, this.participants.get(this.session.participantId)]]);
         for (const item of event.participants) {
@@ -125,6 +132,35 @@ class RealtimeConnection {
       const delay = Math.min(1000 * (2 ** this.retry), 30_000);
       this.retry += 1;
       this.timer = setTimeout(() => this.connect(), delay);
+    });
+  }
+
+  async waitForCapacity(socket) {
+    const deadline = Date.now() + 30_000;
+    while (socket.readyState === WebSocket.OPEN && socket.bufferedAmount > 256 * 1024) {
+      if (Date.now() >= deadline) {
+        socket.close(1013, "Realtime client send queue timed out.");
+        return false;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    return socket.readyState === WebSocket.OPEN;
+  }
+
+  async send(type, payload) {
+    const socket = this.socket;
+    if (!socket || !await this.waitForCapacity(socket)) return false;
+    const envelope = {
+      protocolVersion: 1,
+      messageId: randomUUID(),
+      sessionId: this.session.sessionId,
+      senderId: this.session.participantId,
+      sentAt: new Date().toISOString(),
+      type,
+      payload
+    };
+    return new Promise((resolve) => {
+      socket.send(JSON.stringify(envelope), (error) => resolve(!error));
     });
   }
 
@@ -191,6 +227,7 @@ function activate(context) {
   const participantsView = vscode.window.createTreeView("collaborationPlatform.participants", { treeDataProvider: participants });
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
   let realtime = null;
+  let documentSync = null;
   let connectionState = "offline";
 
   const refresh = () => {
@@ -214,6 +251,8 @@ function activate(context) {
   function stopRealtime() {
     if (realtime) realtime.stop();
     realtime = null;
+    documentSync?.dispose();
+    documentSync = null;
     participants.setParticipants([]);
     setConnectionState("offline");
   }
@@ -222,12 +261,23 @@ function activate(context) {
     stopRealtime();
     realtime = new RealtimeConnection({
       session, token,
-      onState: setConnectionState,
+      onState: (state) => {
+        setConnectionState(state);
+        documentSync?.setConnected(state === "connected");
+      },
       onParticipants: (items) => participants.setParticipants(items),
-      onDocumentTransfer: ({ documentId, bytes }) => {
-        console.info(`[Collaboration] Received ${bytes.byteLength} bytes for document ${documentId}.`);
-      }
+      onDocumentMessage: (message) => documentSync?.handleMessage(message),
+      onDocumentTransfer: ({ documentId, bytes }) => documentSync?.handleTransfer(documentId, bytes)
     });
+    documentSync = new DocumentSyncController({
+      vscode,
+      sessionId: session.sessionId,
+      participantId: session.participantId,
+      role: session.role,
+      send: (type, payload) => realtime?.send(type, payload) ?? Promise.resolve(false),
+      onError: (error) => console.error("[Collaboration] Document sync error:", error.message)
+    });
+    for (const document of vscode.workspace.textDocuments) documentSync.open(document);
     realtime.start();
   }
 
@@ -260,6 +310,9 @@ function activate(context) {
 
   context.subscriptions.push(
     sessionsView, participantsView, status,
+    vscode.workspace.onDidOpenTextDocument((document) => documentSync?.open(document)),
+    vscode.workspace.onDidChangeTextDocument((event) => documentSync?.onDocumentChanged(event)),
+    vscode.workspace.onDidCloseTextDocument((document) => documentSync?.close(document)),
     { dispose: stopRealtime },
     vscode.commands.registerCommand("collaborationPlatform.startSession", async () => {
       try {
