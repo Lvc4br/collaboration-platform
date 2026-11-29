@@ -45,7 +45,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
         updateId: "update-1",
         update
       }),
-      { stored: true, duplicate: false }
+      { stored: true, duplicate: false, sequence: 1 }
     );
     assert.deepEqual(
       await documents.appendUpdate({
@@ -54,7 +54,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
         updateId: "update-1",
         update
       }),
-      { stored: false, duplicate: true }
+      { stored: false, duplicate: true, sequence: 1 }
     );
     await assert.rejects(
       documents.appendUpdate({
