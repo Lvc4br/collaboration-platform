@@ -55,6 +55,13 @@ export function createSharedDocument({ guid } = {}) {
       }
       Y.applyUpdate(doc, update, origin);
     },
+    applyTransferUpdate(update, origin = null) {
+      if (!(update instanceof Uint8Array) || update.byteLength < 1 ||
+          update.byteLength > MAX_DOCUMENT_SNAPSHOT_BYTES) {
+        throw new RangeError("Transferred document update must contain between 1 byte and 16 MiB.");
+      }
+      Y.applyUpdate(doc, update, origin);
+    },
     destroy() {
       doc.destroy();
     }
