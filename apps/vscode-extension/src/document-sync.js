@@ -43,7 +43,7 @@ class DocumentSyncManager {
       this.vscode.workspace.onDidCloseTextDocument((document) => this.closeDocument(document)),
       this.vscode.workspace.onDidChangeTextDocument((event) => this.handleLocalChange(event))
     );
-    for (const document of this.vscode.workspace.textDocuments ?? []) this.openDocument(document);
+    for (const document of this.vscode.workspace.textDocuments ?? []) this.openDocument(document, true);
   }
 
   openAll() {
@@ -57,7 +57,7 @@ class DocumentSyncManager {
     }
   }
 
-  openDocument(document) {
+  openDocument(document, deferSend = false) {
     const identity = documentIdentity(this.vscode, document);
     if (!identity) return null;
     const uriKey = document.uri.toString();
