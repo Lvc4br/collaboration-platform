@@ -11,6 +11,9 @@ const SNAPSHOT_COMPACT_UPDATE_THRESHOLD = 500;
 const SNAPSHOT_COMPACT_BYTES_THRESHOLD = 1024 * 1024;
 const HEARTBEAT_INTERVAL_MS = 30_000;
 const MAX_SOCKET_BUFFERED_BYTES = 1024 * 1024;
+const SOCKET_BACKPRESSURE_LOW_WATER_BYTES = 256 * 1024;
+const SOCKET_BACKPRESSURE_TIMEOUT_MS = 30_000;
+const TRANSFER_CHUNK_BYTES = 48 * 1024;
 const hashToken = (token) => createHash("sha256").update(token).digest("hex");
 
 const readBearer = (request) => {
@@ -62,6 +65,48 @@ export function attachRealtime(server, {
   let isClosing = false;
 
   const documentKey = (sessionId, documentId) => JSON.stringify([sessionId, documentId]);
+
+  async function waitForSocketCapacity(socket) {
+    const deadline = Date.now() + SOCKET_BACKPRESSURE_TIMEOUT_MS;
+    while (socket.readyState === WebSocket.OPEN &&
+           socket.bufferedAmount > SOCKET_BACKPRESSURE_LOW_WATER_BYTES) {
+      if (Date.now() >= deadline) {
+        socket.close(1013, "Realtime outbound transfer timed out under backpressure.");
+        return false;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    return socket.readyState === WebSocket.OPEN;
+  }
+
+  async function sendDocumentTransfer(socket, sessionId, senderId, documentId, bytes) {
+    if (!(bytes instanceof Uint8Array) || bytes.byteLength < 1 ||
+        bytes.byteLength > 16 * 1024 * 1024) {
+      throw new RangeError("Document transfer payload must be between 1 byte and 16 MiB.");
+    }
+    const transferId = globalThis.crypto.randomUUID();
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    const totalChunks = Math.ceil(bytes.byteLength / TRANSFER_CHUNK_BYTES);
+    const send = async (type, payload) => {
+      if (!await waitForSocketCapacity(socket)) return false;
+      return safeSend(socket, createEnvelope({ type, sessionId, senderId, payload }));
+    };
+
+    if (!await send("document.transfer.start", {
+      documentId, transferId, totalBytes: bytes.byteLength,
+      chunkSize: TRANSFER_CHUNK_BYTES, sha256: digest
+    })) return false;
+
+    for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex += 1) {
+      const offset = chunkIndex * TRANSFER_CHUNK_BYTES;
+      const chunk = bytes.subarray(offset, Math.min(offset + TRANSFER_CHUNK_BYTES, bytes.byteLength));
+      if (!await send("document.transfer.chunk", {
+        documentId, transferId, chunkIndex, dataBase64: encode(chunk)
+      })) return false;
+    }
+
+    return send("document.transfer.complete", { documentId, transferId });
+  }
 
   function broadcastDocument(entry, envelope, except) {
     for (const peer of entry.subscribers) {
@@ -197,10 +242,18 @@ export function attachRealtime(server, {
       socket.documentIds.add(documentId);
       const state = entry.shared.encodeState();
       const vector = entry.shared.encodeStateVector();
-      if (state.byteLength > 64 * 1024 || vector.byteLength > 64 * 1024) {
+      if (vector.byteLength > 64 * 1024) {
         entry.subscribers.delete(socket);
         socket.documentIds.delete(documentId);
-        sendProtocolError(socket, socket.sessionId, "DOCUMENT_TOO_LARGE", "Document state exceeds the transport limit.");
+        sendProtocolError(socket, socket.sessionId, "DOCUMENT_TOO_LARGE", "Document state vector exceeds the transport limit.");
+        return;
+      }
+      if (state.byteLength > 64 * 1024) {
+        try {
+          await sendDocumentTransfer(socket, socket.sessionId, "server", documentId, state);
+        } catch {
+          sendProtocolError(socket, socket.sessionId, "DOCUMENT_TRANSFER_FAILED", "Document snapshot transfer could not be sent.");
+        }
         return;
       }
       safeSend(socket, createEnvelope({
@@ -284,8 +337,16 @@ export function attachRealtime(server, {
       await entry.writeQueue;
       const update = entry.shared.encodeUpdateSince(decode(payload.stateVectorBase64));
       const vector = entry.shared.encodeStateVector();
-      if (update.byteLength > 64 * 1024 || vector.byteLength > 64 * 1024) {
-        sendProtocolError(socket, socket.sessionId, "DOCUMENT_TOO_LARGE", "Document state exceeds the transport limit.");
+      if (vector.byteLength > 64 * 1024) {
+        sendProtocolError(socket, socket.sessionId, "DOCUMENT_TOO_LARGE", "Document state vector exceeds the transport limit.");
+        return;
+      }
+      if (update.byteLength > 64 * 1024) {
+        try {
+          await sendDocumentTransfer(socket, socket.sessionId, "server", documentId, update);
+        } catch {
+          sendProtocolError(socket, socket.sessionId, "DOCUMENT_TRANSFER_FAILED", "Incremental document transfer could not be sent.");
+        }
         return;
       }
       safeSend(socket, createEnvelope({
