@@ -140,8 +140,12 @@ class RealtimeConnection {
 
   sendMessage(type, payload) {
     if (!this.socket || this.socket.readyState !== WebSocket.OPEN || this.socket.bufferedAmount > 2 * 1024 * 1024) return false;
-    this.socket.send(JSON.stringify(this.createMessage(type, payload)));
-    return true;
+    try {
+      this.socket.send(JSON.stringify(this.createMessage(type, payload)));
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   sendMessageAsync(type, payload, socket = this.socket) {
