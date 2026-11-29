@@ -119,6 +119,20 @@ function nextMessage(socket) {
   });
 }
 
+function expectNoMessage(socket, durationMs = 150) {
+  return new Promise((resolve, reject) => {
+    const onMessage = (data) => {
+      clearTimeout(timer);
+      reject(new Error(`Unexpected websocket message: ${data.toString()}`));
+    };
+    const timer = setTimeout(() => {
+      socket.off("message", onMessage);
+      resolve();
+    }, durationMs);
+    socket.once("message", onMessage);
+  });
+}
+
 function sendEnvelope(socket, type, payload, sessionId, senderId = "client") {
   socket.send(JSON.stringify(createEnvelope({ type, payload, sessionId, senderId })));
 }
@@ -142,6 +156,10 @@ test("Yjs document sync is session-scoped and viewer writes are rejected", { tim
     await once(viewer, "open");
     await nextMessage(viewer); // session snapshot
 
+    const observer = connect(env.wsUrl, host.accessToken);
+    await once(observer, "open");
+    await nextMessage(observer); // session snapshot; intentionally does not open the document
+
     sendEnvelope(owner, "document.open", { documentId: "doc-main" }, host.sessionId);
     const ownerInitialSync = await nextMessage(owner);
     assert.equal(ownerInitialSync.type, "document.sync.response");
@@ -158,6 +176,7 @@ test("Yjs document sync is session-scoped and viewer writes are rejected", { tim
     }, host.sessionId);
     const forwarded = await nextMessage(viewer);
     assert.equal(forwarded.type, "document.update");
+    await expectNoMessage(observer);
     const replica = createSharedDocument();
     try {
       replica.applyUpdate(new Uint8Array(Buffer.from(forwarded.payload.updateBase64, "base64")));
@@ -175,6 +194,7 @@ test("Yjs document sync is session-scoped and viewer writes are rejected", { tim
 
     owner.close();
     viewer.close();
+    observer.close();
   } finally {
     source.destroy();
     await env.close();
@@ -236,6 +256,52 @@ test("document updates are replayed after the realtime gateway restarts", { time
     } finally {
       replica.destroy();
     }
+  } finally {
+    source.destroy();
+    await env.close();
+  }
+});
+
+test("failed durable append is not broadcast to document subscribers", { timeout: 15000 }, async () => {
+  const backing = new InMemoryDocumentRepository();
+  const documentRepository = {
+    ensureDocument: (input) => backing.ensureDocument(input),
+    getUpdates: (input) => backing.getUpdates(input),
+    appendUpdate: async () => { throw new Error("database unavailable"); }
+  };
+  const env = await setup({ documentRepository });
+  const source = createSharedDocument();
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    await once(owner, "open");
+    await nextMessage(owner);
+    const secondConnection = connect(env.wsUrl, host.accessToken);
+    await once(secondConnection, "open");
+    await nextMessage(secondConnection);
+
+    sendEnvelope(owner, "document.open", { documentId: "fail-closed-doc" }, host.sessionId);
+    assert.equal((await nextMessage(owner)).type, "document.sync.response");
+    sendEnvelope(secondConnection, "document.open", { documentId: "fail-closed-doc" }, host.sessionId);
+    assert.equal((await nextMessage(secondConnection)).type, "document.sync.response");
+
+    source.getText().insert(0, "must not be broadcast");
+    sendEnvelope(owner, "document.update", {
+      documentId: "fail-closed-doc",
+      updateBase64: Buffer.from(source.encodeState()).toString("base64"),
+      clientSequence: 1
+    }, host.sessionId);
+
+    const error = await nextMessage(owner);
+    assert.equal(error.type, "protocol.error");
+    assert.equal(error.payload.code, "DOCUMENT_OPERATION_FAILED");
+    await expectNoMessage(secondConnection);
+    assert.equal((await backing.getUpdates({
+      sessionId: host.sessionId,
+      documentId: "fail-closed-doc"
+    })).length, 0);
+    owner.close();
+    secondConnection.close();
   } finally {
     source.destroy();
     await env.close();
