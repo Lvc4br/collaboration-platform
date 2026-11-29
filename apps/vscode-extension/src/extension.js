@@ -45,6 +45,8 @@ class RealtimeConnection {
 
   connect() {
     if (this.stopped) return;
+    this.transferReceiver?.close();
+    this.transferReceiver = new DocumentTransferReceiver();
     const url = new URL(serverUrl());
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     url.pathname = "/v1/realtime";
