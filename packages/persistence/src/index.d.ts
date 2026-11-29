@@ -37,3 +37,8 @@ export class PostgresSessionRepository implements SessionRepository {
 
 export type { DocumentRepository, DocumentUpdateRecord } from "./document-repository.d.ts";
 export { InMemoryDocumentRepository, PostgresDocumentRepository } from "./document-repository.js";
+
+export function runMigrations(
+  pool: { connect(): Promise<unknown> },
+  options?: { directory?: string }
+): Promise<string[]>;
