@@ -321,6 +321,11 @@ class DocumentSyncManager {
     }
     const entry = this.entries.get(payload.documentId);
     if (!entry) return;
+    if (message.type === "document.awareness.remove") {
+      entry.remoteAwareness.delete(payload.participantId);
+      this.renderAwareness(entry);
+      return;
+    }
     if (message.type === "document.awareness") {
       entry.remoteAwareness.set(message.senderId, payload.state);
       this.renderAwareness(entry);
