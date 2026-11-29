@@ -76,6 +76,29 @@ jobs:
             -H "Authorization: Bearer $access_token" \
             "http://127.0.0.1:4317/v1/sessions/$session_id" \
             | jq -e --arg id "$session_id" '.session.id == $id'
+          npm run selfhost:backup -- ./backups/ci-roundtrip.dump
+          later_response="$(curl --fail --silent --show-error --max-time 10 \
+            -H 'content-type: application/json' \
+            -d '{"displayName":"CI Post Backup Session"}' \
+            http://127.0.0.1:4317/v1/sessions)"
+          later_session_id="$(jq -r '.sessionId' <<< "$later_response")"
+          later_access_token="$(jq -r '.accessToken' <<< "$later_response")"
+          test -n "$later_session_id"
+          test -n "$later_access_token"
+          docker compose stop server
+          npm run selfhost:restore -- ./backups/ci-roundtrip.dump --confirm-replace --server-stopped
+          docker compose start server
+          wait_for_health
+          curl --fail --silent --show-error --max-time 10 \
+            -H "Authorization: Bearer $access_token" \
+            "http://127.0.0.1:4317/v1/sessions/$session_id" \
+            | jq -e --arg id "$session_id" '.session.id == $id'
+          if curl --fail --silent --show-error --max-time 10 \
+            -H "Authorization: Bearer $later_access_token" \
+            "http://127.0.0.1:4317/v1/sessions/$later_session_id"; then
+            echo "Post-backup session unexpectedly survived database restore."
+            exit 1
+          fi
       - name: Stop self-hosted stack
         if: always()
         run: docker compose down -v
