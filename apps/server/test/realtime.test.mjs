@@ -132,6 +132,32 @@ function nextMessage(socket, label = "unspecified message") {
   });
 }
 
+function nextMessageType(socket, type, label = type) {
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      clearTimeout(timer);
+      socket.off("message", onMessage);
+      socket.off("close", onClose);
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error(`Timed out waiting for websocket message type: ${label}.`));
+    }, 5000);
+    const onMessage = (data) => {
+      const message = JSON.parse(data.toString());
+      if (message.type !== type) return;
+      cleanup();
+      resolve(message);
+    };
+    const onClose = (code, reason) => {
+      cleanup();
+      reject(new Error(`WebSocket closed before expected message (code ${code}): ${reason.toString()}`));
+    };
+    socket.on("message", onMessage);
+    socket.once("close", onClose);
+  });
+}
+
 function expectNoMessage(socket, durationMs = 150) {
   return new Promise((resolve, reject) => {
     const onMessage = (data) => {
@@ -386,6 +412,7 @@ test("chunked Yjs updates are permission-checked, persisted as snapshots, and re
     const update = Buffer.from(source.encodeState());
     assert.ok(update.byteLength > 64 * 1024);
     const outboundStartPromise = nextMessage(observer, "outbound transfer start");
+    const outboundCompletePromise = nextMessageType(observer, "document.transfer.complete", "outbound transfer complete");
     const ownerTransferErrorPromise = nextMessage(owner, "owner transfer error");
     const transferId = randomUUID();
     const chunkSize = 48 * 1024;
@@ -411,15 +438,13 @@ test("chunked Yjs updates are permission-checked, persisted as snapshots, and re
     assert.equal(start.type, "document.transfer.start");
     const received = Buffer.alloc(start.payload.totalBytes);
     const chunkCount = Math.ceil(start.payload.totalBytes / start.payload.chunkSize);
-    let completePromise;
     for (let index = 0; index < chunkCount; index += 1) {
-      if (index === chunkCount - 1) completePromise = nextMessage(observer, "outbound transfer complete");
       const chunkMessage = await nextMessage(observer, "outbound transfer chunk");
       assert.equal(chunkMessage.type, "document.transfer.chunk");
       const chunk = Buffer.from(chunkMessage.payload.dataBase64, "base64");
       chunk.copy(received, chunkMessage.payload.chunkIndex * start.payload.chunkSize);
     }
-    const complete = await completePromise;
+    const complete = await outboundCompletePromise;
     assert.equal(complete.type, "document.transfer.complete");
     assert.equal(createHash("sha256").update(received).digest("hex"), start.payload.sha256);
 
