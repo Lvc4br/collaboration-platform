@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
 import { createEnvelope, validateEnvelope } from "../../../packages/protocol/src/index.js";
 import { createSharedDocument } from "../../../packages/documents/src/index.js";
+import { DocumentTransferAssembler, MAX_CHUNK_BYTES } from "../../../packages/protocol/src/document-transfer.js";
 import { InMemoryDocumentRepository } from "../../../packages/persistence/src/index.js";
 
 const MAX_MESSAGE_BYTES = 96 * 1024;
@@ -9,6 +10,7 @@ const MAX_DOCUMENTS_PER_SESSION = 64;
 const SNAPSHOT_COMPACT_UPDATE_THRESHOLD = 500;
 const SNAPSHOT_COMPACT_BYTES_THRESHOLD = 1024 * 1024;
 const HEARTBEAT_INTERVAL_MS = 30_000;
+const MAX_SOCKET_BUFFERED_BYTES = 1024 * 1024;
 const hashToken = (token) => createHash("sha256").update(token).digest("hex");
 
 const readBearer = (request) => {
@@ -17,7 +19,13 @@ const readBearer = (request) => {
 };
 
 function safeSend(socket, value) {
-  if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(value));
+  if (socket.readyState !== WebSocket.OPEN) return false;
+  if (socket.bufferedAmount > MAX_SOCKET_BUFFERED_BYTES) {
+    socket.close(1013, "Realtime client is too slow.");
+    return false;
+  }
+  socket.send(JSON.stringify(value));
+  return true;
 }
 
 function encode(bytes) {
@@ -157,6 +165,7 @@ export function attachRealtime(server, {
       entry.subscribers.delete(socket);
     }
     socket.documentIds?.clear();
+    socket.transferAssembler?.close();
   }
 
   function enqueueDocumentWrite(entry, operation) {
@@ -206,6 +215,68 @@ export function attachRealtime(server, {
     const entry = documents.get(documentKey(socket.sessionId, documentId));
     if (!entry || !socket.documentIds.has(documentId) || !entry.subscribers.has(socket)) {
       sendProtocolError(socket, socket.sessionId, "DOCUMENT_NOT_OPEN", "Open the document before sending document messages.");
+      return;
+    }
+
+    if (type === "document.transfer.start") {
+      if (participant.role === "viewer") {
+        sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.");
+        return;
+      }
+      socket.transferAssembler.start(payload);
+      return;
+    }
+
+    if (type === "document.transfer.chunk") {
+      if (participant.role === "viewer") {
+        sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.");
+        return;
+      }
+      socket.transferAssembler.addChunk(payload);
+      return;
+    }
+
+    if (type === "document.transfer.abort") {
+      socket.transferAssembler.abort(payload);
+      return;
+    }
+
+    if (type === "document.transfer.complete") {
+      if (participant.role === "viewer") {
+        sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.");
+        return;
+      }
+      const snapshot = socket.transferAssembler.complete(payload);
+      await enqueueDocumentWrite(entry, async () => {
+        // Merge the incoming Yjs snapshot with the current replica before replacing
+        // the durable snapshot. This preserves concurrent CRDT changes.
+        const candidate = createSharedDocument({ guid: documentKey(socket.sessionId, documentId) });
+        try {
+          candidate.applySnapshot(entry.shared.encodeState());
+          candidate.applySnapshot(snapshot);
+          const mergedSnapshot = candidate.encodeState();
+          await documentRepository.compactDocument({
+            sessionId: socket.sessionId,
+            documentId,
+            snapshot: mergedSnapshot,
+            throughSequence: entry.lastSequence
+          });
+          entry.shared.applySnapshot(snapshot);
+          entry.updatesSinceSnapshot = 0;
+          entry.bytesSinceSnapshot = 0;
+
+          // Notify only peers subscribed to this document. The sender already
+          // owns the state; other peers can request a normal incremental sync.
+          broadcastDocument(entry, createEnvelope({
+            type: "document.awareness",
+            sessionId: socket.sessionId,
+            senderId: participant.id,
+            payload: { documentId, state: { transferCompleted: true } }
+          }), socket);
+        } finally {
+          candidate.destroy();
+        }
+      });
       return;
     }
 
@@ -310,6 +381,7 @@ export function attachRealtime(server, {
     socket.sessionId = identity.sessionId;
     socket.participantId = participant.id;
     socket.documentIds = new Set();
+    socket.transferAssembler = new DocumentTransferAssembler();
 
     const firstConnection = addPresence(identity.sessionId, participant);
     const online = [...(participantConnections.get(identity.sessionId) ?? new Map())].map(([id, item]) => ({
