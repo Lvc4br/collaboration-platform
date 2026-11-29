@@ -205,7 +205,7 @@ class DocumentSyncManager {
   }
 
   setParticipants(items) {
-    this.participants = new Map(items.map((participant) => [participant.participantId, participant]));
+    this.participants = new Map(items.map((participant) => [participant.participantId ?? participant.id, participant]));
     const activeIds = new Set(this.participants.keys());
     for (const entry of this.entries.values()) {
       for (const participantId of entry.remoteAwareness.keys()) {
@@ -273,7 +273,7 @@ class DocumentSyncManager {
     );
     for (const [participantId, state] of entry.remoteAwareness) {
       const participant = this.participants.get(participantId);
-      if (participant?.self) continue;
+      if (participantId === this.session.participantId) continue;
       const decoration = this.getDecoration(participantId, participant);
       const lineCount = Math.max(1, entry.document.lineCount ?? 1);
       const toPosition = (line, character) => {
