@@ -237,3 +237,29 @@ test("reconnect sync recomputes local updates missing from the server state vect
   empty.destroy();
   serverReplica.destroy();
 });
+
+test("preserves each editor's line ending convention while sharing normalized text", async () => {
+  const env = fixture();
+  env.document.eol = 2;
+  env.manager.start();
+  env.setConnected(true);
+  env.manager.openAll();
+  const entry = [...env.manager.entries.values()][0];
+  const remote = new Y.Doc();
+  remote.getText("content").insert(0, "first line\nsecond line");
+  await env.manager.handleMessage({
+    type: "document.sync.response",
+    payload: {
+      documentId: entry.documentId,
+      stateVectorBase64: Buffer.from(Y.encodeStateVector(remote)).toString("base64"),
+      updateBase64: Buffer.from(Y.encodeStateAsUpdate(remote)).toString("base64")
+    }
+  });
+  assert.equal(env.document.getText(), "first line\r\nsecond line");
+  env.document.text = "first line\r\nsecond line\r\nthird line";
+  env.workspace.fireChange(env.document);
+  await entry.flushPromise;
+  assert.equal(entry.text.toString(), "first line\nsecond line\nthird line");
+  remote.destroy();
+  env.manager.stop();
+});
