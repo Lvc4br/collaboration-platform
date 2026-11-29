@@ -15,5 +15,6 @@ test("extension commands and configuration are declared", () => {
   const commands = manifest.contributes.commands.map(command => command.command);
   assert.ok(commands.includes("collaborationPlatform.startSession"));
   assert.ok(commands.includes("collaborationPlatform.joinSession"));
+  assert.ok(commands.includes("collaborationPlatform.leaveSession"));
   assert.ok(manifest.contributes.configuration.properties["collaborationPlatform.serverUrl"]);
 });
