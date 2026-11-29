@@ -49,7 +49,7 @@ test("Postgres journal uses a transaction and stores binary updates idempotently
   const client = {
     async query(sql, values = []) {
       calls.push({ sql, values });
-      if (sql.includes("SELECT document_id FROM collaboration_documents")) return { rows: [{ document_id: "doc" }] };
+      if (sql.includes("SELECT snapshot_sequence")) return { rows: [{ document_id: "doc", snapshot_sequence: "0", latest_sequence: "0" }] };
       if (sql.includes("SELECT update_data, sequence FROM collaboration_document_updates")) return { rows: [] };
       if (sql.includes("COUNT(*)")) return { rows: [{ update_count: 0, total_bytes: "0" }] };
       if (sql.includes("RETURNING sequence")) return { rows: [{ sequence: "1" }] };
@@ -94,8 +94,8 @@ test("Postgres journal rejects an update ID collision with different bytes", asy
       if (sql.includes("SELECT document_id FROM collaboration_documents")) {
         return { rows: [{ document_id: "doc" }] };
       }
-      if (sql.includes("SELECT update_data FROM collaboration_document_updates")) {
-        return { rows: [{ update_data: Buffer.from([1, 2]) }] };
+      if (sql.includes("SELECT update_data, sequence FROM collaboration_document_updates")) {
+        return { rows: [{ update_data: Buffer.from([1, 2]), sequence: "1" }] };
       }
       return { rows: [] };
     },
