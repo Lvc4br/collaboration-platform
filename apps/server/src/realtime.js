@@ -1,10 +1,12 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
 import { createEnvelope, validateEnvelope } from "../../../packages/protocol/src/index.js";
+import { DocumentTransferAssembler, MAX_CHUNK_BYTES } from "../../../packages/protocol/src/document-transfer.js";
 import { createSharedDocument } from "../../../packages/documents/src/index.js";
 import { InMemoryDocumentRepository } from "../../../packages/persistence/src/index.js";
 
 const MAX_MESSAGE_BYTES = 96 * 1024;
+const MAX_BUFFERED_BYTES = 1024 * 1024;
 const MAX_DOCUMENTS_PER_SESSION = 64;
 const SNAPSHOT_COMPACT_UPDATE_THRESHOLD = 500;
 const SNAPSHOT_COMPACT_BYTES_THRESHOLD = 1024 * 1024;
@@ -17,7 +19,13 @@ const readBearer = (request) => {
 };
 
 function safeSend(socket, value) {
-  if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(value));
+  if (socket.readyState !== WebSocket.OPEN) return false;
+  if (socket.bufferedAmount > MAX_BUFFERED_BYTES) {
+    socket.close(1013, "Client cannot keep up with document updates.");
+    return false;
+  }
+  socket.send(JSON.stringify(value));
+  return true;
 }
 
 function encode(bytes) {
@@ -58,6 +66,43 @@ export function attachRealtime(server, {
   function broadcastDocument(entry, envelope, except) {
     for (const peer of entry.subscribers) {
       if (peer !== except) safeSend(peer, envelope);
+    }
+  }
+
+  function sendChunkedUpdate(socket, sessionId, senderId, documentId, update) {
+    if (socket.readyState !== WebSocket.OPEN) return false;
+    if (socket.bufferedAmount > MAX_BUFFERED_BYTES) {
+      socket.close(1013, "Client cannot keep up with document updates.");
+      return false;
+    }
+    const transferId = randomUUID();
+    const chunkSize = MAX_CHUNK_BYTES;
+    const sha256 = createHash("sha256").update(update).digest("hex");
+    const totalChunks = Math.ceil(update.byteLength / chunkSize);
+    if (!safeSend(socket, createEnvelope({
+      type: "document.transfer.start", sessionId, senderId,
+      payload: { documentId, transferId, totalBytes: update.byteLength, chunkSize, sha256 }
+    }))) return false;
+    for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex += 1) {
+      if (socket.bufferedAmount > MAX_BUFFERED_BYTES) {
+        socket.close(1013, "Client cannot keep up with document updates.");
+        return false;
+      }
+      const chunk = update.subarray(chunkIndex * chunkSize, Math.min(update.byteLength, (chunkIndex + 1) * chunkSize));
+      if (!safeSend(socket, createEnvelope({
+        type: "document.transfer.chunk", sessionId, senderId,
+        payload: { documentId, transferId, chunkIndex, dataBase64: encode(chunk) }
+      }))) return false;
+    }
+    return safeSend(socket, createEnvelope({
+      type: "document.transfer.complete", sessionId, senderId,
+      payload: { documentId, transferId }
+    }));
+  }
+
+  function broadcastChunkedUpdate(entry, sessionId, senderId, documentId, update, except) {
+    for (const peer of entry.subscribers) {
+      if (peer !== except) sendChunkedUpdate(peer, sessionId, senderId, documentId, update);
     }
   }
 
@@ -151,6 +196,7 @@ export function attachRealtime(server, {
   }
 
   function closeSocketDocuments(socket) {
+    socket.transferAssembler?.close();
     for (const documentId of socket.documentIds ?? []) {
       const entry = documents.get(documentKey(socket.sessionId, documentId));
       if (!entry) continue;
@@ -206,6 +252,75 @@ export function attachRealtime(server, {
     const entry = documents.get(documentKey(socket.sessionId, documentId));
     if (!entry || !socket.documentIds.has(documentId) || !entry.subscribers.has(socket)) {
       sendProtocolError(socket, socket.sessionId, "DOCUMENT_NOT_OPEN", "Open the document before sending document messages.");
+      return;
+    }
+
+    if (type === "document.transfer.start") {
+      if (participant.role === "viewer") {
+        sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.");
+        return;
+      }
+      socket.transferAssembler.start(payload);
+      return;
+    }
+
+    if (type === "document.transfer.chunk") {
+      if (participant.role === "viewer") {
+        sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.");
+        return;
+      }
+      socket.transferAssembler.addChunk(payload);
+      return;
+    }
+
+    if (type === "document.transfer.abort") {
+      socket.transferAssembler.abort(payload);
+      return;
+    }
+
+    if (type === "document.transfer.complete") {
+      if (participant.role === "viewer") {
+        sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.");
+        return;
+      }
+      const update = socket.transferAssembler.complete(payload);
+      const updateId = createHash("sha256")
+        .update(`${participant.id}:${payload.transferId}`)
+        .digest("hex");
+      await enqueueDocumentWrite(entry, async () => {
+        const candidate = createSharedDocument({ guid: documentKey(socket.sessionId, documentId) });
+        try {
+          candidate.applyUpdate(entry.shared.encodeState());
+          candidate.applyTransferUpdate(update);
+        } finally {
+          candidate.destroy();
+        }
+        const stored = await documentRepository.appendUpdate({
+          sessionId: socket.sessionId,
+          documentId,
+          updateId,
+          update,
+          expectedSequence: entry.lastSequence
+        });
+        entry.shared.applyTransferUpdate(update, socket);
+        if (stored.stored) {
+          entry.lastSequence = stored.sequence;
+          entry.updatesSinceSnapshot += 1;
+          entry.bytesSinceSnapshot += update.byteLength;
+          if (entry.updatesSinceSnapshot >= SNAPSHOT_COMPACT_UPDATE_THRESHOLD ||
+              entry.bytesSinceSnapshot >= SNAPSHOT_COMPACT_BYTES_THRESHOLD) {
+            await documentRepository.compactDocument({
+              sessionId: socket.sessionId,
+              documentId,
+              snapshot: entry.shared.encodeState(),
+              throughSequence: entry.lastSequence
+            });
+            entry.updatesSinceSnapshot = 0;
+            entry.bytesSinceSnapshot = 0;
+          }
+        }
+        broadcastChunkedUpdate(entry, socket.sessionId, participant.id, documentId, update, socket);
+      });
       return;
     }
 
@@ -310,6 +425,7 @@ export function attachRealtime(server, {
     socket.sessionId = identity.sessionId;
     socket.participantId = participant.id;
     socket.documentIds = new Set();
+    socket.transferAssembler = new DocumentTransferAssembler();
 
     const firstConnection = addPresence(identity.sessionId, participant);
     const online = [...(participantConnections.get(identity.sessionId) ?? new Map())].map(([id, item]) => ({
