@@ -1,17 +1,30 @@
 export interface DocumentUpdateRecord {
   updateId: string;
   update: Uint8Array;
+  sequence: number;
+}
+
+export interface DocumentSnapshotRecord {
+  snapshot: Uint8Array | null;
+  sequence: number;
 }
 
 export interface DocumentRepository {
   ensureDocument(input: { sessionId: string; documentId: string }): Promise<void>;
+  getDocumentSnapshot(input: { sessionId: string; documentId: string }): Promise<DocumentSnapshotRecord | null>;
   appendUpdate(input: {
     sessionId: string;
     documentId: string;
     updateId: string;
     update: Uint8Array;
-  }): Promise<{ stored: boolean; duplicate: boolean }>;
+  }): Promise<{ stored: boolean; duplicate: boolean; sequence: number }>;
   getUpdates(input: { sessionId: string; documentId: string }): Promise<DocumentUpdateRecord[]>;
+  compactDocument(input: {
+    sessionId: string;
+    documentId: string;
+    snapshot: Uint8Array;
+    throughSequence: number;
+  }): Promise<{ compacted: boolean; removedUpdates: number; sequence: number }>;
   deleteDocument(input: { sessionId: string; documentId: string }): Promise<boolean>;
 }
 
