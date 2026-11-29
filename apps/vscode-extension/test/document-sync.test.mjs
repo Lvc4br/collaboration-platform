@@ -17,6 +17,8 @@ class FakeDocument {
     };
   }
   getText() { return this.text; }
+  get lineCount() { return this.text.split("\n").length; }
+  lineAt(line) { return { text: this.text.split("\n")[line] ?? "" }; }
   positionAt(offset) { return offset; }
 }
 
@@ -66,11 +68,30 @@ function fixture({ text = "", role = "owner", path = "src/app.js" } = {}) {
   const workspace = new FakeWorkspace(document);
   const sentMessages = [];
   const sentUpdates = [];
+  const selectionListeners = [];
+  const decorationCalls = [];
+  const editor = {
+    document,
+    selections: [{ anchor: { line: 0, character: 0 }, active: { line: 0, character: 0 }, isEmpty: true }],
+    setDecorations(type, options) { decorationCalls.push({ type, options }); }
+  };
   let connected = false;
   const vscode = {
     workspace,
+    window: {
+      visibleTextEditors: [editor],
+      activeTextEditor: editor,
+      onDidChangeTextEditorSelection(callback) {
+        selectionListeners.push(callback);
+        return { dispose: () => selectionListeners.splice(selectionListeners.indexOf(callback), 1) };
+      },
+      onDidChangeActiveTextEditor() { return { dispose() {} }; },
+      createTextEditorDecorationType(options) { return { options, dispose() {} }; }
+    },
+    ThemeColor: class ThemeColor { constructor(id) { this.id = id; } },
+    OverviewRulerLane: { Right: 4 },
     WorkspaceEdit: FakeWorkspaceEdit,
-    Range: class Range { constructor(start, end) { this.start = start; this.end = end; } },
+    Range: class Range { constructor(...args) { this.args = args; this.start = args.slice(0, 2); this.end = args.slice(-2); } },
     EndOfLine: { LF: 1, CRLF: 2 }
   };
   const manager = new DocumentSyncManager({
@@ -89,7 +110,11 @@ function fixture({ text = "", role = "owner", path = "src/app.js" } = {}) {
     output: { appendLine() {} }
   });
   return {
-    document, workspace, manager, sentMessages, sentUpdates,
+    document, workspace, manager, sentMessages, sentUpdates, editor, selectionListeners, decorationCalls,
+    fireSelection(selection) {
+      editor.selections = [selection];
+      for (const callback of selectionListeners) callback({ textEditor: editor, selections: [selection] });
+    },
     setConnected(value) { connected = value; }
   };
 }
@@ -275,4 +300,68 @@ test("does not synchronize secrets, credentials, or generated dependency files",
   safe.manager.start();
   assert.equal(safe.manager.entries.size, 1);
   safe.manager.stop();
+});
+
+
+test("shares local cursor and selection positions with a throttled awareness message", async () => {
+  const env = fixture({ text: "first line\nsecond line" });
+  env.manager.start();
+  env.setConnected(true);
+  env.manager.openAll();
+  const entry = [...env.manager.entries.values()][0];
+  await env.manager.handleMessage({
+    type: "document.sync.response",
+    payload: { documentId: entry.documentId, stateVectorBase64: "AA==",
+      updateBase64: Buffer.from(Y.encodeStateAsUpdate(new Y.Doc())).toString("base64") }
+  });
+  env.fireSelection({
+    anchor: { line: 0, character: 2 },
+    active: { line: 1, character: 5 },
+    isEmpty: false
+  });
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  const awareness = env.sentMessages.find((message) => message.type === "document.awareness");
+  assert.ok(awareness);
+  assert.deepEqual(awareness.payload.state.cursor, { line: 1, character: 5 });
+  assert.deepEqual(awareness.payload.state.selection, {
+    anchorLine: 0, anchorCharacter: 2, activeLine: 1, activeCharacter: 5
+  });
+  env.manager.stop();
+});
+
+test("renders remote cursor and selection decorations and clears them on awareness leave", async () => {
+  const env = fixture({ text: "first line\nsecond line" });
+  env.manager.start();
+  env.setConnected(true);
+  env.manager.openAll();
+  const entry = [...env.manager.entries.values()][0];
+  const empty = new Y.Doc();
+  await env.manager.handleMessage({
+    type: "document.sync.response",
+    payload: { documentId: entry.documentId, stateVectorBase64: "AA==",
+      updateBase64: Buffer.from(Y.encodeStateAsUpdate(empty)).toString("base64") }
+  });
+  const state = {
+    active: true,
+    cursor: { line: 1, character: 4 },
+    selection: { anchorLine: 0, anchorCharacter: 1, activeLine: 1, activeCharacter: 4 }
+  };
+  await env.manager.handleMessage({
+    type: "document.awareness",
+    senderId: "participant-remote",
+    payload: { documentId: entry.documentId, state, displayName: "Remote Dev" }
+  });
+  assert.equal(env.manager.remoteAwareness.get(entry.documentId).get("participant-remote").displayName, "Remote Dev");
+  assert.ok(env.decorationCalls.some((call) => call.options.length === 1));
+  const decorationCount = env.decorationCalls.length;
+  await env.manager.handleMessage({
+    type: "document.awareness",
+    senderId: "participant-remote",
+    payload: { documentId: entry.documentId, state: { active: false } }
+  });
+  assert.equal(env.manager.remoteAwareness.has(entry.documentId), false);
+  assert.ok(env.decorationCalls.length > decorationCount);
+  assert.ok(env.decorationCalls.slice(-2).every((call) => call.options.length === 0));
+  empty.destroy();
+  env.manager.stop();
 });
