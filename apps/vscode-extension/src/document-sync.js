@@ -169,6 +169,10 @@ class DocumentSyncManager {
 
   async handleMessage(message) {
     const payload = message.payload ?? {};
+    if (message.type === "protocol.error") {
+      this.output?.appendLine("Server protocol error: " + payload.code + " — " + payload.message);
+      return;
+    }
     const entry = this.entries.get(payload.documentId);
     if (!entry) return;
     if (message.type === "document.sync.response") {
