@@ -244,6 +244,10 @@ export function attachRealtime(server, { repository }) {
           return;
         }
         if (message.type.startsWith("document.")) {
+          if (message.type === "document.sync.response") {
+            socket.close(1008, "Clients cannot send server synchronization responses.");
+            return;
+          }
           handleDocumentMessage(socket, message, participant);
           return;
         }
