@@ -29,6 +29,24 @@ function safeSend(socket, value) {
   return true;
 }
 
+function safeSendAsync(socket, value) {
+  if (socket.readyState !== WebSocket.OPEN) return Promise.resolve(false);
+  if (socket.bufferedAmount > MAX_OUTBOUND_BUFFER_BYTES) {
+    socket.close(1013, "Realtime client is too slow.");
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      socket.close(1013, "Realtime client did not accept document data in time.");
+      resolve(false);
+    }, 5000);
+    socket.send(JSON.stringify(value), (error) => {
+      clearTimeout(timer);
+      resolve(!error && socket.readyState === WebSocket.OPEN);
+    });
+  });
+}
+
 function encode(bytes) {
   return Buffer.from(bytes).toString("base64");
 }
