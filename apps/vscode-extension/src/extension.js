@@ -1,5 +1,6 @@
 const vscode = require("vscode");
 const WebSocket = require("ws");
+const { DocumentTransferReceiver } = require("./document-transfer-receiver");
 
 const TOKEN_KEY = "collaborationPlatform.accessToken";
 const SESSION_KEY = "collaborationPlatform.session";
@@ -19,11 +20,12 @@ async function api(path, options = {}) {
 }
 
 class RealtimeConnection {
-  constructor({ session, token, onState, onParticipants }) {
+  constructor({ session, token, onState, onParticipants, onDocumentTransfer }) {
     this.session = session;
     this.token = token;
     this.onState = onState;
     this.onParticipants = onParticipants;
+    this.onDocumentTransfer = onDocumentTransfer;
     this.socket = null;
     this.stopped = false;
     this.retry = 0;
@@ -49,9 +51,10 @@ class RealtimeConnection {
     const socket = new WebSocket(url.toString(), {
       headers: { authorization: `Bearer ${this.token}` },
       handshakeTimeout: 5000,
-      maxPayload: 8 * 1024
+      maxPayload: 96 * 1024
     });
     this.socket = socket;
+    this.transferReceiver = new DocumentTransferReceiver();
 
     socket.on("open", () => {
       this.retry = 0;
@@ -60,6 +63,28 @@ class RealtimeConnection {
     socket.on("message", (raw) => {
       let event;
       try { event = JSON.parse(raw.toString()); } catch { return; }
+      try {
+        if (event.type === "document.transfer.start") {
+          this.transferReceiver.start(event.payload);
+          return;
+        }
+        if (event.type === "document.transfer.chunk") {
+          this.transferReceiver.addChunk(event.payload);
+          return;
+        }
+        if (event.type === "document.transfer.complete") {
+          const bytes = this.transferReceiver.complete(event.payload);
+          this.onDocumentTransfer?.({ documentId: event.payload.documentId, bytes });
+          return;
+        }
+        if (event.type === "document.transfer.abort") {
+          this.transferReceiver.abort(event.payload);
+          return;
+        }
+      } catch (error) {
+        console.error("[Collaboration] Rejected document transfer:", error.message);
+        return;
+      }
       if (event.type === "session.snapshot" && Array.isArray(event.participants)) {
         this.participants = new Map([[this.session.participantId, this.participants.get(this.session.participantId)]]);
         for (const item of event.participants) {
@@ -93,6 +118,8 @@ class RealtimeConnection {
     });
     socket.on("error", () => {});
     socket.on("close", () => {
+      this.transferReceiver?.close();
+      this.transferReceiver = null;
       if (this.stopped) return;
       this.onState("reconnecting");
       const delay = Math.min(1000 * (2 ** this.retry), 30_000);
@@ -106,6 +133,8 @@ class RealtimeConnection {
   stop() {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
+    this.transferReceiver?.close();
+    this.transferReceiver = null;
     if (this.socket && this.socket.readyState < WebSocket.CLOSING) {
       this.socket.close(1000, "Extension session ended.");
     }
@@ -194,7 +223,10 @@ function activate(context) {
     realtime = new RealtimeConnection({
       session, token,
       onState: setConnectionState,
-      onParticipants: (items) => participants.setParticipants(items)
+      onParticipants: (items) => participants.setParticipants(items),
+      onDocumentTransfer: ({ documentId, bytes }) => {
+        console.info(`[Collaboration] Received ${bytes.byteLength} bytes for document ${documentId}.`);
+      }
     });
     realtime.start();
   }
