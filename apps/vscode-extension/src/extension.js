@@ -66,7 +66,7 @@ class RealtimeConnection {
           const previous = this.participants.get(item.participantId);
           this.participants.set(item.participantId, {
             ...item,
-            role: previous?.role ?? (item.participantId === this.session.participantId ? this.session.role : "viewer"),
+            role: item.role ?? previous?.role ?? (item.participantId === this.session.participantId ? this.session.role : "viewer"),
             self: item.participantId === this.session.participantId
           });
         }
