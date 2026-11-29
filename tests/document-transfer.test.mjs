@@ -1,0 +1,68 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { DocumentTransferAssembler } from "../packages/protocol/src/document-transfer.js";
+
+function fixture(bytes = Buffer.from("a collaborative document larger than one frame")) {
+  const chunkSize = 9;
+  return { bytes, chunkSize, transferId: randomUUID(), documentId: "document-1",
+    sha256: createHash("sha256").update(bytes).digest("hex") };
+}
+function start(assembler, f) {
+  return assembler.start({ transferId: f.transferId, documentId: f.documentId,
+    totalBytes: f.bytes.length, chunkSize: f.chunkSize, sha256: f.sha256 });
+}
+function sendAll(assembler, f, order = null) {
+  const total = Math.ceil(f.bytes.length / f.chunkSize);
+  for (const index of order ?? Array.from({ length: total }, (_, i) => i)) {
+    const chunk = f.bytes.subarray(index * f.chunkSize, (index + 1) * f.chunkSize);
+    assembler.addChunk({ transferId: f.transferId, documentId: f.documentId,
+      chunkIndex: index, dataBase64: chunk.toString("base64") });
+  }
+}
+
+test("reassembles chunks out of order and verifies SHA-256", () => {
+  const assembler = new DocumentTransferAssembler(), f = fixture();
+  start(assembler, f); sendAll(assembler, f, [2, 0, 1, 4, 3, 5]);
+  assert.deepEqual(Buffer.from(assembler.complete(f)), f.bytes);
+  assert.equal(assembler.activeCount, 0); assert.equal(assembler.reservedBytes, 0);
+  assembler.close();
+});
+test("accepts identical retries and rejects conflicting duplicate chunks", () => {
+  const assembler = new DocumentTransferAssembler(), f = fixture(); start(assembler, f);
+  const chunk = { transferId: f.transferId, documentId: f.documentId, chunkIndex: 0,
+    dataBase64: f.bytes.subarray(0, f.chunkSize).toString("base64") };
+  assert.equal(assembler.addChunk(chunk).duplicate, false);
+  assert.equal(assembler.addChunk(chunk).duplicate, true);
+  assert.throws(() => assembler.addChunk({ ...chunk, dataBase64: Buffer.from("different").toString("base64") }), /Conflicting/);
+  assembler.close();
+});
+test("keeps incomplete transfers until abort and releases reservations", () => {
+  const assembler = new DocumentTransferAssembler(), f = fixture(); start(assembler, f);
+  assert.throws(() => assembler.complete(f), /incomplete/);
+  assert.equal(assembler.activeCount, 1); assembler.abort(f);
+  assert.equal(assembler.reservedBytes, 0); assembler.close();
+});
+test("rejects document mismatch, invalid indices, and malformed base64", () => {
+  const assembler = new DocumentTransferAssembler(), f = fixture(); start(assembler, f);
+  assert.throws(() => assembler.addChunk({ ...f, chunkIndex: 0, dataBase64: "YQ==" }), /Unknown transfer/);
+  assert.throws(() => assembler.addChunk({ ...f, chunkIndex: -1, dataBase64: "YQ==" }), /chunkIndex/);
+  assert.throws(() => assembler.addChunk({ ...f, chunkIndex: 0, dataBase64: "%%%!" }), /base64/);
+  assembler.close();
+});
+test("rejects checksum mismatch and frees reserved memory", () => {
+  const assembler = new DocumentTransferAssembler(), f = fixture(); start(assembler, { ...f, sha256: "0".repeat(64) });
+  sendAll(assembler, f); assert.throws(() => assembler.complete(f), /checksum/);
+  assert.equal(assembler.reservedBytes, 0);
+});
+test("enforces transfer count and total byte limits", () => {
+  const assembler = new DocumentTransferAssembler({ maxTransferBytes: 64, maxChunkBytes: 16, maxActiveTransfers: 1 });
+  const f = fixture(Buffer.alloc(40, 1)); start(assembler, f);
+  const second = { ...fixture(Buffer.alloc(8, 2)), chunkSize: 8 };
+  assert.throws(() => start(assembler, second), /Active transfer limit/); assembler.close();
+});
+test("rejects oversized declarations and use after close", () => {
+  const assembler = new DocumentTransferAssembler({ maxTransferBytes: 64, maxChunkBytes: 16 });
+  assert.throws(() => start(assembler, fixture(Buffer.alloc(65))), /outside configured limits/);
+  assembler.close(); assert.throws(() => start(assembler, fixture()), /closed/);
+});
