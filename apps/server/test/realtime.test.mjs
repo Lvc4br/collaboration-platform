@@ -94,11 +94,11 @@ test("websocket upgrade rejects missing bearer credentials", { timeout: 10000 },
   const env = await setup();
   try {
     const socket = new WebSocket(env.wsUrl);
+    // The server rejects the HTTP upgrade while ws is still CONNECTING.
+    // Register the expected socket error before awaiting the response event.
+    socket.on("error", () => {});
     const [, response] = await once(socket, "unexpected-response");
     assert.equal(response.statusCode, 401);
-    // The server has already rejected and destroyed the HTTP upgrade socket.
-    // Calling WebSocket.terminate() while still CONNECTING throws in ws.
-    socket.on("error", () => {});
   } finally {
     await env.close();
   }
