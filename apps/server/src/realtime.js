@@ -321,14 +321,17 @@ export function attachRealtime(server, {
           entry.updatesSinceSnapshot = 0;
           entry.bytesSinceSnapshot = 0;
 
-          // Notify only peers subscribed to this document. The sender already
-          // owns the state; other peers can request a normal incremental sync.
-          broadcastDocument(entry, createEnvelope({
-            type: "document.awareness",
-            sessionId: socket.sessionId,
-            senderId: participant.id,
-            payload: { documentId, state: { transferCompleted: true } }
-          }), socket);
+          // Large inbound updates must reach existing subscribers as actual
+          // Yjs updates, not as a synthetic awareness event.
+          for (const peer of entry.subscribers) {
+            if (peer === socket) continue;
+            void sendDocumentTransfer(peer, socket.sessionId, participant.id, documentId, snapshot)
+              .catch(() => {
+                if (peer.readyState === WebSocket.OPEN) {
+                  peer.close(1011, "Could not deliver a document transfer.");
+                }
+              });
+          }
         } finally {
           candidate.destroy();
         }
