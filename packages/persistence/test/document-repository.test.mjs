@@ -145,7 +145,7 @@ test("in-memory snapshots and returned update bytes are defensive copies", async
   assert.deepEqual([...loaded.snapshot], [4, 5]);
 });
 
-test("in-memory journal rejects stale writers and stale compaction boundaries", async () => {
+test("in-memory journal rejects stale writers and preserves later updates during compaction", async () => {
   const repository = new InMemoryDocumentRepository();
   await repository.ensureDocument({ sessionId: "session-a", documentId: "doc" });
   const first = await repository.appendUpdate({
@@ -163,7 +163,11 @@ test("in-memory journal rejects stale writers and stale compaction boundaries", 
     expectedSequence: 1
   });
   assert.equal(second.sequence, 2);
-  await assert.rejects(repository.compactDocument({
-    sessionId: "session-a", documentId: "doc", snapshot: new Uint8Array([9]), throughSequence: 1
-  }), /stale/);
+  const compacted = await repository.compactDocument({
+    sessionId: "session-a", documentId: "doc", snapshot: new Uint8Array([9]), throughSequence: first.sequence
+  });
+  assert.equal(compacted.removedUpdates, 1);
+  const remaining = await repository.getUpdates({ sessionId: "session-a", documentId: "doc" });
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining[0].sequence, second.sequence);
 });
