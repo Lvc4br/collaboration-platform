@@ -118,6 +118,15 @@ function sendEnvelope(socket, type, payload, sessionId, senderId = "client") {
   socket.send(JSON.stringify(createEnvelope({ type, payload, sessionId, senderId })));
 }
 
+async function assertNoMessage(socket, durationMs = 150) {
+  let received = false;
+  const onMessage = () => { received = true; };
+  socket.on("message", onMessage);
+  await new Promise((resolve) => setTimeout(resolve, durationMs));
+  socket.off("message", onMessage);
+  assert.equal(received, false, "socket must not receive a document event without a subscription");
+}
+
 test("Yjs document sync is session-scoped and viewer writes are rejected", { timeout: 15000 }, async () => {
   const env = await setup();
   const source = createSharedDocument();
@@ -136,6 +145,19 @@ test("Yjs document sync is session-scoped and viewer writes are rejected", { tim
     const viewer = connect(env.wsUrl, guest.accessToken);
     await once(viewer, "open");
     await nextMessage(viewer); // session snapshot
+    await nextMessage(owner); // session.join for the viewer
+
+    const observerJoin = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Observer", inviteToken: host.inviteToken })
+    });
+    const observerCredentials = await observerJoin.json();
+    const observer = connect(env.wsUrl, observerCredentials.accessToken);
+    await once(observer, "open");
+    await nextMessage(observer); // session snapshot; intentionally does not open the document
+    await nextMessage(owner); // session.join for the observer
+    await nextMessage(viewer); // session.join for the observer
 
     sendEnvelope(owner, "document.open", { documentId: "doc-main" }, host.sessionId);
     const ownerInitialSync = await nextMessage(owner);
@@ -153,6 +175,16 @@ test("Yjs document sync is session-scoped and viewer writes are rejected", { tim
     }, host.sessionId);
     const forwarded = await nextMessage(viewer);
     assert.equal(forwarded.type, "document.update");
+    await assertNoMessage(observer);
+
+    sendEnvelope(owner, "document.awareness", {
+      documentId: "doc-main",
+      state: { cursor: { line: 4, character: 2 } }
+    }, host.sessionId);
+    const awareness = await nextMessage(viewer);
+    assert.equal(awareness.type, "document.awareness");
+    await assertNoMessage(observer);
+
     const replica = createSharedDocument();
     try {
       replica.applyUpdate(new Uint8Array(Buffer.from(forwarded.payload.updateBase64, "base64")));
@@ -170,6 +202,7 @@ test("Yjs document sync is session-scoped and viewer writes are rejected", { tim
 
     owner.close();
     viewer.close();
+    observer.close();
   } finally {
     source.destroy();
     await env.close();

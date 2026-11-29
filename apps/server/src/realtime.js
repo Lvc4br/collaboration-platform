@@ -48,6 +48,12 @@ export function attachRealtime(server, { repository }) {
     }
   }
 
+  function broadcastDocument(entry, envelope, except) {
+    for (const peer of entry.subscribers) {
+      if (peer !== except) safeSend(peer, envelope);
+    }
+  }
+
   function addPresence(sessionId, participant) {
     let participants = participantConnections.get(sessionId);
     if (!participants) participantConnections.set(sessionId, participants = new Map());
@@ -159,7 +165,7 @@ export function attachRealtime(server, { repository }) {
         return;
       }
       entry.shared.applyUpdate(decode(payload.updateBase64), socket);
-      broadcast(socket.sessionId, createEnvelope({
+      broadcastDocument(entry, createEnvelope({
         type: "document.update",
         sessionId: socket.sessionId,
         senderId: participant.id,
@@ -169,7 +175,7 @@ export function attachRealtime(server, { repository }) {
     }
 
     if (type === "document.awareness") {
-      broadcast(socket.sessionId, createEnvelope({
+      broadcastDocument(entry, createEnvelope({
         type: "document.awareness",
         sessionId: socket.sessionId,
         senderId: participant.id,
