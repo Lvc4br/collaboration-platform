@@ -474,6 +474,7 @@ class DocumentSyncManager {
       );
       const applied = await this.vscode.workspace.applyEdit(edit);
       if (!applied) this.output?.appendLine(`VS Code rejected a remote edit for ${entry.path}.`);
+      this.renderAwareness(entry);
     } finally {
       entry.applyingRemote = false;
     }
