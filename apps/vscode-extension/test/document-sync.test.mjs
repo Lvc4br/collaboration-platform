@@ -341,7 +341,6 @@ test("shares local cursor and selection and renders remote collaborator decorati
   assert.equal(typeof awareness.payload.state.relative.cursor, "string");
 
   env.manager.setParticipants([{ id: "peer-1", displayName: "Alice" }]);
-  const entry = [...env.manager.entries.values()][0];
   await env.manager.handleMessage({
     type: "document.awareness",
     senderId: "peer-1",
