@@ -12,6 +12,15 @@ const SNAPSHOT_COMPACT_BYTES_THRESHOLD = 1024 * 1024;
 const HEARTBEAT_INTERVAL_MS = 30_000;
 const MAX_OUTBOUND_BUFFER_BYTES = 2 * 1024 * 1024;
 const TRANSFER_CHUNK_BYTES = 48 * 1024;
+const MAX_PENDING_MESSAGES_PER_SOCKET = 416;
+const DEFAULT_EVENT_RATE_LIMITS = Object.freeze({
+  "presence.update": 120,
+  "document.open": 60,
+  "document.sync.request": 120,
+  "document.update": 240,
+  "document.awareness": 240,
+  "document.close": 60
+});
 const hashToken = (token) => createHash("sha256").update(token).digest("hex");
 
 const readBearer = (request) => {
@@ -93,7 +102,8 @@ function decode(value) {
 
 export function attachRealtime(server, {
   repository,
-  documentRepository = new InMemoryDocumentRepository()
+  documentRepository = new InMemoryDocumentRepository(),
+  eventRateLimits = {}
 }) {
   if (!repository || typeof repository.getAccessIdentity !== "function") {
     throw new TypeError("A session repository with getAccessIdentity is required.");
@@ -101,6 +111,13 @@ export function attachRealtime(server, {
   for (const method of ["ensureDocument", "getDocumentSnapshot", "appendUpdate", "getUpdates", "compactDocument", "storeSnapshot"]) {
     if (typeof documentRepository?.[method] !== "function") {
       throw new TypeError(`A document repository with ${method} is required.`);
+    }
+  }
+
+  const configuredEventRateLimits = { ...DEFAULT_EVENT_RATE_LIMITS, ...eventRateLimits };
+  for (const [type, limit] of Object.entries(configuredEventRateLimits)) {
+    if (!Number.isSafeInteger(limit) || limit < 1) {
+      throw new RangeError(`Event rate limit for ${type} must be a positive safe integer.`);
     }
   }
 
@@ -242,6 +259,21 @@ export function attachRealtime(server, {
     const result = entry.writeQueue.then(operation);
     entry.writeQueue = result.catch(() => {});
     return result;
+  }
+
+  function allowEventOperation(socket, type) {
+    const limit = configuredEventRateLimits[type];
+    if (limit === undefined) return true;
+    const now = Date.now();
+    socket.eventRate ??= new Map();
+    let bucket = socket.eventRate.get(type);
+    if (!bucket || now - bucket.startedAt >= 60_000) {
+      bucket = { startedAt: now, count: 0 };
+      socket.eventRate.set(type, bucket);
+    }
+    if (bucket.count >= limit) return false;
+    bucket.count += 1;
+    return true;
   }
 
   function allowTransferOperation(socket, kind) {
@@ -517,6 +549,7 @@ export function attachRealtime(server, {
     socket.participantId = participant.id;
     socket.accessTokenHash = accessTokenHash;
     socket.messageQueue = Promise.resolve();
+    socket.pendingMessages = 0;
     socket.documentIds = new Set();
     socket.transferAssembler = new DocumentTransferAssembler();
 
@@ -551,6 +584,16 @@ export function attachRealtime(server, {
         socket.close(1008, "Unsupported or invalid realtime message.");
         return;
       }
+
+      if (!message.type.startsWith("document.transfer.") && !allowEventOperation(socket, message.type)) {
+        sendProtocolError(socket, identity.sessionId, "RATE_LIMITED", "Realtime event rate limit exceeded.");
+        return;
+      }
+      if (socket.pendingMessages >= MAX_PENDING_MESSAGES_PER_SOCKET) {
+        socket.close(1013, "Realtime message queue is full.");
+        return;
+      }
+      socket.pendingMessages += 1;
 
       // Preserve message order while refreshing the participant's current role
       // and access grant. This prevents a connected editor from retaining stale
@@ -589,6 +632,8 @@ export function attachRealtime(server, {
         if (socket.readyState !== WebSocket.OPEN) return;
         sendProtocolError(socket, identity.sessionId, "DOCUMENT_OPERATION_FAILED",
           error instanceof RangeError ? error.message : "Document operation rejected.");
+      }).finally(() => {
+        socket.pendingMessages = Math.max(0, socket.pendingMessages - 1);
       });
     });
 

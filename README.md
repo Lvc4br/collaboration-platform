@@ -23,7 +23,7 @@ An open-source collaborative development platform. The first editor adapter targ
 - Session and document broadcasts are scoped to authorized connections.
 - Document updates are validated and persisted before fan-out.
 - Large initial sync, incremental sync, and incoming edits use bounded chunk transfers.
-- Transfer operations are rate-limited and viewer writes are rejected.
+- Presence and document events have per-connection rate limits; transfer operations have separate chunk/start/control limits, and viewer writes are rejected.
 - Awareness is ephemeral and currently single-process; distributed presence/fan-out is not implemented.
 
 ## VS Code workspace sharing
