@@ -32,7 +32,7 @@ class DocumentSyncController {
     const text = ydoc.getText("content");
     const entry = { documentId, document, ydoc, text, opened: false };
     ydoc.on("update", (update, origin) => {
-      if (origin === LOCAL_ORIGIN && this.role !== "viewer") this.sendUpdate(entry, update);
+      if (origin === LOCAL_ORIGIN && this.role !== "viewer") this.sendUpdate(entry, update).catch(this.onError);
     });
     this.documents.set(documentId, entry);
     if (this.connected) this.openOnServer(entry);
@@ -55,7 +55,7 @@ class DocumentSyncController {
     for (const entry of this.documents.values()) this.openOnServer(entry);
   }
 
-  handleMessage(message) {
+  async handleMessage(message) {
     const entry = this.documents.get(message?.payload?.documentId);
     if (!entry) return false;
     try {
@@ -64,13 +64,13 @@ class DocumentSyncController {
         if (entry.text.length === 0 && entry.document.getText().length > 0 && this.role !== "viewer") {
           this.replaceSharedText(entry, entry.document.getText());
         } else {
-          this.applyRemoteText(entry);
+          await this.applyRemoteText(entry);
         }
         return true;
       }
       if (message.type === "document.update") {
         Y.applyUpdate(entry.ydoc, Buffer.from(message.payload.updateBase64, "base64"));
-        this.applyRemoteText(entry);
+        await this.applyRemoteText(entry);
         return true;
       }
       return false;
@@ -80,12 +80,12 @@ class DocumentSyncController {
     }
   }
 
-  handleTransfer(documentId, bytes) {
+  async handleTransfer(documentId, bytes) {
     const entry = this.documents.get(documentId);
     if (!entry) return false;
     try {
       Y.applyUpdate(entry.ydoc, bytes);
-      this.applyRemoteText(entry);
+      await this.applyRemoteText(entry);
       return true;
     } catch (error) {
       this.onError(error);
@@ -93,7 +93,7 @@ class DocumentSyncController {
     }
   }
 
-  applyRemoteText(entry) {
+  async applyRemoteText(entry) {
     const nextText = entry.text.toString();
     if (entry.document.isClosed || entry.document.getText() === nextText) return;
     const fullRange = new this.vscode.Range(
@@ -102,9 +102,8 @@ class DocumentSyncController {
     );
     const edit = new this.vscode.WorkspaceEdit();
     edit.replace(entry.document.uri, fullRange, nextText);
-    void this.vscode.workspace.applyEdit(edit).then((applied) => {
-      if (!applied) this.onError(new Error("VS Code rejected a remote document edit."));
-    });
+    const applied = await this.vscode.workspace.applyEdit(edit);
+    if (!applied) this.onError(new Error("VS Code rejected a remote document edit."));
   }
 
   replaceSharedText(entry, value) {
