@@ -19,7 +19,10 @@ class FakeDocument {
   getText() { return this.text; }
   get lineCount() { return this.text.split(/\r\n|\n|\r/).length; }
   lineAt(line) { return { text: this.text.split(/\r\n|\n|\r/)[line] ?? "" }; }
-  positionAt(offset) { return offset; }
+  positionAt(offset) {
+    const lines = this.text.slice(0, offset).split(/\r\n|\n|\r/);
+    return { line: lines.length - 1, character: lines.at(-1).length };
+  }
 }
 
 class FakeWorkspaceEdit {
