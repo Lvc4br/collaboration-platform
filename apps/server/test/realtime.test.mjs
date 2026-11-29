@@ -107,7 +107,7 @@ test("websocket upgrade rejects missing bearer credentials", { timeout: 10000 },
 import { createEnvelope } from "../../../packages/protocol/src/index.js";
 import { createSharedDocument } from "../../../packages/documents/src/index.js";
 
-function nextMessage(socket) {
+function nextMessage(socket, label = "unspecified message") {
   return new Promise((resolve, reject) => {
     const cleanup = () => {
       clearTimeout(timer);
@@ -116,7 +116,7 @@ function nextMessage(socket) {
     };
     const timer = setTimeout(() => {
       cleanup();
-      reject(new Error("Timed out waiting for websocket message."));
+      reject(new Error(`Timed out waiting for websocket message: ${label}.`));
     }, 3000);
     const onMessage = (data) => {
       cleanup();
@@ -156,7 +156,7 @@ test("Yjs document sync is session-scoped and viewer writes are rejected", { tim
     const host = await createSession(env.baseUrl);
     const owner = connect(env.wsUrl, host.accessToken);
     await once(owner, "open");
-    await nextMessage(owner); // session snapshot
+    await nextMessage(owner, "owner session snapshot");
 
     const join = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
       method: "POST",
@@ -166,18 +166,18 @@ test("Yjs document sync is session-scoped and viewer writes are rejected", { tim
     const guest = await join.json();
     const viewer = connect(env.wsUrl, guest.accessToken);
     await once(viewer, "open");
-    await nextMessage(viewer); // session snapshot
+    await nextMessage(viewer, "viewer session snapshot");
 
     const observer = connect(env.wsUrl, host.accessToken);
     await once(observer, "open");
-    await nextMessage(observer); // session snapshot; intentionally does not open the document
+    await nextMessage(observer, "observer session snapshot");
 
     sendEnvelope(owner, "document.open", { documentId: "doc-main" }, host.sessionId);
-    const ownerInitialSync = await nextMessage(owner);
+    const ownerInitialSync = await nextMessage(owner, "owner document open response");
     assert.equal(ownerInitialSync.type, "document.sync.response");
 
     sendEnvelope(viewer, "document.open", { documentId: "doc-main" }, host.sessionId);
-    const viewerInitialSync = await nextMessage(viewer);
+    const viewerInitialSync = await nextMessage(viewer, "viewer document open response");
     assert.equal(viewerInitialSync.type, "document.sync.response");
 
     source.getText().insert(0, "shared state");
@@ -186,7 +186,7 @@ test("Yjs document sync is session-scoped and viewer writes are rejected", { tim
       updateBase64: Buffer.from(source.encodeState()).toString("base64"),
       clientSequence: 1
     }, host.sessionId);
-    const forwarded = await nextMessage(viewer);
+    const forwarded = await nextMessage(viewer, "forwarded document update");
     assert.equal(forwarded.type, "document.update");
     await expectNoMessage(observer);
     const replica = createSharedDocument();
@@ -200,7 +200,7 @@ test("Yjs document sync is session-scoped and viewer writes are rejected", { tim
     sendEnvelope(viewer, "document.update", {
       documentId: "doc-main", updateBase64: "AQ==", clientSequence: 1
     }, host.sessionId);
-    const rejected = await nextMessage(viewer);
+    const rejected = await nextMessage(viewer, "viewer read-only rejection");
     assert.equal(rejected.type, "protocol.error");
     assert.equal(rejected.payload.code, "READ_ONLY");
 
@@ -227,7 +227,7 @@ test("document updates are replayed after the realtime gateway restarts", { time
     await nextMessage(owner);
 
     sendEnvelope(owner, "document.open", { documentId: "restart-doc" }, host.sessionId);
-    const initial = await nextMessage(owner);
+    const initial = await nextMessage(owner, "restart test initial document response");
     assert.equal(initial.type, "document.sync.response");
 
     source.getText().insert(0, "survives restart");
@@ -276,7 +276,7 @@ test("document updates are replayed after the realtime gateway restarts", { time
     await nextMessage(reconnected);
 
     sendEnvelope(reconnected, "document.open", { documentId: "restart-doc" }, host.sessionId);
-    const restored = await nextMessage(reconnected);
+    const restored = await nextMessage(reconnected, "restored snapshot response");
     assert.equal(restored.type, "document.sync.response");
 
     const replica = createSharedDocument();
@@ -324,7 +324,7 @@ test("failed durable append is not broadcast to document subscribers", { timeout
       clientSequence: 1
     }, host.sessionId);
 
-    const error = await nextMessage(owner);
+    const error = await nextMessage(owner, "failed append protocol error");
     assert.equal(error.type, "protocol.error");
     assert.equal(error.payload.code, "DOCUMENT_OPERATION_FAILED");
     await expectNoMessage(secondConnection);
