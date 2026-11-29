@@ -4,29 +4,27 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 
 const DEFAULT_DIRECTORY = fileURLToPath(new URL("../migrations/", import.meta.url));
-const MIGRATION_NAME = /^\d{3}_[a-z0-9_]+\.sql$/;
+const MIGRATION_NAME = /^\\d{3}_[a-z0-9_]+\\.sql$/;
 
 export async function runMigrations(pool, { directory = DEFAULT_DIRECTORY } = {}) {
   if (!pool || typeof pool.connect !== "function") {
     throw new TypeError("A node-postgres compatible pool is required.");
   }
 
-  const names = (await readdir(directory))
-    .filter((name) => MIGRATION_NAME.test(name))
-    .sort();
+  const names = (await readdir(directory)).filter((name) => MIGRATION_NAME.test(name)).sort();
   if (names.length === 0) throw new Error("No valid database migrations were found.");
 
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
     await client.query("SELECT pg_advisory_xact_lock(741923610)");
-    await client.query(\`
-      CREATE TABLE IF NOT EXISTS collaboration_schema_migrations (
-        migration_name TEXT PRIMARY KEY,
-        checksum CHAR(64) NOT NULL,
-        applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      )
-    \`);
+    await client.query([
+      "CREATE TABLE IF NOT EXISTS collaboration_schema_migrations (",
+      "  migration_name TEXT PRIMARY KEY,",
+      "  checksum CHAR(64) NOT NULL,",
+      "  applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+      ")"
+    ].join("\\n"));
 
     const applied = [];
     for (const name of names) {
@@ -38,7 +36,7 @@ export async function runMigrations(pool, { directory = DEFAULT_DIRECTORY } = {}
       );
       if (existing.rows[0]) {
         if (existing.rows[0].checksum.trim() !== checksum) {
-          throw new Error(\`Applied migration "\${name}" has changed; create a new migration instead.\`);
+          throw new Error("Applied migration \"" + name + "\" has changed; create a new migration instead.");
         }
         continue;
       }
