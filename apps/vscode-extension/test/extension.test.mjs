@@ -18,3 +18,8 @@ test("extension commands and configuration are declared", () => {
   assert.ok(commands.includes("collaborationPlatform.leaveSession"));
   assert.ok(manifest.contributes.configuration.properties["collaborationPlatform.serverUrl"]);
 });
+test("workspace sharing commands are explicitly available", () => {
+  const commands = manifest.contributes.commands.map(command => command.command);
+  assert.ok(commands.includes("collaborationPlatform.enableWorkspaceSync"));
+  assert.ok(commands.includes("collaborationPlatform.disableWorkspaceSync"));
+});

@@ -14,7 +14,10 @@ The first VS Code extension for the Collaboration Platform.
 - Connection status: connecting, connected, reconnecting, offline.
 - Bounded exponential reconnect.
 - Bounded chunked document-transfer receiver with SHA-256 verification and timeout cleanup.
-- Large sync transfer metadata is preserved and transfer completion is reported in the Collaboration Platform Output channel.
+- Large sync transfer metadata is preserved and transfer completion is verified before Yjs application.
+- Workspace text documents synchronize through Yjs, including local edits, remote edits, and large chunked updates.
+- Offline local Yjs changes are reconciled against the server state vector after reconnect.
+- Viewer participants receive remote text but local edits are reverted.
 - Configurable server URL and display name.
 
 ## Start the local server
@@ -37,11 +40,14 @@ The server listens on `127.0.0.1:4317` by default.
 5. Run **Collaboration: Join Session** in the second host.
 6. Observe the Participants view and connection status in both windows.
 
-The extension can now receive and verify chunked document-transfer payloads from the server, including large initial-sync and incremental-sync responses. Completed transfers are currently reported in the Collaboration Platform Output channel; the Yjs-to-TextDocument bridge is not implemented yet. Editor buffers, cursors, selections, terminals, and file systems are not synchronized at this stage.
+Before any file content is shared, the extension asks for explicit workspace-sharing consent. You can enable or stop sharing later with **Collaboration: Share Workspace Files** and **Collaboration: Stop Sharing Workspace Files**. The extension synchronizes text documents opened from the active workspace using Yjs. It seeds a new shared document from the first editor's existing file when the server document is empty, applies remote edits to VS Code, sends local edits as Yjs updates, and uses chunked transfers for large payloads. On reconnect it compares local state with the server state vector and retries operations the server has not received. Only workspace file text is synchronized; cursors, selections, terminals, ports, and arbitrary file-system access are not implemented yet.
 
 ## Security notes
 
 - Access tokens are stored with VS Code SecretStorage and sent in the WebSocket Authorization header.
 - Tokens are never put in the WebSocket URL.
 - Configure the server URL only to a trusted endpoint.
+- Workspace text synchronization is opt-in per collaboration session. Declining the prompt keeps presence connected but does not send file content.
+- The extension sends workspace-relative document paths, not absolute local paths; document IDs are derived from a SHA-256 hash of the relative path.
+- Text transfers are limited to 16 MiB per document update. Binary files and content outside the workspace are not shared.
 - The prototype server remains loopback-only. Do not expose it to untrusted networks.

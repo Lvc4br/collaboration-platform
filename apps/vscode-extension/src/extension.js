@@ -1,9 +1,12 @@
 const vscode = require("vscode");
 const WebSocket = require("ws");
+const { createHash, randomUUID } = require("node:crypto");
+const { DocumentSyncManager } = require("./document-sync");
 const { DocumentTransferReceiver } = require("./document-transfer");
 
 const TOKEN_KEY = "collaborationPlatform.accessToken";
 const SESSION_KEY = "collaborationPlatform.session";
+const WORKSPACE_SYNC_CONSENT_KEY = "collaborationPlatform.workspaceSyncConsent";
 
 function serverUrl() {
   return vscode.workspace.getConfiguration("collaborationPlatform").get("serverUrl", "http://127.0.0.1:4317").replace(/\/$/, "");
@@ -20,14 +23,16 @@ async function api(path, options = {}) {
 }
 
 class RealtimeConnection {
-  constructor({ session, token, onState, onParticipants, onDocumentTransfer, onTransferError }) {
+  constructor({ session, token, onState, onParticipants, onDocumentMessage, onDocumentTransfer, onTransferError }) {
     this.session = session;
     this.token = token;
     this.onState = onState;
     this.onParticipants = onParticipants;
+    this.onDocumentMessage = onDocumentMessage;
     this.onDocumentTransfer = onDocumentTransfer;
     this.onTransferError = onTransferError;
     this.transferReceiver = new DocumentTransferReceiver();
+    this.sendQueue = Promise.resolve();
     this.socket = null;
     this.stopped = false;
     this.retry = 0;
@@ -104,11 +109,17 @@ class RealtimeConnection {
       } else if (event.type === "document.transfer.complete") {
         try {
           const transfer = this.transferReceiver.complete(event.payload);
-          this.onDocumentTransfer?.(transfer);
+          const result = this.onDocumentTransfer?.(transfer);
+          result?.catch?.((error) => this.onTransferError?.(error));
         } catch (error) { this.onTransferError?.(error); }
       } else if (event.type === "document.transfer.abort") {
         try { this.transferReceiver.abort(event.payload); }
         catch (error) { this.onTransferError?.(error); }
+      } else if (event.type.startsWith("document.") || event.type === "protocol.error") {
+        try {
+          const result = this.onDocumentMessage?.(event);
+          result?.catch?.((error) => this.onTransferError?.(error));
+        } catch (error) { this.onTransferError?.(error); }
       }
     });
     socket.on("error", () => {});
@@ -122,6 +133,63 @@ class RealtimeConnection {
     });
   }
 
+  createMessage(type, payload) {
+    return { protocolVersion: 1, messageId: randomUUID(), sessionId: this.session.sessionId,
+      senderId: this.session.participantId, sentAt: new Date().toISOString(), type, payload };
+  }
+
+  sendMessage(type, payload) {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN || this.socket.bufferedAmount > 2 * 1024 * 1024) return false;
+    try {
+      this.socket.send(JSON.stringify(this.createMessage(type, payload)));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  sendMessageAsync(type, payload, socket = this.socket) {
+    if (!socket || socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 2 * 1024 * 1024) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(false), 5000);
+      socket.send(JSON.stringify(this.createMessage(type, payload)), (error) => {
+        clearTimeout(timer);
+        resolve(!error && socket.readyState === WebSocket.OPEN);
+      });
+    });
+  }
+
+  sendDocumentUpdate(documentId, update, clientSequence) {
+    const operation = this.sendQueue.then(() => this.sendDocumentUpdateInternal(documentId, update, clientSequence));
+    this.sendQueue = operation.catch(() => false);
+    return operation;
+  }
+
+  async sendDocumentUpdateInternal(documentId, update, clientSequence) {
+    const socket = this.socket;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+    const bytes = Buffer.from(update);
+    if (bytes.byteLength < 1 || bytes.byteLength > 16 * 1024 * 1024) return false;
+    if (bytes.byteLength <= 64 * 1024) {
+      return this.sendMessageAsync("document.update", { documentId, updateBase64: bytes.toString("base64"), clientSequence }, socket);
+    }
+    const transferId = randomUUID();
+    const chunkSize = 48 * 1024;
+    const started = await this.sendMessageAsync("document.transfer.start", {
+      documentId, transferId, totalBytes: bytes.byteLength, chunkSize,
+      sha256: createHash("sha256").update(bytes).digest("hex")
+    }, socket);
+    if (!started) return false;
+    const totalChunks = Math.ceil(bytes.byteLength / chunkSize);
+    for (let index = 0; index < totalChunks; index += 1) {
+      const chunk = bytes.subarray(index * chunkSize, (index + 1) * chunkSize);
+      const sent = await this.sendMessageAsync("document.transfer.chunk", {
+        documentId, transferId, chunkIndex: index, dataBase64: chunk.toString("base64")
+      }, socket);
+      if (!sent) return false;
+    }
+    return this.sendMessageAsync("document.transfer.complete", { documentId, transferId }, socket);
+  }
   publishParticipants() { this.onParticipants([...this.participants.values()]); }
 
   stop() {
@@ -185,6 +253,7 @@ function activate(context) {
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
   const output = vscode.window.createOutputChannel("Collaboration Platform");
   let realtime = null;
+  let documentSync = null;
   let connectionState = "offline";
 
   const refresh = () => {
@@ -206,25 +275,51 @@ function activate(context) {
   }
 
   function stopRealtime() {
+    if (documentSync) documentSync.stop();
+    documentSync = null;
     if (realtime) realtime.stop();
     realtime = null;
     participants.setParticipants([]);
     setConnectionState("offline");
   }
 
-  function startRealtime(session, token) {
+  function enableDocumentSync(session) {
+    if (documentSync) return;
+    documentSync = new DocumentSyncManager({
+      vscode, session,
+      sendMessage: (type, payload) => realtime?.sendMessage(type, payload) ?? false,
+      sendDocumentUpdate: (documentId, update, sequence) =>
+        realtime?.sendDocumentUpdate(documentId, update, sequence) ?? Promise.resolve(false),
+      output
+    });
+    documentSync.start();
+    if (connectionState === "connected") documentSync.openAll();
+  }
+
+  async function startRealtime(session, token) {
     stopRealtime();
+    let consent = context.globalState.get(WORKSPACE_SYNC_CONSENT_KEY);
+    if (!consent || consent.sessionId !== session.sessionId) {
+      const choice = await vscode.window.showWarningMessage(
+        "Share text from files opened inside this workspace with participants in this collaboration session?",
+        { modal: true },
+        "Share workspace files"
+      );
+      consent = { sessionId: session.sessionId, enabled: choice === "Share workspace files" };
+      await context.globalState.update(WORKSPACE_SYNC_CONSENT_KEY, consent);
+    }
     realtime = new RealtimeConnection({
       session, token,
-      onState: setConnectionState,
-      onParticipants: (items) => participants.setParticipants(items),
-      onDocumentTransfer: (transfer) => {
-        const sizeKb = (transfer.bytes.byteLength / 1024).toFixed(1);
-        const kind = transfer.syncStateVectorBase64 ? "document sync" : "document update";
-        output.appendLine(`Received ${kind} for ${transfer.documentId}: ${sizeKb} KiB (verified SHA-256).`);
+      onState: (state) => {
+        setConnectionState(state);
+        if (state === "connected") documentSync?.openAll();
       },
-      onTransferError: (error) => output.appendLine(`Transfer rejected: ${error.message}`)
+      onParticipants: (items) => participants.setParticipants(items),
+      onDocumentMessage: (event) => documentSync?.handleMessage(event),
+      onDocumentTransfer: (transfer) => documentSync?.handleTransfer(transfer),
+      onTransferError: (error) => output.appendLine("Realtime document error: " + error.message)
     });
+    if (consent.enabled) enableDocumentSync(session);
     realtime.start();
   }
 
@@ -251,7 +346,7 @@ function activate(context) {
       displayName: name
     };
     await context.globalState.update(SESSION_KEY, session);
-    startRealtime(session, result.accessToken);
+    await startRealtime(session, result.accessToken);
     refresh();
   }
 
@@ -295,6 +390,30 @@ function activate(context) {
         void vscode.window.showErrorMessage(`Could not join session: ${error.message}`);
       }
     }),
+    vscode.commands.registerCommand("collaborationPlatform.enableWorkspaceSync", async () => {
+      const session = context.globalState.get(SESSION_KEY);
+      if (!session) {
+        void vscode.window.showInformationMessage("Start or join a session before sharing workspace files.");
+        return;
+      }
+      const choice = await vscode.window.showWarningMessage(
+        "Share text from files opened inside this workspace with all participants in this session?",
+        { modal: true },
+        "Share workspace files"
+      );
+      if (choice !== "Share workspace files") return;
+      await context.globalState.update(WORKSPACE_SYNC_CONSENT_KEY, { sessionId: session.sessionId, enabled: true });
+      enableDocumentSync(session);
+      void vscode.window.showInformationMessage("Workspace text sharing is enabled.");
+    }),
+    vscode.commands.registerCommand("collaborationPlatform.disableWorkspaceSync", async () => {
+      const session = context.globalState.get(SESSION_KEY);
+      if (!session) return;
+      if (documentSync) documentSync.stop();
+      documentSync = null;
+      await context.globalState.update(WORKSPACE_SYNC_CONSENT_KEY, { sessionId: session.sessionId, enabled: false });
+      void vscode.window.showInformationMessage("Workspace text sharing is disabled.");
+    }),
     vscode.commands.registerCommand("collaborationPlatform.leaveSession", async () => {
       const session = context.globalState.get(SESSION_KEY);
       const token = await context.secrets.get(TOKEN_KEY);
@@ -309,6 +428,7 @@ function activate(context) {
         stopRealtime();
         await context.secrets.delete(TOKEN_KEY);
         await context.globalState.update(SESSION_KEY, undefined);
+        await context.globalState.update(WORKSPACE_SYNC_CONSENT_KEY, undefined);
         refresh();
         void vscode.window.showInformationMessage("You left the session.");
       } catch (error) {
@@ -332,7 +452,7 @@ function activate(context) {
   void (async () => {
     const session = context.globalState.get(SESSION_KEY);
     const token = await context.secrets.get(TOKEN_KEY);
-    if (session && token) startRealtime(session, token);
+    if (session && token) await startRealtime(session, token);
   })();
 }
 
