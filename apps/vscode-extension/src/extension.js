@@ -386,6 +386,30 @@ function activate(context) {
         void vscode.window.showErrorMessage(`Could not join session: ${error.message}`);
       }
     }),
+    vscode.commands.registerCommand("collaborationPlatform.enableWorkspaceSync", async () => {
+      const session = context.globalState.get(SESSION_KEY);
+      if (!session) {
+        void vscode.window.showInformationMessage("Start or join a session before sharing workspace files.");
+        return;
+      }
+      const choice = await vscode.window.showWarningMessage(
+        "Share text from files opened inside this workspace with all participants in this session?",
+        { modal: true },
+        "Share workspace files"
+      );
+      if (choice !== "Share workspace files") return;
+      await context.globalState.update(WORKSPACE_SYNC_CONSENT_KEY, { sessionId: session.sessionId, enabled: true });
+      enableDocumentSync(session);
+      void vscode.window.showInformationMessage("Workspace text sharing is enabled.");
+    }),
+    vscode.commands.registerCommand("collaborationPlatform.disableWorkspaceSync", async () => {
+      const session = context.globalState.get(SESSION_KEY);
+      if (!session) return;
+      if (documentSync) documentSync.stop();
+      documentSync = null;
+      await context.globalState.update(WORKSPACE_SYNC_CONSENT_KEY, { sessionId: session.sessionId, enabled: false });
+      void vscode.window.showInformationMessage("Workspace text sharing is disabled.");
+    }),
     vscode.commands.registerCommand("collaborationPlatform.leaveSession", async () => {
       const session = context.globalState.get(SESSION_KEY);
       const token = await context.secrets.get(TOKEN_KEY);
