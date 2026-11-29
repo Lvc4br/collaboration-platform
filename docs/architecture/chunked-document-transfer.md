@@ -38,3 +38,10 @@ The gateway now accepts transfer start/chunk/complete/abort only from an authent
 The gateway now streams large initial snapshots and incremental sync responses using start/chunk/complete envelopes. Each raw chunk is at most 48 KiB. Before each frame, the sender waits until the socket buffered amount falls below 256 KiB; a transfer closes the socket with code 1013 if this does not recover within 30 seconds. The general socket safety ceiling remains 1 MiB. A failed/closed send stops the transfer rather than queuing the remaining payload.
 
 Still outstanding: VS Code/editor client reassembly and application of outbound transfer messages, explicit transfer acknowledgements/retries, cross-instance fan-out, and resumable transfers. The current gateway bounds per-socket buffered output, but the editor extension must implement the matching assembler before large document opens work end-to-end in the UI.
+
+
+## VS Code receiver
+
+The VS Code extension accepts server frames up to the gateway's 96 KiB frame ceiling and includes a bounded per-connection transfer receiver. It validates transfer identifiers, document identifiers, byte/chunk limits, canonical base64, duplicate consistency, exact reconstructed length, and SHA-256 before handing complete bytes to its callback. Partial transfer memory is released on timeout or socket close.
+
+This is transport reassembly only. The current callback records receipt; it does not yet bind reconstructed Yjs updates to an editor buffer or implement the editor-side document.open/update lifecycle. That editor synchronization layer remains a separate integration step.
