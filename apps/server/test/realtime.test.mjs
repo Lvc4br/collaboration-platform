@@ -107,6 +107,7 @@ test("websocket upgrade rejects missing bearer credentials", { timeout: 10000 },
 
 import { createEnvelope } from "../../../packages/protocol/src/index.js";
 import { createSharedDocument } from "../../../packages/documents/src/index.js";
+import { DocumentTransferAssembler } from "../../../packages/protocol/src/document-transfer.js";
 
 function nextMessage(socket, label = "unspecified message") {
   return new Promise((resolve, reject) => {
@@ -401,6 +402,89 @@ test("authenticated editor can transfer a large Yjs snapshot in bounded chunks",
     }
     owner.close();
   } finally {
+    source.destroy();
+    await env.close();
+  }
+});
+
+
+test("large document.open response is streamed as verified outbound chunks", { timeout: 25000 }, async () => {
+  const documentRepository = new InMemoryDocumentRepository();
+  const env = await setup({ documentRepository });
+  const source = createSharedDocument();
+  const assembler = new DocumentTransferAssembler();
+  try {
+    const host = await createSession(env.baseUrl);
+    const writer = connect(env.wsUrl, host.accessToken);
+    const writerSnapshot = nextMessage(writer, "outbound transfer writer session snapshot");
+    await once(writer, "open");
+    await writerSnapshot;
+
+    sendEnvelope(writer, "document.open", { documentId: "outbound-large-doc" }, host.sessionId);
+    assert.equal((await nextMessage(writer, "writer initial sync")).type, "document.sync.response");
+
+    const content = "large-outbound-document-".repeat(5000);
+    source.getText().insert(0, content);
+    const bytes = Buffer.from(source.encodeState());
+    assert.ok(bytes.byteLength > 64 * 1024);
+    const chunkSize = 48 * 1024;
+    const transferId = "4d9b8f20-4b3f-4d7b-9e9f-4f8f5e2c7a12";
+    sendEnvelope(writer, "document.transfer.start", {
+      documentId: "outbound-large-doc", transferId, totalBytes: bytes.byteLength,
+      chunkSize, sha256: createHash("sha256").update(bytes).digest("hex")
+    }, host.sessionId);
+    for (let offset = 0, chunkIndex = 0; offset < bytes.byteLength; offset += chunkSize, chunkIndex += 1) {
+      sendEnvelope(writer, "document.transfer.chunk", {
+        documentId: "outbound-large-doc", transferId, chunkIndex,
+        dataBase64: bytes.subarray(offset, Math.min(offset + chunkSize, bytes.byteLength)).toString("base64")
+      }, host.sessionId);
+    }
+    sendEnvelope(writer, "document.transfer.complete", {
+      documentId: "outbound-large-doc", transferId
+    }, host.sessionId);
+
+    let stored = null;
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      stored = await documentRepository.getDocumentSnapshot({
+        sessionId: host.sessionId, documentId: "outbound-large-doc"
+      });
+      if (stored?.snapshot?.byteLength > 64 * 1024) break;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.ok(stored?.snapshot?.byteLength > 64 * 1024);
+
+    const reader = connect(env.wsUrl, host.accessToken);
+    const readerSnapshot = nextMessage(reader, "outbound transfer reader session snapshot");
+    await once(reader, "open");
+    await readerSnapshot;
+    sendEnvelope(reader, "document.open", { documentId: "outbound-large-doc" }, host.sessionId);
+
+    const start = await nextMessage(reader, "outbound transfer start");
+    assert.equal(start.type, "document.transfer.start");
+    assembler.start(start.payload);
+    let complete;
+    while (true) {
+      const message = await nextMessage(reader, "outbound transfer chunk or complete");
+      if (message.type === "document.transfer.chunk") {
+        assembler.addChunk(message.payload);
+        continue;
+      }
+      complete = message;
+      break;
+    }
+    assert.equal(complete.type, "document.transfer.complete");
+    const received = assembler.complete(complete.payload);
+    const restored = createSharedDocument();
+    try {
+      restored.applySnapshot(received);
+      assert.equal(restored.getText().toString(), content);
+    } finally {
+      restored.destroy();
+    }
+    writer.close();
+    reader.close();
+  } finally {
+    assembler.close();
     source.destroy();
     await env.close();
   }
