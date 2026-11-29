@@ -14,7 +14,6 @@ if (process.argv.includes("--help")) {
 }
 
 await mkdir(dirname(output), { recursive: true, mode: 0o700 });
-await chmod(dirname(output), 0o700);
 const file = createWriteStream(output, { flags: "wx", mode: 0o600 });
 
 const child = spawn("docker", [
@@ -22,12 +21,14 @@ const child = spawn("docker", [
   "pg_dump", "-Fc", "-U", "collaboration", "collaboration"
 ], { stdio: ["ignore", "pipe", "inherit"], windowsHide: true });
 
+const exitPromise = new Promise((resolveExit, reject) => {
+  child.once("error", reject);
+  child.once("close", resolveExit);
+});
+
 try {
-  await pipeline(child.stdout, file);
-  const exitCode = await new Promise((resolveExit, reject) => {
-    child.once("error", reject);
-    child.once("close", resolveExit);
-  });
+  await Promise.all([pipeline(child.stdout, file), exitPromise]);
+  const exitCode = child.exitCode;
   if (exitCode !== 0) throw new Error(`pg_dump exited with status ${exitCode}`);
   await chmod(output, 0o600);
   process.stdout.write(`Backup created: ${output}\nKeep this file private and store a copy off-host.\n`);
