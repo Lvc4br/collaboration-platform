@@ -61,6 +61,7 @@ Do not expose this pre-alpha server to untrusted networks or use it with sensiti
 - [Implementation log](docs/status/implementation-log.md)
 - [Visual identity](docs/design/visual-identity.md)
 - [Threat model](docs/security/threat-model.md)
+- [Self-hosting with Docker Compose](docs/deployment/self-hosted-docker.md)
 - [Roadmap](docs/roadmap/README.md)
 
 ## Development workflow
