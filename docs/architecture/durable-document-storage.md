@@ -42,18 +42,29 @@ The gateway now:
 
 A document is therefore recoverable after a gateway restart as long as the injected repository itself survives that restart. The repository is the source of truth; the in-memory Yjs instance is only a cache.
 
-### Wiring a PostgreSQL repository
+### Runtime bootstrap and PostgreSQL deployment
 
-The application composition root must create a node-postgres-compatible pool and inject the adapter:
+The server composition root now supports two explicit modes:
 
-```js
-import { PostgresDocumentRepository } from "../../../packages/persistence/src/index.js";
+- Local development: `COLLABORATION_STORAGE=memory` (default outside production).
+- Durable deployment: `COLLABORATION_STORAGE=postgres` with `DATABASE_URL`.
 
-const documentRepository = new PostgresDocumentRepository(pool);
-const realtime = attachRealtime(server, { repository, documentRepository });
+Production automatically selects PostgreSQL and refuses to start with in-memory persistence. The server creates one node-postgres pool and injects that same pool into both `PostgresSessionRepository` and `PostgresDocumentRepository`; this is required because document rows reference sessions in the same database. Startup checks connectivity and runs pending SQL migrations before opening the HTTP listener. A configured PostgreSQL startup fails closed if the URL, database, or migrations are unavailable.
+
+Example environment:
+
+```env
+NODE_ENV=production
+COLLABORATION_STORAGE=postgres
+DATABASE_URL=postgresql://<user>:<password>@<host>:5432/<database>?sslmode=require
+DATABASE_POOL_MAX=10
+HOST=0.0.0.0
+PORT=4317
 ```
 
-The current local `apps/server/src/main.js` bootstrap still uses in-memory repositories because this repository does not yet configure a PostgreSQL pool or database driver. The PostgreSQL adapter is available for a deployment composition root, but the default local process is not crash-durable. Do not describe the local default as persistent across process restarts.
+Do not commit real credentials. Supply `DATABASE_URL` through the deployment platform's secret/environment configuration. The migration runner applies lexically ordered files matching `NNN_name.sql`, records SHA-256 checksums in `collaboration_schema_migrations`, serializes concurrent migration attempts with a PostgreSQL advisory transaction lock, and rejects edits to migrations already applied. Schema changes must be added as new numbered migration files.
+
+Local in-memory mode remains intentionally non-durable and is suitable only for development/tests.
 
 ## Safety limits
 
