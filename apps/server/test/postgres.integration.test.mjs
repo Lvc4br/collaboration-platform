@@ -1,0 +1,89 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { Pool } from "pg";
+import {
+  PostgresDocumentRepository,
+  runMigrations
+} from "../../../packages/persistence/src/index.js";
+
+const databaseUrl = process.env.COLLABORATION_TEST_DATABASE_URL;
+
+test("PostgreSQL migrations and document journal preserve durable session-scoped updates", {
+  skip: !databaseUrl,
+  timeout: 30000
+}, async () => {
+  const adminPool = new Pool({ connectionString: databaseUrl, max: 2 });
+  const schema = "collab_test_" + randomUUID().replaceAll("-", "");
+  let scopedPool;
+
+  try {
+    await adminPool.query("CREATE SCHEMA " + schema);
+    scopedPool = new Pool({
+      connectionString: databaseUrl,
+      max: 3,
+      options: "-c search_path=" + schema
+    });
+
+    assert.deepEqual(await runMigrations(scopedPool), ["001_initial.sql", "002_document_journal.sql"]);
+    assert.deepEqual(await runMigrations(scopedPool), []);
+
+    const sessionId = randomUUID();
+    await scopedPool.query(
+      "INSERT INTO collaboration_sessions (id, status, created_at) VALUES ($1, 'active', NOW())",
+      [sessionId]
+    );
+
+    const documents = new PostgresDocumentRepository(scopedPool);
+    await documents.ensureDocument({ sessionId, documentId: "workspace-main" });
+
+    const update = Uint8Array.from([1, 2, 3, 4]);
+    assert.deepEqual(
+      await documents.appendUpdate({
+        sessionId,
+        documentId: "workspace-main",
+        updateId: "update-1",
+        update
+      }),
+      { stored: true, duplicate: false }
+    );
+    assert.deepEqual(
+      await documents.appendUpdate({
+        sessionId,
+        documentId: "workspace-main",
+        updateId: "update-1",
+        update
+      }),
+      { stored: false, duplicate: true }
+    );
+    await assert.rejects(
+      documents.appendUpdate({
+        sessionId,
+        documentId: "workspace-main",
+        updateId: "update-1",
+        update: Uint8Array.from([9, 9, 9])
+      }),
+      /different payload/
+    );
+    await assert.rejects(
+      documents.appendUpdate({
+        sessionId,
+        documentId: "missing-document",
+        updateId: "update-2",
+        update
+      }),
+      /not been initialized/
+    );
+
+    const replay = await documents.getUpdates({ sessionId, documentId: "workspace-main" });
+    assert.equal(replay.length, 1);
+    assert.deepEqual([...replay[0].update], [...update]);
+
+    await scopedPool.query("DELETE FROM collaboration_sessions WHERE id = $1", [sessionId]);
+    assert.deepEqual(await documents.getUpdates({ sessionId, documentId: "workspace-main" }), []);
+  } finally {
+    await scopedPool?.end();
+    await adminPool.query("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    await adminPool.end();
+  }
+});
