@@ -34,7 +34,7 @@ This file records the current feature-line state. The current collaborative edit
 - Session-scoped in-memory rooms and multiple connections per participant.
 - Initial online participant snapshot, join/leave fan-out, and ping/pong heartbeat.
 - Document subscriptions, role checks refreshed against the current session on every message, active socket revocation, state-vector synchronization, and subscriber-only update fan-out.
-- Large initial sync, incremental sync, and inbound updates use bounded 48 KiB chunks, 16 MiB transfer ceilings, SHA-256 validation, timeouts, per-connection rate limits, and awaited outbound sends.
+- Large initial sync, incremental sync, and inbound updates use bounded 48 KiB chunks, 16 MiB transfer ceilings, SHA-256 validation, timeouts, per-connection transfer/event rate limits, a 416-message pending queue cap, and awaited outbound sends.
 - Presence/awareness and document state remain single-process; distributed fan-out is not implemented.
 
 ## VS Code extension
@@ -50,7 +50,7 @@ This file records the current feature-line state. The current collaborative edit
 
 ## Not implemented
 - Full account identity, organizations, SSO, and audit export.
-- General event rate limiting beyond transfer operations.
+- Distributed rate limiting and broader load/abuse testing.
 - Terminal, filesystem execution, debugging, or port-forwarding sharing.
 - Multi-instance pub/sub, distributed awareness, and horizontal scaling.
 - Cloud hosting, relay, P2P, production deployment automation.
