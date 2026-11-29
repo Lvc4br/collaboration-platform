@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
 import { createEnvelope } from "../../../packages/protocol/src/index.js";
 
@@ -36,7 +36,7 @@ export function attachRealtime(server, { repository }) {
     }
   }
 
-  function addPresence(sessionId, participantId, displayName) {
+  function addPresence(sessionId, participantId, displayName, role) {
     let participants = participantConnections.get(sessionId);
     if (!participants) {
       participants = new Map();
@@ -45,6 +45,7 @@ export function attachRealtime(server, { repository }) {
     const current = participants.get(participantId);
     participants.set(participantId, {
       displayName,
+      role,
       connections: (current?.connections ?? 0) + 1
     });
     return !current;
@@ -81,7 +82,7 @@ export function attachRealtime(server, { repository }) {
     socket.sessionId = sessionId;
     socket.participantId = identity.participantId;
 
-    const firstConnection = addPresence(sessionId, participant.id, participant.displayName);
+    const firstConnection = addPresence(sessionId, participant.id, participant.displayName, participant.role);
     const online = [...(participantConnections.get(sessionId) ?? new Map())].map(([id, item]) => ({
       participantId: id,
       displayName: item.displayName,
