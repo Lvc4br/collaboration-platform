@@ -1,6 +1,6 @@
 # Chunked document transfer
 
-Status: bounded transfer/reassembly primitive implemented; WebSocket routing and editor SDK integration remain subsequent work.
+Status: bounded transfer/reassembly primitive and authenticated inbound WebSocket snapshot ingestion implemented; outbound chunked synchronization and editor SDK integration remain subsequent work.
 
 ## Why
 
@@ -33,4 +33,6 @@ The assembler is deliberately independent of WebSocket and Yjs. The gateway must
 
 ## Next integration
 
-The next change adds validated transfer envelopes and gateway routing. It must preserve the current 96 KiB WebSocket frame cap, apply verified payload through existing Yjs validation paths, and stream responses with bounded send queues rather than emitting one large JSON envelope.
+The gateway now accepts transfer start/chunk/complete/abort only from an authenticated socket that has opened the target document. Viewer writes are rejected. The assembler verifies the complete SHA-256 payload before the gateway merges the incoming Yjs snapshot with its current replica and persists the merged snapshot through the repository compaction transaction. A failed persistence operation does not mutate the in-memory replica. Per-socket transfer state is released on disconnect. Slow sockets are closed when their outbound buffer exceeds 1 MiB.
+
+Still outstanding: outbound chunked synchronization for large snapshots and sync responses, bounded producer queues/backpressure-aware streaming, editor SDK integration, cross-instance fan-out, and resumable transfers. Until outbound chunking is implemented, clients may need to reconnect or use incremental sync for documents whose state fits the existing 64 KiB sync response ceiling.
