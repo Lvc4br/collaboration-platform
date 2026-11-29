@@ -172,11 +172,11 @@ test("in-memory journal rejects stale writers and preserves later updates during
   assert.equal(remaining.length, 1);
   assert.equal(remaining[0].sequence, second.sequence);
   assert.deepEqual(await repository.appendUpdate({
-    sessionId: "session-a", documentId: "doc", updateId: "u1", update: new Uint8Array([1]),
+    sessionId: "session-a", documentId: "doc", updateId: "first", update: new Uint8Array([1]),
     expectedSequence: 2
   }), { stored: false, duplicate: true, sequence: first.sequence });
   await assert.rejects(repository.appendUpdate({
-    sessionId: "session-a", documentId: "doc", updateId: "u1", update: new Uint8Array([9]),
+    sessionId: "session-a", documentId: "doc", updateId: "first", update: new Uint8Array([9]),
     expectedSequence: 2
   }), /different payload/);
 });
