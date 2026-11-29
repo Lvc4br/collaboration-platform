@@ -99,23 +99,23 @@ export function createCollaborationServer({ repository = new InMemorySessionRepo
         const body = await readJson(request);
         const accessToken = newToken();
         const joinedAt = new Date().toISOString();
+        const participantId = randomUUID();
         const session = await repository.joinSession({
           sessionId,
           inviteTokenHash: typeof body.inviteToken === "string" ? tokenHash(body.inviteToken) : "",
           participant: {
-            id: randomUUID(),
+            id: participantId,
             displayName: body.displayName,
             joinedAt
           },
           accessTokenHash: tokenHash(accessToken)
         });
         if (!session) throw new HttpError(404, "Session or invitation not found.");
-        const participant = session.participants.find((item) => item.joinedAt === joinedAt);
 
         return send(response, 201, {
           sessionId,
-          participantId: participant?.id,
-          role: participant?.role ?? "viewer",
+          participantId,
+          role: "viewer",
           accessToken
         });
       }
@@ -181,7 +181,7 @@ export function createCollaborationServer({ repository = new InMemorySessionRepo
         response.destroy();
         return;
       }
-      const status = error instanceof HttpError ? error.status : 400;
+      const status = error instanceof HttpError ? error.status : 500;
       send(response, status, { error: error.message || "Request failed." });
     }
   });
