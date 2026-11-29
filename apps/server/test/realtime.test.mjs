@@ -155,8 +155,9 @@ test("Yjs document sync is session-scoped and viewer writes are rejected", { tim
   try {
     const host = await createSession(env.baseUrl);
     const owner = connect(env.wsUrl, host.accessToken);
+    const ownerSessionSnapshot = nextMessage(owner, "owner session snapshot");
     await once(owner, "open");
-    await nextMessage(owner, "owner session snapshot");
+    await ownerSessionSnapshot;
 
     const join = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
       method: "POST",
@@ -165,12 +166,14 @@ test("Yjs document sync is session-scoped and viewer writes are rejected", { tim
     });
     const guest = await join.json();
     const viewer = connect(env.wsUrl, guest.accessToken);
+    const viewerSessionSnapshot = nextMessage(viewer, "viewer session snapshot");
     await once(viewer, "open");
-    await nextMessage(viewer, "viewer session snapshot");
+    await viewerSessionSnapshot;
 
     const observer = connect(env.wsUrl, host.accessToken);
+    const observerSessionSnapshot = nextMessage(observer, "observer session snapshot");
     await once(observer, "open");
-    await nextMessage(observer, "observer session snapshot");
+    await observerSessionSnapshot;
 
     sendEnvelope(owner, "document.open", { documentId: "doc-main" }, host.sessionId);
     const ownerInitialSync = await nextMessage(owner, "owner document open response");
@@ -223,8 +226,9 @@ test("document updates are replayed after the realtime gateway restarts", { time
   try {
     host = await createSession(env.baseUrl);
     const owner = connect(env.wsUrl, host.accessToken);
+    const ownerSessionSnapshot = nextMessage(owner, "restart test owner session snapshot");
     await once(owner, "open");
-    await nextMessage(owner);
+    await ownerSessionSnapshot;
 
     sendEnvelope(owner, "document.open", { documentId: "restart-doc" }, host.sessionId);
     const initial = await nextMessage(owner, "restart test initial document response");
@@ -272,8 +276,9 @@ test("document updates are replayed after the realtime gateway restarts", { time
   try {
     env = await setup({ repository: sessionRepository, documentRepository });
     const reconnected = connect(env.wsUrl, host.accessToken);
+    const reconnectSnapshot = nextMessage(reconnected, "reconnected session snapshot");
     await once(reconnected, "open");
-    await nextMessage(reconnected);
+    await reconnectSnapshot;
 
     sendEnvelope(reconnected, "document.open", { documentId: "restart-doc" }, host.sessionId);
     const restored = await nextMessage(reconnected, "restored snapshot response");
@@ -306,11 +311,13 @@ test("failed durable append is not broadcast to document subscribers", { timeout
   try {
     const host = await createSession(env.baseUrl);
     const owner = connect(env.wsUrl, host.accessToken);
+    const ownerSessionSnapshot = nextMessage(owner, "failed-append owner session snapshot");
     await once(owner, "open");
-    await nextMessage(owner);
+    await ownerSessionSnapshot;
     const secondConnection = connect(env.wsUrl, host.accessToken);
+    const secondSessionSnapshot = nextMessage(secondConnection, "failed-append second session snapshot");
     await once(secondConnection, "open");
-    await nextMessage(secondConnection);
+    await secondSessionSnapshot;
 
     sendEnvelope(owner, "document.open", { documentId: "fail-closed-doc" }, host.sessionId);
     assert.equal((await nextMessage(owner)).type, "document.sync.response");
