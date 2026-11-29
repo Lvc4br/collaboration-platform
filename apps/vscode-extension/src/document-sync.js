@@ -4,7 +4,7 @@ const { createHash } = require("node:crypto");
 const LOCAL_ORIGIN = Symbol("collaboration-local");
 const REMOTE_ORIGIN = Symbol("collaboration-remote");
 const MAX_PENDING_BYTES = 16 * 1024 * 1024;
-const normalizeText = (value) => value.replace(/\\r\\n/g, "\\n").replace(/\\r/g, "\\n");
+const normalizeText = (value) => value.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 
 function documentIdentity(vscode, document) {
   if (!document?.uri || document.uri.scheme !== "file") return null;
@@ -223,7 +223,7 @@ class DocumentSyncManager {
     const sharedText = entry.text.toString();
     if (normalizeText(currentText) === sharedText) return;
     const editorText = entry.document.eol === this.vscode.EndOfLine.CRLF
-      ? sharedText.replace(/\\n/g, "\\r\\n") : sharedText;
+      ? sharedText.replace(/\n/g, "\r\n") : sharedText;
     entry.applyingRemote = true;
     try {
       const edit = new this.vscode.WorkspaceEdit();
