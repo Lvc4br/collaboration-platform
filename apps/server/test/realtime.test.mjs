@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { WebSocket } from "ws";
 import { createCollaborationServer } from "../src/index.js";
@@ -106,6 +107,7 @@ test("websocket upgrade rejects missing bearer credentials", { timeout: 10000 },
 
 import { createEnvelope } from "../../../packages/protocol/src/index.js";
 import { createSharedDocument } from "../../../packages/documents/src/index.js";
+import { DocumentTransferAssembler, MAX_CHUNK_BYTES } from "../../../packages/protocol/src/document-transfer.js";
 
 function nextMessage(socket, label = "unspecified message") {
   return new Promise((resolve, reject) => {
@@ -343,6 +345,117 @@ test("failed durable append is not broadcast to document subscribers", { timeout
     secondConnection.close();
   } finally {
     source.destroy();
+    await env.close();
+  }
+});
+
+
+test("large document updates are reassembled, persisted, and relayed in bounded chunks", { timeout: 20000 }, async () => {
+  const documentRepository = new InMemoryDocumentRepository();
+  const env = await setup({ documentRepository });
+  const source = createSharedDocument();
+  const replica = createSharedDocument();
+  const receiverAssembler = new DocumentTransferAssembler();
+  try {
+    const host = await createSession(env.baseUrl);
+    const sender = connect(env.wsUrl, host.accessToken);
+    const senderSnapshot = nextMessage(sender, "chunk sender session snapshot");
+    await once(sender, "open");
+    await senderSnapshot;
+    const receiver = connect(env.wsUrl, host.accessToken);
+    const receiverSnapshot = nextMessage(receiver, "chunk receiver session snapshot");
+    await once(receiver, "open");
+    await receiverSnapshot;
+
+    sendEnvelope(sender, "document.open", { documentId: "large-doc" }, host.sessionId);
+    assert.equal((await nextMessage(sender, "sender opens large doc")).type, "document.sync.response");
+    sendEnvelope(receiver, "document.open", { documentId: "large-doc" }, host.sessionId);
+    assert.equal((await nextMessage(receiver, "receiver opens large doc")).type, "document.sync.response");
+
+    source.getText().insert(0, "x".repeat(100 * 1024));
+    const update = source.encodeState();
+    assert.ok(update.byteLength > 64 * 1024);
+    const transferId = randomUUID();
+    const chunkSize = MAX_CHUNK_BYTES;
+    const totalChunks = Math.ceil(update.byteLength / chunkSize);
+    const sha256 = createHash("sha256").update(update).digest("hex");
+
+    sendEnvelope(sender, "document.transfer.start", {
+      documentId: "large-doc", transferId, totalBytes: update.byteLength, chunkSize, sha256
+    }, host.sessionId);
+    for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex += 1) {
+      const chunk = update.subarray(chunkIndex * chunkSize, Math.min(update.byteLength, (chunkIndex + 1) * chunkSize));
+      sendEnvelope(sender, "document.transfer.chunk", {
+        documentId: "large-doc", transferId, chunkIndex, dataBase64: Buffer.from(chunk).toString("base64")
+      }, host.sessionId);
+    }
+
+    assert.equal((await documentRepository.getUpdates({ sessionId: host.sessionId, documentId: "large-doc" })).length, 0,
+      "incomplete transfer must not be persisted");
+
+    const transferStart = nextMessage(receiver, "relayed transfer start");
+    sendEnvelope(sender, "document.transfer.complete", { documentId: "large-doc", transferId }, host.sessionId);
+    const startMessage = await transferStart;
+    assert.equal(startMessage.type, "document.transfer.start");
+    receiverAssembler.start(startMessage.payload);
+
+    for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex += 1) {
+      const chunkMessage = await nextMessage(receiver, `relayed chunk ${chunkIndex}`);
+      assert.equal(chunkMessage.type, "document.transfer.chunk");
+      receiverAssembler.addChunk(chunkMessage.payload);
+    }
+    const completeMessage = await nextMessage(receiver, "relayed transfer complete");
+    assert.equal(completeMessage.type, "document.transfer.complete");
+    const received = receiverAssembler.complete(completeMessage.payload);
+    replica.applyTransferUpdate(received);
+    assert.equal(replica.getText().toString(), "x".repeat(100 * 1024));
+
+    const persisted = await documentRepository.getUpdates({ sessionId: host.sessionId, documentId: "large-doc" });
+    assert.equal(persisted.length, 1);
+    assert.equal(persisted[0].update.byteLength, update.byteLength);
+    sender.close();
+    receiver.close();
+  } finally {
+    receiverAssembler.close();
+    source.destroy();
+    replica.destroy();
+    await env.close();
+  }
+});
+
+test("viewer cannot start a chunked document write and unopened documents cannot receive chunks", { timeout: 15000 }, async () => {
+  const env = await setup();
+  try {
+    const host = await createSession(env.baseUrl);
+    const viewerJoin = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Read only", inviteToken: host.inviteToken })
+    });
+    const viewerIdentity = await viewerJoin.json();
+    const viewer = connect(env.wsUrl, viewerIdentity.accessToken);
+    const viewerSnapshot = nextMessage(viewer, "viewer chunk session snapshot");
+    await once(viewer, "open");
+    await viewerSnapshot;
+
+    const transferId = randomUUID();
+    sendEnvelope(viewer, "document.open", { documentId: "read-only-doc" }, host.sessionId);
+    assert.equal((await nextMessage(viewer, "viewer opens read-only doc")).type, "document.sync.response");
+    sendEnvelope(viewer, "document.transfer.start", {
+      documentId: "read-only-doc", transferId, totalBytes: 1, chunkSize: 1, sha256: createHash("sha256").update(Buffer.from([1])).digest("hex")
+    }, host.sessionId);
+    const denied = await nextMessage(viewer, "viewer transfer denied");
+    assert.equal(denied.type, "protocol.error");
+    assert.equal(denied.payload.code, "READ_ONLY");
+
+    sendEnvelope(viewer, "document.transfer.chunk", {
+      documentId: "not-open", transferId, chunkIndex: 0, dataBase64: "AQ=="
+    }, host.sessionId);
+    const unopened = await nextMessage(viewer, "unopened document transfer denied");
+    assert.equal(unopened.type, "protocol.error");
+    assert.equal(unopened.payload.code, "DOCUMENT_NOT_OPEN");
+    viewer.close();
+  } finally {
     await env.close();
   }
 });
