@@ -113,3 +113,21 @@ test("document awareness removal validates participant and document identifiers"
     documentId: "doc-1", participantId: "../other"
   })).valid, false);
 });
+
+
+test("document awareness accepts bounded Yjs relative cursor anchors", () => {
+  const relative = Buffer.from([1, 2, 3, 4]).toString("base64");
+  const valid = validateEnvelope(envelope("document.awareness", {
+    documentId: "doc-1",
+    state: {
+      cursor: { line: 1, character: 2 },
+      selection: { anchorLine: 1, anchorCharacter: 0, activeLine: 1, activeCharacter: 2 },
+      relative: { cursor: relative, anchor: relative, active: relative }
+    }
+  }));
+  assert.equal(valid.valid, true);
+  const invalid = validateEnvelope(envelope("document.awareness", {
+    documentId: "doc-1", state: { relative: { cursor: "!", anchor: relative, active: relative } }
+  }));
+  assert.equal(invalid.valid, false);
+});
