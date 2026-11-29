@@ -116,6 +116,7 @@ test("local edits made before the initial sync are preserved and published after
     payload: { documentId, updateBase64: Buffer.from(Y.encodeStateAsUpdate(remote)).toString("base64") }
   });
   assert.equal(controller.documents.get(documentId).text.toString(), "pending local edit plus typing");
+  await new Promise((resolve) => setTimeout(resolve, 0));
   assert.ok(sent.some((item) => item.type === "document.update"));
   remote.destroy();
   controller.dispose();
