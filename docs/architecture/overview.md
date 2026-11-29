@@ -20,7 +20,7 @@ Owns authenticated WebSocket connections, presence, Yjs document synchronization
 
 ### Execution plane
 
-A future local agent may expose explicitly granted capabilities such as terminal, filesystem operations, debugging, and port forwarding. It must run with least privilege, enforce local consent, and never treat remote messages as shell commands by default. No execution plane is currently implemented.
+A future local agent may expose explicitly granted capabilities such as terminal, filesystem operations, debugging, and port forwarding. The capability-grant domain now models local-host consent, editor-only grants, resource/action scopes, expiry, revocation, and structured audit events. No local agent or execution plane is implemented; grants are policy data only. Any agent must run with least privilege and never treat remote messages as shell commands by default.
 
 ### Connectivity
 

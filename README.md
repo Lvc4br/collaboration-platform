@@ -32,7 +32,7 @@ Workspace file sharing requires explicit consent. The extension synchronizes eli
 
 ## Product direction and remaining work
 
-Secure local capabilities (shared terminal, debugging, and port forwarding), multi-instance fan-out, P2P/relay connectivity, self-hosted deployment guides, account identity, organizations, operational hardening, and additional editor adapters remain planned. See the [roadmap](docs/roadmap/README.md).
+A scoped local-capability grant model is implemented as policy groundwork, but the local agent and actual shared terminal/debug/port-forwarding operations remain unimplemented. Multi-instance fan-out, P2P/relay connectivity, self-hosted deployment guides, account identity, organizations, operational hardening, and additional editor adapters remain planned. See the [roadmap](docs/roadmap/README.md).
 
 ## Getting started
 
