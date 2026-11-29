@@ -25,7 +25,8 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] Transfer rate limits, per-connection memory bounds, timeouts, and outbound backpressure.
 - [x] Per-address HTTP rate limits for session creation, join, read, role change, and leave.
 - [x] VS Code connection status, participant list, and bounded reconnect.
-- [ ] General event rate limiting and broader abuse testing.
+- [x] Per-connection rate limits for presence and document events, plus bounded pending-message queues.
+- [ ] Broader abuse, load, and distributed-rate-limit testing.
 - [ ] Multi-instance fan-out and distributed presence.
 
 ## M3 — Collaborative document editing
