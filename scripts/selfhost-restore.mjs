@@ -28,12 +28,14 @@ const child = spawn("docker", [
   "-U", "collaboration", "-d", "collaboration"
 ], { stdio: ["pipe", "inherit", "inherit"], windowsHide: true });
 
+const exitPromise = new Promise((resolveExit, reject) => {
+  child.once("error", reject);
+  child.once("close", resolveExit);
+});
+
 try {
-  await pipeline(createReadStream(input), child.stdin);
-  const exitCode = await new Promise((resolveExit, reject) => {
-    child.once("error", reject);
-    child.once("close", resolveExit);
-  });
+  await Promise.all([pipeline(createReadStream(input), child.stdin), exitPromise]);
+  const exitCode = child.exitCode;
   if (exitCode !== 0) throw new Error(`pg_restore exited with status ${exitCode}`);
   process.stdout.write("Database restore completed. Start the server and verify /health and application data.\n");
 } catch (error) {
