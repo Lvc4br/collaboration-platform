@@ -1,0 +1,116 @@
+{
+  "name": "collaboration-platform-vscode",
+  "displayName": "Collaboration Platform",
+  "description": "Collaborate on development sessions from Visual Studio Code.",
+  "version": "0.1.0",
+  "publisher": "lvc4br",
+  "license": "Apache-2.0",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Other",
+    "Programming Languages"
+  ],
+  "keywords": [
+    "collaboration",
+    "live-share",
+    "pair-programming",
+    "realtime"
+  ],
+  "main": "./src/extension.js",
+  "activationEvents": [
+    "onView:collaborationPlatform.sessions",
+    "onCommand:collaborationPlatform.startSession",
+    "onCommand:collaborationPlatform.joinSession"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "collaborationPlatform",
+          "title": "Collaboration",
+          "icon": "resources/collaboration.svg"
+        }
+      ]
+    },
+    "views": {
+      "collaborationPlatform": [
+        {
+          "id": "collaborationPlatform.sessions",
+          "name": "Sessions",
+          "icon": "resources/collaboration.svg"
+        },
+        {
+          "id": "collaborationPlatform.participants",
+          "name": "Participants"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "collaborationPlatform.startSession",
+        "title": "Collaboration: Start Session",
+        "icon": "$(radio-tower)"
+      },
+      {
+        "command": "collaborationPlatform.joinSession",
+        "title": "Collaboration: Join Session",
+        "icon": "$(link)"
+      },
+      {
+        "command": "collaborationPlatform.refresh",
+        "title": "Collaboration: Refresh",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "collaborationPlatform.openSettings",
+        "title": "Collaboration: Open Settings",
+        "icon": "$(settings-gear)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "collaborationPlatform.startSession",
+          "when": "view == collaborationPlatform.sessions",
+          "group": "navigation"
+        },
+        {
+          "command": "collaborationPlatform.joinSession",
+          "when": "view == collaborationPlatform.sessions",
+          "group": "navigation"
+        },
+        {
+          "command": "collaborationPlatform.refresh",
+          "when": "view == collaborationPlatform.sessions",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "collaborationPlatform.refresh"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Collaboration Platform",
+      "properties": {
+        "collaborationPlatform.serverUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:4317",
+          "description": "URL of the local Collaboration Platform server."
+        },
+        "collaborationPlatform.displayName": {
+          "type": "string",
+          "default": "",
+          "description": "Display name shown to other session participants."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "lint": "node --check src/extension.js",
+    "test": "node --test test/*.test.mjs"
+  }
+}
