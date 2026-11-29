@@ -2,7 +2,7 @@
 
 ## Status and security boundary
 
-This is a single-host deployment baseline for the pre-alpha collaboration server. It uses PostgreSQL and persistent Docker volumes. It does not provide TLS termination, reverse-proxy authentication, distributed presence, multi-instance fan-out, automated backup scheduling, off-host backup replication, or production security certification.
+This is a single-host deployment baseline for the pre-alpha collaboration server. It uses PostgreSQL and persistent Docker volumes. An optional Caddy overlay provides automatic public TLS certificates for a domain you control. It does not provide reverse-proxy authentication, distributed presence, multi-instance fan-out, automated backup scheduling, off-host backup replication, or production security certification.
 
 Do not publish port 4317 directly to the internet. The Compose file binds it to host loopback only.
 
@@ -26,7 +26,23 @@ The initializer generates a random 256-bit PostgreSQL password and a matching co
 
 The server reads `DATABASE_URL_FILE` from a mounted Docker secret. PostgreSQL reads its password from `POSTGRES_PASSWORD_FILE`. Migrations run automatically at startup.
 
-The server is published only on `127.0.0.1:4317`. For remote access, configure a TLS reverse proxy on the host and proxy to this loopback address. Terminate TLS at the proxy, use a valid certificate, apply request-size and connection limits, and restrict administrative access. Do not change the Compose port binding to `0.0.0.0` unless you have deliberately designed and secured the network boundary.
+The application remains bound to host loopback at `127.0.0.1:4317`; PostgreSQL has no published host port. For optional public HTTPS, configure DNS for a domain you control and use the Caddy overlay below. Do not change the application port binding or publish PostgreSQL.
+
+## Optional public HTTPS with Caddy
+
+Use this only on a host with a public DNS name and inbound TCP ports 80 and 443 (plus UDP 443 for HTTP/3). Point the domain's A/AAAA records to the host before starting Caddy. Copy `.env.example` to `.env` and set `COLLABORATION_DOMAIN` to the exact public hostname you control.
+
+```bash
+cp .env.example .env
+# Edit .env and set COLLABORATION_DOMAIN
+npm run selfhost:init
+docker compose -f compose.yaml -f compose.proxy.yaml up --build -d
+docker compose -f compose.yaml -f compose.proxy.yaml logs -f caddy
+```
+
+Caddy obtains and renews certificates automatically when the domain resolves to this host and the ACME validation ports are reachable. Caddy forwards HTTP and WebSocket traffic to `server:4317` over the private Compose network. The app remains loopback-bound on the host and PostgreSQL remains private. Persisted `caddy-data` and `caddy-config` volumes retain certificates and configuration state.
+
+For local-only use, continue with the base `compose.yaml` and do not start the proxy overlay. The Caddy proxy provides TLS termination, not user authentication, authorization, WAF protection, or a production security certification. Keep the platform's own access controls enabled, restrict host access, and do not expose this pre-alpha service to untrusted users without a separate security review.
 
 ## Secret rotation
 
@@ -55,7 +71,30 @@ Backups contain collaboration data and must be protected like source code and cr
 
 `docker compose down -v` removes the database volume and permanently deletes the persisted database unless a separate backup exists.
 
-## Backup and restore\n\nCreate a private custom-format backup (the command refuses to overwrite an existing file):\n\n```bash\nnpm run selfhost:backup\n# Or choose a destination path\nnpm run selfhost:backup -- ./backups/before-upgrade.dump\n```\n\nThe output file is created with owner-only permissions where supported. Copy backups to encrypted off-host storage and define a retention policy; the repository does not schedule backups or encrypt them. A backup contains collaboration data and may include sensitive source code.\n\nTo restore, stop the server first, then run the destructive command with both explicit acknowledgements:\n\n```bash\ndocker compose stop server\nnpm run selfhost:restore -- ./backups/before-upgrade.dump --confirm-replace --server-stopped\ndocker compose start server\ncurl --fail http://127.0.0.1:4317/health\n```\n\nRestore uses PostgreSQL custom-format `pg_restore` in a single transaction and replaces existing database objects. Verify the backup and target before confirming. If restore fails, inspect the database and logs before restarting the application. Test restores periodically in a separate environment.\n\n## Container hardening included
+## Backup and restore
+
+Create a private custom-format backup (the command refuses to overwrite an existing file):
+
+```bash
+npm run selfhost:backup
+# Or choose a destination path
+npm run selfhost:backup -- ./backups/before-upgrade.dump
+```
+
+The output file is created with owner-only permissions where supported. Copy backups to encrypted off-host storage and define a retention policy; the repository does not schedule backups or encrypt them. A backup contains collaboration data and may include sensitive source code.
+
+To restore, stop the server first, then run the destructive command with both explicit acknowledgements:
+
+```bash
+docker compose stop server
+npm run selfhost:restore -- ./backups/before-upgrade.dump --confirm-replace --server-stopped
+docker compose start server
+curl --fail http://127.0.0.1:4317/health
+```
+
+Restore uses PostgreSQL custom-format `pg_restore` in a single transaction and replaces existing database objects. Verify the backup and target before confirming. If restore fails, inspect the database and logs before restarting the application. Test restores periodically in a separate environment.
+
+## Container hardening included
 
 - Server runs as the unprivileged `node` user.
 - Read-only root filesystem with a bounded `/tmp` tmpfs.
@@ -69,7 +108,7 @@ Backups contain collaboration data and must be protected like source code and cr
 
 - One server instance only; the realtime room/presence model is in-process.
 - No horizontal scaling, distributed pub/sub, or P2P/relay connectivity.
-- No built-in TLS, reverse proxy, SSO, account identity, or organization management.
+- The optional Caddy overlay handles TLS termination only; no SSO, account identity, organization management, or reverse-proxy authentication.
 - No automated backup schedule, off-host replication, backup encryption, retention management, or disaster-recovery service.
 - No local agent, shared terminal, debugger, or port-forwarding capability.
 
