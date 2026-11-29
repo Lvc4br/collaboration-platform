@@ -82,9 +82,20 @@ export function createCollaborationServer({ repository = new InMemorySessionRepo
     const address = request.socket.remoteAddress ?? "unknown";
     const bucketKey = `${address}:${key}`;
     let bucket = rateLimitBuckets.get(bucketKey);
-    if (!bucket || now - bucket.startedAt >= RATE_LIMIT_WINDOW_MS) {
+    if (!bucket) {
+      if (rateLimitBuckets.size >= 10_000) {
+        for (const [existingKey, item] of rateLimitBuckets) {
+          if (now - item.startedAt >= RATE_LIMIT_WINDOW_MS) rateLimitBuckets.delete(existingKey);
+        }
+        if (rateLimitBuckets.size >= 10_000) {
+          throw new HttpError(429, "Rate-limit capacity is temporarily exhausted.", { "retry-after": "60" });
+        }
+      }
       bucket = { startedAt: now, count: 0 };
       rateLimitBuckets.set(bucketKey, bucket);
+    } else if (now - bucket.startedAt >= RATE_LIMIT_WINDOW_MS) {
+      bucket.startedAt = now;
+      bucket.count = 0;
     }
     if (bucket.count >= limit) {
       const retryAfter = Math.max(1, Math.ceil((RATE_LIMIT_WINDOW_MS - (now - bucket.startedAt)) / 1000));
