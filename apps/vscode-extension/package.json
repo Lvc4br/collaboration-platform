@@ -67,6 +67,11 @@
         "command": "collaborationPlatform.openSettings",
         "title": "Collaboration: Open Settings",
         "icon": "$(settings-gear)"
+      },
+      {
+        "command": "collaborationPlatform.leaveSession",
+        "title": "Collaboration: Leave Session",
+        "icon": "$(sign-out)"
       }
     ],
     "menus": {
@@ -83,6 +88,11 @@
         },
         {
           "command": "collaborationPlatform.refresh",
+          "when": "view == collaborationPlatform.sessions",
+          "group": "navigation"
+        },
+        {
+          "command": "collaborationPlatform.leaveSession",
           "when": "view == collaborationPlatform.sessions",
           "group": "navigation"
         }
