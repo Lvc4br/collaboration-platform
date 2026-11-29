@@ -30,9 +30,9 @@ class DocumentSyncController {
     if (this.documents.has(documentId)) return;
     const ydoc = new Y.Doc({ guid: documentId });
     const text = ydoc.getText("content");
-    const entry = { documentId, document, ydoc, text, opened: false };
+    const entry = { documentId, document, ydoc, text, opened: false, synced: false, pendingLocalText: null };
     ydoc.on("update", (update, origin) => {
-      if (origin === LOCAL_ORIGIN && this.role !== "viewer") this.sendUpdate(entry, update).catch(this.onError);
+      if (origin === LOCAL_ORIGIN && entry.synced && this.role !== "viewer") this.sendUpdate(entry, update).catch(this.onError);
     });
     this.documents.set(documentId, entry);
     if (this.connected) this.openOnServer(entry);
@@ -49,7 +49,7 @@ class DocumentSyncController {
   setConnected(connected) {
     this.connected = Boolean(connected);
     if (!this.connected) {
-      for (const entry of this.documents.values()) entry.opened = false;
+      for (const entry of this.documents.values()) { entry.opened = false; entry.synced = false; }
       return;
     }
     for (const entry of this.documents.values()) this.openOnServer(entry);
@@ -61,7 +61,12 @@ class DocumentSyncController {
     try {
       if (message.type === "document.sync.response") {
         Y.applyUpdate(entry.ydoc, Buffer.from(message.payload.updateBase64, "base64"));
-        if (entry.text.length === 0 && entry.document.getText().length > 0 && this.role !== "viewer") {
+        entry.synced = true;
+        if (entry.pendingLocalText !== null && this.role !== "viewer") {
+          const pending = entry.pendingLocalText;
+          entry.pendingLocalText = null;
+          this.replaceSharedText(entry, pending);
+        } else if (entry.text.length === 0 && entry.document.getText().length > 0 && this.role !== "viewer") {
           this.replaceSharedText(entry, entry.document.getText());
         } else {
           await this.applyRemoteText(entry);
@@ -118,6 +123,10 @@ class DocumentSyncController {
     const entry = this.documents.get(this.documentId(event.document));
     if (!entry || this.role === "viewer" || event.document.isClosed) return;
     const current = event.document.getText();
+    if (!entry.synced) {
+      entry.pendingLocalText = current;
+      return;
+    }
     if (current !== entry.text.toString()) this.replaceSharedText(entry, current);
   }
 
