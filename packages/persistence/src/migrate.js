@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 
 const DEFAULT_DIRECTORY = fileURLToPath(new URL("../migrations/", import.meta.url));
-const MIGRATION_NAME = /^\\d{3}_[a-z0-9_]+\\.sql$/;
+const MIGRATION_NAME = /^[0-9]{3}_[a-z0-9_]+[.]sql$/;
 
 export async function runMigrations(pool, { directory = DEFAULT_DIRECTORY } = {}) {
   if (!pool || typeof pool.connect !== "function") {
@@ -24,7 +24,7 @@ export async function runMigrations(pool, { directory = DEFAULT_DIRECTORY } = {}
       "  checksum CHAR(64) NOT NULL,",
       "  applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
       ")"
-    ].join("\\n"));
+    ].join(String.fromCharCode(10)));
 
     const applied = [];
     for (const name of names) {
