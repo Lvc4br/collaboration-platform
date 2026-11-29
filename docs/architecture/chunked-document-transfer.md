@@ -44,4 +44,4 @@ Still outstanding: VS Code/editor client reassembly and application of outbound 
 
 The VS Code extension accepts server frames up to the gateway's 96 KiB frame ceiling and includes a bounded per-connection transfer receiver. It validates transfer identifiers, document identifiers, byte/chunk limits, canonical base64, duplicate consistency, exact reconstructed length, and SHA-256 before handing complete bytes to its callback. Partial transfer memory is released on timeout or socket close.
 
-This is transport reassembly only. The current callback records receipt; it does not yet bind reconstructed Yjs updates to an editor buffer or implement the editor-side document.open/update lifecycle. That editor synchronization layer remains a separate integration step.
+This is transport reassembly only. The current callback records receipt; it does not yet bind reconstructed Yjs updates to an editor buffer or implement the editor-side document.open/update lifecycle. That editor synchronization layer remains a separate integration step and is tracked independently from transport reassembly.
