@@ -502,7 +502,7 @@ export function attachRealtime(server, {
       socket.documentIds.delete(documentId);
     }
   }
-  function handleConnection(socket, identity, session) {
+  function handleConnection(socket, identity, session, accessTokenHash) {
     const participant = session.participants.find((item) => item.id === identity.participantId);
     if (!participant || session.status !== "active") {
       socket.close(1008, "Session participant is no longer active.");
@@ -515,6 +515,8 @@ export function attachRealtime(server, {
     socket.isAlive = true;
     socket.sessionId = identity.sessionId;
     socket.participantId = participant.id;
+    socket.accessTokenHash = accessTokenHash;
+    socket.messageQueue = Promise.resolve();
     socket.documentIds = new Set();
     socket.transferAssembler = new DocumentTransferAssembler();
 
@@ -550,10 +552,26 @@ export function attachRealtime(server, {
         return;
       }
 
-      try {
+      // Preserve message order while refreshing the participant's current role
+      // and access grant. This prevents a connected editor from retaining stale
+      // permissions after an owner changes its role or the participant leaves.
+      socket.messageQueue = socket.messageQueue.then(async () => {
+        if (socket.readyState !== WebSocket.OPEN) return;
+        const currentIdentity = await repository.getAccessIdentity(socket.accessTokenHash);
+        const currentSession = currentIdentity?.sessionId === socket.sessionId &&
+          currentIdentity?.participantId === socket.participantId
+          ? await repository.getSession(socket.sessionId) : null;
+        const currentParticipant = currentSession?.status === "active"
+          ? currentSession.participants.find((item) => item.id === socket.participantId)
+          : null;
+        if (!currentIdentity || !currentParticipant) {
+          socket.close(1008, "Session access was revoked or participant is no longer active.");
+          return;
+        }
+
         if (message.type === "presence.update") {
           broadcast(identity.sessionId, createEnvelope({
-            type: "presence.update", sessionId: identity.sessionId, senderId: participant.id,
+            type: "presence.update", sessionId: identity.sessionId, senderId: currentParticipant.id,
             payload: message.payload
           }), socket);
           return;
@@ -563,17 +581,15 @@ export function attachRealtime(server, {
             socket.close(1008, "Clients cannot send server synchronization responses.");
             return;
           }
-          void handleDocumentMessage(socket, message, participant).catch((error) => {
-            sendProtocolError(socket, identity.sessionId, "DOCUMENT_OPERATION_FAILED",
-              error instanceof RangeError ? error.message : "Document operation rejected.");
-          });
+          await handleDocumentMessage(socket, message, currentParticipant);
           return;
         }
         socket.close(1008, "Message type is not accepted from clients.");
-      } catch (error) {
+      }).catch((error) => {
+        if (socket.readyState !== WebSocket.OPEN) return;
         sendProtocolError(socket, identity.sessionId, "DOCUMENT_OPERATION_FAILED",
           error instanceof RangeError ? error.message : "Document operation rejected.");
-      }
+      });
     });
 
     socket.on("close", () => {
@@ -608,18 +624,43 @@ export function attachRealtime(server, {
           !session.participants.some((item) => item.id === identity.participantId)) {
         socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n"); socket.destroy(); return;
       }
-      wss.handleUpgrade(request, socket, head, (client) => handleConnection(client, identity, session));
+      wss.handleUpgrade(request, socket, head, (client) => handleConnection(client, identity, session, hashToken(token)));
     } catch {
       socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n"); socket.destroy();
     }
   });
 
+  let heartbeatRunning = false;
   const heartbeat = setInterval(() => {
-    for (const socket of wss.clients) {
-      if (socket.isAlive === false) { socket.terminate(); continue; }
-      socket.isAlive = false;
-      socket.ping();
-    }
+    if (heartbeatRunning) return;
+    heartbeatRunning = true;
+    void (async () => {
+      for (const socket of wss.clients) {
+        if (socket.readyState !== WebSocket.OPEN) continue;
+        if (socket.isAlive === false) { socket.terminate(); continue; }
+        const identity = await repository.getAccessIdentity(socket.accessTokenHash);
+        const session = identity?.sessionId === socket.sessionId &&
+          identity?.participantId === socket.participantId
+          ? await repository.getSession(socket.sessionId) : null;
+        const participant = session?.status === "active"
+          ? session.participants.find((item) => item.id === socket.participantId)
+          : null;
+        if (!identity || !participant) {
+          socket.close(1008, "Session access was revoked or participant is no longer active.");
+          continue;
+        }
+        socket.isAlive = false;
+        socket.ping();
+      }
+    })().catch(() => {
+      // If authorization cannot be revalidated, fail closed rather than
+      // retaining a potentially revoked realtime capability.
+      for (const socket of wss.clients) {
+        if (socket.readyState === WebSocket.OPEN) {
+          socket.close(1011, "Could not revalidate realtime authorization.");
+        }
+      }
+    }).finally(() => { heartbeatRunning = false; });
   }, HEARTBEAT_INTERVAL_MS);
 
   return {
