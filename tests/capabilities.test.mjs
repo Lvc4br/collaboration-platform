@@ -104,3 +104,17 @@ test("capability action catalog is immutable and enumerates scoped operations", 
   assert.ok(!CAPABILITY_ACTIONS["terminal.session"].includes("execute-anything"));
   assert.equal(Object.isFrozen(CAPABILITY_ACTIONS), true);
 });
+
+
+test("capability grant inputs reject arbitrary command and secret metadata", () => {
+  assert.throws(() => createCapabilityGrant({
+    ...baseGrant,
+    command: "whoami",
+    environment: { TOKEN: "secret" }
+  }, NOW), /arbitrary metadata/);
+  assert.throws(() => authorizeCapabilityAction(
+    createCapabilityGrant(baseGrant, NOW),
+    { sessionId: "session-1", participantId: "editor-1", capability: "terminal.session", resourceId: "terminal-1", action: "start" },
+    Number.NaN
+  ), /finite timestamp/);
+});
