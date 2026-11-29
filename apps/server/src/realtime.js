@@ -365,21 +365,19 @@ export function attachRealtime(server, {
         const digest = createHash("sha256").update(transferredUpdate).digest("hex");
         for (const peer of [...entry.subscribers]) {
           if (peer === socket || peer.readyState !== WebSocket.OPEN) continue;
-          safeSend(peer, createEnvelope({
+          let sent = await safeSendAsync(peer, createEnvelope({
             type: "document.transfer.start", sessionId: socket.sessionId, senderId: participant.id,
             payload: { documentId, transferId: outgoingTransferId,
               totalBytes: transferredUpdate.byteLength, chunkSize: TRANSFER_CHUNK_BYTES, sha256: digest }
           }));
-          let sent = true;
-          for (let index = 0; index < chunkCount && peer.readyState === WebSocket.OPEN; index += 1) {
+          for (let index = 0; sent && index < chunkCount && peer.readyState === WebSocket.OPEN; index += 1) {
             const chunk = transferredUpdate.subarray(index * TRANSFER_CHUNK_BYTES, (index + 1) * TRANSFER_CHUNK_BYTES);
-            sent = safeSend(peer, createEnvelope({
+            sent = await safeSendAsync(peer, createEnvelope({
               type: "document.transfer.chunk", sessionId: socket.sessionId, senderId: participant.id,
               payload: { documentId, transferId: outgoingTransferId, chunkIndex: index, dataBase64: encode(chunk) }
             }));
-            if (!sent) break;
           }
-          if (sent && peer.readyState === WebSocket.OPEN) safeSend(peer, createEnvelope({
+          if (sent && peer.readyState === WebSocket.OPEN) await safeSendAsync(peer, createEnvelope({
             type: "document.transfer.complete", sessionId: socket.sessionId, senderId: participant.id,
             payload: { documentId, transferId: outgoingTransferId }
           }));
