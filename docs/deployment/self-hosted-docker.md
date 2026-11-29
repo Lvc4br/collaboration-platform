@@ -2,7 +2,7 @@
 
 ## Status and security boundary
 
-This is a single-host deployment baseline for the pre-alpha collaboration server. It uses PostgreSQL and persistent Docker volumes. It does not provide TLS termination, reverse-proxy authentication, distributed presence, multi-instance fan-out, backups automation, or production security certification.
+This is a single-host deployment baseline for the pre-alpha collaboration server. It uses PostgreSQL and persistent Docker volumes. It does not provide TLS termination, reverse-proxy authentication, distributed presence, multi-instance fan-out, automated backup scheduling, off-host backup replication, or production security certification.
 
 Do not publish port 4317 directly to the internet. The Compose file binds it to host loopback only.
 
@@ -55,7 +55,7 @@ Backups contain collaboration data and must be protected like source code and cr
 
 `docker compose down -v` removes the database volume and permanently deletes the persisted database unless a separate backup exists.
 
-## Container hardening included
+## Backup and restore\n\nCreate a private custom-format backup (the command refuses to overwrite an existing file):\n\n```bash\nnpm run selfhost:backup\n# Or choose a destination path\nnpm run selfhost:backup -- ./backups/before-upgrade.dump\n```\n\nThe output file is created with owner-only permissions where supported. Copy backups to encrypted off-host storage and define a retention policy; the repository does not schedule backups or encrypt them. A backup contains collaboration data and may include sensitive source code.\n\nTo restore, stop the server first, then run the destructive command with both explicit acknowledgements:\n\n```bash\ndocker compose stop server\nnpm run selfhost:restore -- ./backups/before-upgrade.dump --confirm-replace --server-stopped\ndocker compose start server\ncurl --fail http://127.0.0.1:4317/health\n```\n\nRestore uses PostgreSQL custom-format `pg_restore` in a single transaction and replaces existing database objects. Verify the backup and target before confirming. If restore fails, inspect the database and logs before restarting the application. Test restores periodically in a separate environment.\n\n## Container hardening included
 
 - Server runs as the unprivileged `node` user.
 - Read-only root filesystem with a bounded `/tmp` tmpfs.
@@ -70,7 +70,7 @@ Backups contain collaboration data and must be protected like source code and cr
 - One server instance only; the realtime room/presence model is in-process.
 - No horizontal scaling, distributed pub/sub, or P2P/relay connectivity.
 - No built-in TLS, reverse proxy, SSO, account identity, or organization management.
-- No automated database backup/restore schedule or disaster-recovery service.
+- No automated backup schedule, off-host replication, backup encryption, retention management, or disaster-recovery service.
 - No local agent, shared terminal, debugger, or port-forwarding capability.
 
 This guide is a deployment convenience, not a recommendation to expose the pre-alpha service to untrusted networks.
