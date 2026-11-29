@@ -20,7 +20,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Install workspace dependencies
+        run: npm install
       - name: Validate repository foundation
         run: npm run validate
       - name: Run tests
         run: npm test
+      - name: Validate VS Code extension
+        run: npm run lint:extension && npm run test:extension
