@@ -114,6 +114,12 @@ export class DocumentTransferAssembler {
     return transfer.totalBytes;
   }
 
+  abortDocument(documentId) {
+    for (const [id, transfer] of this.#transfers) {
+      if (transfer.documentId === documentId) this.#drop(id);
+    }
+  }
+
   close() {
     this.#closed = true;
     for (const id of this.#transfers.keys()) this.#drop(id);
