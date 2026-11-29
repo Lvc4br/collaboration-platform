@@ -1,4 +1,5 @@
 import { Pool } from "pg";
+import { readFile } from "node:fs/promises";
 import { createCollaborationServer } from "./index.js";
 import { attachRealtime } from "./realtime.js";
 import {
@@ -38,11 +39,17 @@ async function start() {
   let documentRepository;
 
   if (storageMode === "postgres") {
-    if (!process.env.DATABASE_URL) {
-      throw new Error("DATABASE_URL is required when PostgreSQL persistence is enabled.");
+    const databaseUrl = process.env.DATABASE_URL_FILE
+      ? (await readFile(process.env.DATABASE_URL_FILE, "utf8")).trim()
+      : process.env.DATABASE_URL;
+    if (!databaseUrl) {
+      throw new Error("DATABASE_URL or DATABASE_URL_FILE is required when PostgreSQL persistence is enabled.");
+    }
+    if (!/^postgres(?:ql)?:\\/\\//i.test(databaseUrl)) {
+      throw new Error("PostgreSQL connection URL must use the postgres:// or postgresql:// scheme.");
     }
     pool = new Pool({
-      connectionString: process.env.DATABASE_URL,
+      connectionString: databaseUrl,
       max: poolMax,
       connectionTimeoutMillis: 5_000,
       idleTimeoutMillis: 30_000,
