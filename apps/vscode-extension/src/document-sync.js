@@ -66,6 +66,11 @@ class DocumentSyncManager {
       existing.document = document;
       return existing;
     }
+    const duplicateIdentity = this.entries.get(identity.documentId);
+    if (duplicateIdentity && duplicateIdentity.uriKey !== uriKey) {
+      this.output?.appendLine("Skipped " + identity.path + ": document identifier collides with another open workspace file.");
+      return null;
+    }
 
     const ydoc = new Y.Doc({ guid: identity.documentId });
     const text = ydoc.getText("content");
