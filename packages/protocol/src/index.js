@@ -98,7 +98,12 @@ const payloadValidators = {
         Number.isInteger(p.state.selection.anchorLine) && p.state.selection.anchorLine >= 0 &&
         Number.isInteger(p.state.selection.anchorCharacter) && p.state.selection.anchorCharacter >= 0 &&
         Number.isInteger(p.state.selection.activeLine) && p.state.selection.activeLine >= 0 &&
-        Number.isInteger(p.state.selection.activeCharacter) && p.state.selection.activeCharacter >= 0)),
+        Number.isInteger(p.state.selection.activeCharacter) && p.state.selection.activeCharacter >= 0)) &&
+    (p.state.relative === undefined ||
+      (isRecord(p.state.relative) &&
+        isBase64WithinLimit(p.state.relative.cursor, 256) &&
+        isBase64WithinLimit(p.state.relative.anchor, 256) &&
+        isBase64WithinLimit(p.state.relative.active, 256))),
   "document.awareness.remove": (p) => isDocumentRef(p) && isSafeIdentifier(p.participantId),
   "document.close": isDocumentRef,
   "document.transfer.start": (p) =>
