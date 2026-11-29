@@ -240,6 +240,9 @@ class DocumentSyncManager {
 
     if (this.session.role !== "viewer" && entry.serverStateVector) {
       const missingFromServer = Y.encodeStateAsUpdate(entry.ydoc, entry.serverStateVector);
+      if (missingFromServer.byteLength > MAX_PENDING_BYTES) {
+        this.output?.appendLine("Unsynchronized Yjs state for " + entry.path + " exceeds the 16 MiB transfer limit.");
+      }
       if (missingFromServer.byteLength > 2) {
         entry.pendingUpdates = [missingFromServer];
         entry.pendingBytes = missingFromServer.byteLength;
