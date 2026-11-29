@@ -101,3 +101,53 @@ test("large local editor updates use bounded chunked transfer envelopes", async 
   remote.destroy();
   controller.dispose();
 });
+
+
+test("local edits made before the initial sync are preserved and published afterward", async () => {
+  const { controller, document, sent } = createHarness("pending local edit");
+  controller.setConnected(true);
+  const documentId = sent[0].payload.documentId;
+  document.text = "pending local edit plus typing";
+  controller.onDocumentChanged({ document });
+  const remote = new Y.Doc();
+  remote.getText("content").insert(0, "server text");
+  await controller.handleMessage({
+    type: "document.sync.response",
+    payload: { documentId, updateBase64: Buffer.from(Y.encodeStateAsUpdate(remote)).toString("base64") }
+  });
+  assert.equal(controller.documents.get(documentId).text.toString(), "pending local edit plus typing");
+  assert.ok(sent.some((item) => item.type === "document.update"));
+  remote.destroy();
+  controller.dispose();
+});
+
+test("viewer sessions never publish local editor changes", async () => {
+  const sent = [];
+  const document = {
+    uri: { toString: () => "file:///workspace/read-only.ts" },
+    isClosed: false,
+    text: "read only",
+    getText() { return this.text; },
+    positionAt(offset) { return offset; }
+  };
+  const controller = new DocumentSyncController({
+    vscode: { Range: class {}, WorkspaceEdit: class {}, workspace: { applyEdit: async () => true } },
+    sessionId: "session-123", participantId: "viewer-123", role: "viewer",
+    send: async (type, payload) => { sent.push({ type, payload }); return true; }
+  });
+  controller.open(document);
+  controller.setConnected(true);
+  const documentId = sent[0].payload.documentId;
+  const remote = new Y.Doc();
+  await controller.handleMessage({
+    type: "document.sync.response",
+    payload: { documentId, updateBase64: Buffer.from(Y.encodeStateAsUpdate(remote)).toString("base64") }
+  });
+  const before = sent.length;
+  document.text = "attempted viewer edit";
+  controller.onDocumentChanged({ document });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(sent.length, before);
+  remote.destroy();
+  controller.dispose();
+});
