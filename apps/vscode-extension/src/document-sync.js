@@ -43,6 +43,8 @@ class DocumentSyncManager {
     this.output = output;
     this.entries = new Map();
     this.byUri = new Map();
+    this.participants = new Map();
+    this.decorations = new Map();
     this.disposables = [];
     this.started = false;
   }
@@ -55,6 +57,12 @@ class DocumentSyncManager {
       this.vscode.workspace.onDidCloseTextDocument((document) => this.closeDocument(document)),
       this.vscode.workspace.onDidChangeTextDocument((event) => this.handleLocalChange(event))
     );
+    if (this.vscode.window?.onDidChangeTextEditorSelection) {
+      this.disposables.push(this.vscode.window.onDidChangeTextEditorSelection((event) => this.handleLocalSelection(event)));
+    }
+    if (this.vscode.window?.onDidChangeVisibleTextEditors) {
+      this.disposables.push(this.vscode.window.onDidChangeVisibleTextEditors(() => this.renderAllAwareness()));
+    }
     for (const document of this.vscode.workspace.textDocuments ?? []) this.openDocument(document, true);
   }
 
@@ -67,6 +75,7 @@ class DocumentSyncManager {
         path: entry.path
       }) === true;
     }
+    this.sendAwarenessForVisibleDocuments();
   }
 
   openDocument(document, deferSend = false) {
@@ -102,7 +111,10 @@ class DocumentSyncManager {
       clientSequence: 0,
       serverStateVector: null,
       flushing: false,
-      applyQueue: Promise.resolve()
+      applyQueue: Promise.resolve(),
+      remoteAwareness: new Map(),
+      awarenessTimer: null,
+      pendingAwareness: null
     };
 
     ydoc.on("update", (update, origin) => {
@@ -127,6 +139,8 @@ class DocumentSyncManager {
     const entry = this.byUri.get(document.uri.toString());
     if (!entry) return;
     if (entry.openSent) this.sendMessage("document.close", { documentId: entry.documentId });
+    if (entry.awarenessTimer) clearTimeout(entry.awarenessTimer);
+    this.clearEntryDecorations(entry);
     this.byUri.delete(entry.uriKey);
     this.entries.delete(entry.documentId);
     entry.ydoc.destroy();
@@ -198,6 +212,11 @@ class DocumentSyncManager {
     }
     const entry = this.entries.get(payload.documentId);
     if (!entry) return;
+    if (message.type === "document.awareness") {
+      entry.remoteAwareness.set(message.senderId, payload.state);
+      this.renderAwareness(entry);
+      return;
+    }
     if (message.type === "document.sync.response") {
       entry.initialSyncing = true;
       entry.serverStateVector = Buffer.from(payload.stateVectorBase64, "base64");
