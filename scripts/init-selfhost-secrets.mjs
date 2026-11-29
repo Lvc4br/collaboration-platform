@@ -27,7 +27,9 @@ if (force) {
 const password = randomBytes(32).toString("hex");
 const databaseUrl = `postgres://collaboration:${password}@database:5432/collaboration`;
 await writeFile(passwordPath, password + "\n", { mode: 0o444, flag: force ? "w" : "wx" });
-await writeFile(databaseUrlPath, databaseUrl + "\n", { mode: 0o600, flag: force ? "w" : "wx" });
+await writeFile(databaseUrlPath, databaseUrl + "\n", { mode: 0o444, flag: force ? "w" : "wx" });
+await chmod(passwordPath, 0o444);
+await chmod(databaseUrlPath, 0o444);
 
 process.stdout.write("Generated local Docker Compose secrets in ./secrets/.\n");
 process.stdout.write("Keep these files private; they are excluded from Git and Docker build contexts.\n");
