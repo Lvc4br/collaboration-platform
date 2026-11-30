@@ -118,6 +118,7 @@ process.once("SIGTERM", () => void shutdown("SIGTERM").then(() => process.exit(0
 
 start().catch(async (error) => {
   process.stderr.write("Server startup failed: " + error.message + String.fromCharCode(10));
+  await realtime?.close().catch(() => {});
   await pool?.end().catch(() => {});
   process.exitCode = 1;
 });
