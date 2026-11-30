@@ -406,6 +406,9 @@ export class InMemoryPresenceRepository {
     const leaseMs = validateParticipant(input);
     const key = JSON.stringify([input.gatewayId, input.connectionId]);
     if (this.#leases.has(key)) throw new Error("Presence connection lease already exists.");
+    const latestPresenceUpdate = Math.max(0, ...[...this.#leases.values()]
+      .filter((item) => item.sessionId === input.sessionId && item.participantId === input.participantId)
+      .map((item) => item.presenceStateUpdatedAt ?? 0));
     this.#leases.set(key, {
       gatewayId: input.gatewayId,
       connectionId: input.connectionId,
@@ -414,7 +417,7 @@ export class InMemoryPresenceRepository {
       displayName: input.displayName.trim(),
       role: input.role,
       presenceState: { state: "active" },
-      presenceStateUpdatedAt: Date.now(),
+      presenceStateUpdatedAt: Math.max(Date.now(), latestPresenceUpdate + 1),
       expiresAt: Date.now() + leaseMs
     });
     this.#publish({ sessionId: input.sessionId, participantId: input.participantId });
