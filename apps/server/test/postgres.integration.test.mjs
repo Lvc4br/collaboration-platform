@@ -153,7 +153,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     assert.deepEqual(cascadeNotification, { sessionId, participantId });
     assert.deepEqual(awarenessCascadeNotification, {
       type: "awareness", sessionId, participantId,
-      documentId: awarenessDocumentId, gatewayId: cascadeGateway
+      documentId: awarenessDocumentId, gatewayId: cascadeGateway, operation: "delete"
     });
     assert.deepEqual(await presence.listActive({ sessionId }), []);
     assert.deepEqual(await presence.listAwareness({ sessionId, documentId: awarenessDocumentId }), []);
