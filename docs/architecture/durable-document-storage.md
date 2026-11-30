@@ -55,7 +55,7 @@ The server composition root now supports two explicit modes:
 - Local development: `COLLABORATION_STORAGE=memory` (default outside production).
 - Durable deployment: `COLLABORATION_STORAGE=postgres` with `DATABASE_URL`.
 
-Production automatically selects PostgreSQL and refuses to start with in-memory persistence. The server creates one node-postgres pool and injects that same pool into both `PostgresSessionRepository` and `PostgresDocumentRepository`; this is required because document rows reference sessions in the same database. Startup checks connectivity and runs pending SQL migrations before opening the HTTP listener. A configured PostgreSQL startup fails closed if the URL, database, or migrations are unavailable.
+Production automatically selects PostgreSQL and refuses to start with in-memory persistence. The server creates one node-postgres pool and injects it into the session, document, and presence repositories. Two dedicated LISTEN clients are held for document and presence events, so DATABASE_POOL_MAX must be at least 3. Startup checks connectivity and runs pending SQL migrations before opening the HTTP listener. A configured PostgreSQL startup fails closed if the URL, database, or migrations are unavailable.
 
 Example environment:
 
