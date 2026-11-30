@@ -392,7 +392,7 @@ export function attachRealtime(server, {
             type: "document.update",
             sessionId: event.sessionId,
             senderId: "server",
-            payload: { documentId: event.documentId, updateBase64: encode(update) }
+            payload: { documentId: event.documentId, updateBase64: encode(update), clientSequence: latestSequence }
           }));
         }
       }
