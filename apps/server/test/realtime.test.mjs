@@ -125,11 +125,12 @@ test("realtime shutdown closes pending websocket authorization handshakes", { ti
     client.once("open", () => { opened = true; });
     await lookupEntered;
 
-    const closed = once(client, "close");
+    const handshakeAborted = new Promise((resolve) => client.once("error", resolve));
     env.realtime.close();
     releaseLookup();
-    await closed;
+    const error = await handshakeAborted;
     await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(error.code, "ECONNRESET");
     assert.equal(opened, false, "a pending handshake must not complete after shutdown");
     assert.equal(client.readyState, WebSocket.CLOSED);
   } finally {
