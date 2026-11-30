@@ -263,7 +263,13 @@ export class PostgresPresenceRepository {
         if (channel === "collaboration_awareness_events") {
           if (typeof event?.documentId !== "string" || !DOCUMENT_ID.test(event.documentId) ||
               typeof event?.gatewayId !== "string" || !UUID.test(event.gatewayId)) return;
-          return listener({ ...event, type: "awareness" });
+          return listener({
+            type: "awareness",
+            sessionId: event.sessionId,
+            documentId: event.documentId,
+            participantId: event.participantId,
+            gatewayId: event.gatewayId
+          });
         }
       }
     });
