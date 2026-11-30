@@ -3,7 +3,7 @@ import { WebSocketServer, WebSocket } from "ws";
 import { createEnvelope, validateEnvelope } from "../../../packages/protocol/src/index.js";
 import { DocumentTransferAssembler } from "../../../packages/protocol/src/document-transfer.js";
 import { createSharedDocument } from "../../../packages/documents/src/index.js";
-import { InMemoryDocumentRepository } from "../../../packages/persistence/src/index.js";
+import { InMemoryDocumentRepository, InMemoryPresenceRepository } from "../../../packages/persistence/src/index.js";
 
 const MAX_MESSAGE_BYTES = 96 * 1024;
 const MAX_DOCUMENTS_PER_SESSION = 64;
@@ -103,6 +103,9 @@ function decode(value) {
 export function attachRealtime(server, {
   repository,
   documentRepository = new InMemoryDocumentRepository(),
+  presenceRepository = new InMemoryPresenceRepository(),
+  gatewayId = randomUUID(),
+  presenceLeaseMs = 90_000,
   eventRateLimits = {},
   maxConnectionsPerSession = 32,
   maxTotalConnections = 500,
@@ -140,6 +143,17 @@ export function attachRealtime(server, {
       throw new TypeError(`A document repository with ${method} is required.`);
     }
   }
+  for (const method of ["joinPresence", "leavePresence", "heartbeat", "listActive", "expireLeases", "removeGateway"]) {
+    if (typeof presenceRepository?.[method] !== "function") {
+      throw new TypeError(`A presence repository with ${method} is required.`);
+    }
+  }
+  if (typeof gatewayId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(gatewayId)) {
+    throw new TypeError("gatewayId must be a valid UUID.");
+  }
+  if (!Number.isSafeInteger(presenceLeaseMs) || presenceLeaseMs < 10_000 || presenceLeaseMs > 600_000) {
+    throw new RangeError("presenceLeaseMs must be between 10000 and 600000 milliseconds.");
+  }
 
   const configuredEventRateLimits = { ...DEFAULT_EVENT_RATE_LIMITS, ...eventRateLimits };
   for (const [type, limit] of Object.entries(configuredEventRateLimits)) {
@@ -155,11 +169,13 @@ export function attachRealtime(server, {
     clientTracking: true
   });
   const rooms = new Map();
-  const participantConnections = new Map();
+  const knownPresenceBySession = new Map();
+  const pendingSessionConnections = new Map();
   const documents = new Map();
   const documentLoads = new Map();
   let isClosing = false;
   let documentEventsHealthy = typeof documentRepository.subscribe !== "function";
+  let presenceEventsHealthy = typeof presenceRepository.subscribe !== "function";
   let closePromise;
 
   const documentKey = (sessionId, documentId) => JSON.stringify([sessionId, documentId]);
@@ -176,29 +192,59 @@ export function attachRealtime(server, {
     }
   }
 
-  function addPresence(sessionId, participant) {
-    let participants = participantConnections.get(sessionId);
-    if (!participants) participantConnections.set(sessionId, participants = new Map());
-    const current = participants.get(participant.id);
-    participants.set(participant.id, {
-      displayName: participant.displayName,
-      role: participant.role,
-      connections: (current?.connections ?? 0) + 1
-    });
-    return !current;
+  function applyPresenceSnapshot(sessionId, online, except) {
+    const room = rooms.get(sessionId);
+    if (!room || room.size === 0) {
+      knownPresenceBySession.delete(sessionId);
+      return;
+    }
+    let known = knownPresenceBySession.get(sessionId);
+    if (!known) {
+      known = new Map(online.map((item) => [item.participantId, item]));
+      knownPresenceBySession.set(sessionId, known);
+      return;
+    }
+    const active = new Map(online.map((item) => [item.participantId, item]));
+    for (const [participantId, participant] of active) {
+      if (!known.has(participantId)) {
+        broadcast(sessionId, createEnvelope({
+          type: "session.join", sessionId, senderId: participantId,
+          payload: { participantId, displayName: participant.displayName }
+        }), except);
+      }
+      known.set(participantId, participant);
+    }
+    for (const [participantId] of known) {
+      if (active.has(participantId)) continue;
+      known.delete(participantId);
+      broadcast(sessionId, createEnvelope({
+        type: "session.leave", sessionId, senderId: participantId,
+        payload: { reason: "disconnected" }
+      }), except);
+    }
   }
 
-  function removePresence(sessionId, participantId) {
-    const participants = participantConnections.get(sessionId);
-    const current = participants?.get(participantId);
-    if (!current) return false;
-    if (current.connections > 1) {
-      participants.set(participantId, { ...current, connections: current.connections - 1 });
-      return false;
+  async function syncPresence(sessionId) {
+    const room = rooms.get(sessionId);
+    if (!room || room.size === 0) {
+      knownPresenceBySession.delete(sessionId);
+      return;
     }
-    participants.delete(participantId);
-    if (participants.size === 0) participantConnections.delete(sessionId);
-    return true;
+    const online = await presenceRepository.listActive({ sessionId });
+    applyPresenceSnapshot(sessionId, online);
+  }
+
+  async function handlePresenceEvent(event) {
+    if (isClosing || !presenceEventsHealthy) return;
+    await syncPresence(event.sessionId);
+  }
+
+  function closeRealtimeClientsForEventLoss() {
+    for (const socket of wss.clients) socket.terminate();
+    for (const entry of documents.values()) entry.shared.destroy();
+    documents.clear();
+    documentLoads.clear();
+    knownPresenceBySession.clear();
   }
 
   async function getDocument(sessionId, documentId, create = false) {
