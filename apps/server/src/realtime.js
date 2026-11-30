@@ -720,7 +720,12 @@ export function attachRealtime(server, {
 
     if (type === "document.close") {
       entry.subscribers.delete(socket);
-      await removeDocumentAwareness(entry, socket.sessionId, documentId, socket.presenceConnectionId);
+      try {
+        await removeDocumentAwareness(entry, socket.sessionId, documentId, socket.presenceConnectionId);
+      } catch (error) {
+        closeRealtimeClientsForEventLoss();
+        throw error;
+      }
       socket.transferAssembler.abortDocument(documentId);
       socket.documentIds.delete(documentId);
     }
