@@ -17,7 +17,7 @@ async function setup({
   maxConnectionsPerSession
 } = {}) {
   const server = createCollaborationServer({ repository });
-  const realtime = attachRealtime(server, { repository, documentRepository, eventRateLimits, ...(maxConnectionsPerSession === undefined ? {} : { maxConnectionsPerSession }), ...(maxTotalConnections === undefined ? {} : { maxTotalConnections }) });
+  const realtime = attachRealtime(server, { repository, documentRepository, eventRateLimits, ...(maxConnectionsPerSession === undefined ? {} : { maxConnectionsPerSession }), ...(maxTotalConnections === undefined ? {} : { maxTotalConnections }), ...(maxTotalConnections === undefined ? {} : { maxTotalConnections }) });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
