@@ -70,7 +70,7 @@ async function start() {
     });
     await pool.query("SELECT 1");
     await runMigrations(pool);
-    // Both repositories share the same pool and database because document rows reference sessions.
+    // Session, document, and presence repositories share one database and pool.
     repository = new PostgresSessionRepository(pool);
     documentRepository = new PostgresDocumentRepository(pool);
     presenceRepository = new PostgresPresenceRepository(pool);
