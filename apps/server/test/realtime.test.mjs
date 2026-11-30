@@ -1161,7 +1161,7 @@ test("document awareness is synchronized and snapshotted across gateways", { tim
     await guestOneSnapshot;
     assert.equal((await ownerJoin).type, "session.join");
 
-    const documentId = "src/awareness.ts";
+    const documentId = "src-awareness.ts";
     const ownerDocumentSync = nextMessage(owner, "owner document sync");
     sendEnvelope(owner, "document.open", { documentId }, host.sessionId, host.participantId);
     assert.equal((await ownerDocumentSync).type, "document.sync.response");
