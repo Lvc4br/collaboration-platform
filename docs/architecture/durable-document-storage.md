@@ -88,6 +88,6 @@ The gateway automatically creates snapshots after 500 journal entries or 1 MiB o
 - Snapshot compaction bounds journal replay and retained update rows; snapshot and sync responses are still subject to transport-size limits.
 - CI now provisions PostgreSQL 16 and exercises migrations, journal replay, idempotency conflicts, and session-delete cascades when the integration database URL is present.
 - PostgreSQL snapshot/compaction tests are wired into the PostgreSQL 16 CI service but have not yet been observed passing on this stacked branch.
-- Multi-instance fan-out is not implemented. Optimistic sequence checks reject stale cross-instance writers, but clients must reconnect/reload to synchronize after such a rejection.
+- Multi-instance fan-out is not implemented. Optimistic sequence checks reject stale cross-instance writers with the explicit `DOCUMENT_STALE` protocol error; the VS Code adapter instructs users to preserve their editor buffer, reopen the collaboration document, synchronize, and review/retry local edits. Automatic conflict-free cross-instance fan-out and edit replay remain future work.
 - Active permission changes are not yet propagated to already-connected sockets.
 - Filesystem writes, workspace path authorization, and editor-specific file lifecycle remain outside this milestone.
