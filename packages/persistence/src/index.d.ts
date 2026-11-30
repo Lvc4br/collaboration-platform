@@ -56,15 +56,37 @@ export interface ActivePresenceParticipant {
   state: "active";
 }
 
+export interface DocumentAwarenessLeaseInput {
+  gatewayId: string;
+  connectionId: string;
+  sessionId: string;
+  participantId: string;
+  documentId: string;
+  state: Record<string, unknown>;
+}
+
+export interface ActiveDocumentAwareness {
+  participantId: string;
+  state: Record<string, unknown>;
+  updatedAt: Date | number;
+}
+
+export type PresenceEvent =
+  | { sessionId: string; participantId: string }
+  | { type: "awareness"; sessionId: string; documentId: string; participantId: string; gatewayId: string };
+
 export interface PresenceRepository {
   joinPresence(input: PresenceLeaseInput): Promise<{ joined: true; connectionId: string }>;
   leavePresence(input: { gatewayId: string; connectionId: string }): Promise<{ removed: boolean; sessionId?: string; participantId?: string }>;
   heartbeat(input: { gatewayId: string; connectionIds: string[]; leaseMs?: number }): Promise<string[]>;
   listActive(input: { sessionId: string }): Promise<ActivePresenceParticipant[]>;
+  setAwareness(input: DocumentAwarenessLeaseInput): Promise<boolean>;
+  removeAwareness(input: { gatewayId: string; connectionId: string; documentId: string }): Promise<boolean>;
+  listAwareness(input: { sessionId: string; documentId: string }): Promise<ActiveDocumentAwareness[]>;
   expireLeases(): Promise<number>;
   removeGateway(input: { gatewayId: string }): Promise<number>;
   subscribe?(
-    listener: (event: { sessionId: string; participantId: string }) => void | Promise<void>,
+    listener: (event: PresenceEvent) => void | Promise<void>,
     options?: {
       onDisconnect?: (error?: Error) => void | Promise<void>;
       onReconnect?: () => void | Promise<void>;
