@@ -73,7 +73,7 @@ export interface ActiveDocumentAwareness {
 
 export type PresenceEvent =
   | { sessionId: string; participantId: string }
-  | { type: "awareness"; sessionId: string; documentId: string; participantId: string; gatewayId: string };
+  | { type: "awareness"; sessionId: string; documentId: string; participantId: string; gatewayId: string; operation: "set" | "delete" };
 
 export interface PresenceRepository {
   joinPresence(input: PresenceLeaseInput): Promise<{ joined: true; connectionId: string }>;
