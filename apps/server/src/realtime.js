@@ -818,8 +818,12 @@ export function attachRealtime(server, {
       catch { socket.close(1007, "Invalid JSON message."); return; }
 
       if (!message || message.sessionId !== identity.sessionId ||
-          message.senderId !== identity.participantId || !validateEnvelope(message).valid) {
+          !validateEnvelope(message).valid) {
         socket.close(1008, "Unsupported or invalid realtime message.");
+        return;
+      }
+      if (message.type === "document.update" && message.payload.serverSequence !== undefined) {
+        socket.close(1008, "Clients cannot submit server-sequenced document updates.");
         return;
       }
 
