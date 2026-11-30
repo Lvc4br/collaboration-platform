@@ -159,6 +159,8 @@ export function attachRealtime(server, {
   const documents = new Map();
   const documentLoads = new Map();
   let isClosing = false;
+  let documentEventsHealthy = typeof documentRepository.subscribe !== "function";
+  let closePromise;
 
   const documentKey = (sessionId, documentId) => JSON.stringify([sessionId, documentId]);
 
@@ -745,7 +747,7 @@ export function attachRealtime(server, {
   }
 
   server.on("upgrade", async (request, socket, head) => {
-    if (isClosing) {
+    if (isClosing || !documentEventsHealthy) {
       socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
       socket.destroy();
       return;
@@ -833,24 +835,45 @@ export function attachRealtime(server, {
 
   let unsubscribeDocumentEvents;
   const ready = typeof documentRepository.subscribe === "function"
-    ? documentRepository.subscribe(handleCommittedDocumentEvent).then((unsubscribe) => {
+    ? documentRepository.subscribe(handleCommittedDocumentEvent, {
+      onDisconnect: () => {
+        documentEventsHealthy = false;
+        // A gateway that may have missed committed notifications must stop
+        // serving cached replicas. Existing clients reconnect after recovery.
+        for (const socket of wss.clients) socket.terminate();
+        for (const entry of documents.values()) entry.shared.destroy();
+        documents.clear();
+        documentLoads.clear();
+      },
+      onReconnect: () => {
+        // All sockets and cached replicas were discarded on disconnect;
+        // subsequent clients will restore state from PostgreSQL.
+        if (!isClosing) documentEventsHealthy = true;
+      }
+    }).then((unsubscribe) => {
       unsubscribeDocumentEvents = unsubscribe;
+      documentEventsHealthy = true;
     })
     : Promise.resolve();
 
   return {
     ready,
     close() {
-      if (isClosing) return;
+      if (closePromise) return closePromise;
       isClosing = true;
-      void Promise.resolve(unsubscribeDocumentEvents?.()).catch(() => {});
-      clearInterval(heartbeat);
-      for (const socket of pendingUpgradeSockets) socket.destroy();
-      pendingUpgradeSockets.clear();
-      for (const entry of documents.values()) entry.shared.destroy();
-      documents.clear();
-      for (const socket of wss.clients) socket.terminate();
-      wss.close();
+      documentEventsHealthy = false;
+      closePromise = (async () => {
+        clearInterval(heartbeat);
+        for (const socket of pendingUpgradeSockets) socket.destroy();
+        pendingUpgradeSockets.clear();
+        for (const socket of wss.clients) socket.terminate();
+        try { await unsubscribeDocumentEvents?.(); } catch { /* shutdown continues */ }
+        for (const entry of documents.values()) entry.shared.destroy();
+        documents.clear();
+        documentLoads.clear();
+        wss.close();
+      })();
+      return closePromise;
     }
   };
 }
