@@ -1128,3 +1128,64 @@ test("realtime startup releases a healthy document listener when presence listen
   await realtime.close();
   assert.equal(documentListenerReleased, true);
 });
+
+
+test("document awareness updates and removals synchronize across realtime gateways", { timeout: 15000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const documentRepository = new InMemoryDocumentRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  const gatewayA = await setup({ repository, documentRepository, presenceRepository });
+  const gatewayB = await setup({ repository, documentRepository, presenceRepository });
+
+  try {
+    const host = await createSession(gatewayA.baseUrl);
+    const owner = connect(gatewayA.wsUrl, host.accessToken);
+    const ownerQueue = createMessageQueue(owner);
+    await once(owner, "open");
+    assert.equal((await ownerQueue.next("session.snapshot")).type, "session.snapshot");
+
+    const join = await fetch(`${gatewayA.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Remote editor", inviteToken: host.inviteToken })
+    });
+    assert.equal(join.status, 201);
+    const guest = await join.json();
+
+    const remote = connect(gatewayB.wsUrl, guest.accessToken);
+    const remoteQueue = createMessageQueue(remote);
+    await once(remote, "open");
+    assert.equal((await remoteQueue.next("session.snapshot")).type, "session.snapshot");
+
+    sendEnvelope(owner, "document.open", { documentId: "shared-editor.ts" }, host.sessionId);
+    assert.equal((await ownerQueue.next("document.sync.response")).type, "document.sync.response");
+    sendEnvelope(remote, "document.open", { documentId: "shared-editor.ts" }, host.sessionId);
+    assert.equal((await remoteQueue.next("document.sync.response")).type, "document.sync.response");
+
+    const firstState = { cursor: { line: 4, character: 9 }, selection: null };
+    sendEnvelope(owner, "document.awareness", {
+      documentId: "shared-editor.ts", state: firstState
+    }, host.sessionId);
+    const firstUpdate = await remoteQueue.next("document.awareness");
+    assert.equal(firstUpdate.senderId, host.participantId);
+    assert.deepEqual(firstUpdate.payload.state, firstState);
+
+    const secondState = { cursor: { line: 8, character: 2 }, selection: { anchor: 1, head: 3 } };
+    sendEnvelope(owner, "document.awareness", {
+      documentId: "shared-editor.ts", state: secondState
+    }, host.sessionId);
+    const secondUpdate = await remoteQueue.next("document.awareness");
+    assert.deepEqual(secondUpdate.payload.state, secondState);
+
+    sendEnvelope(owner, "document.close", { documentId: "shared-editor.ts" }, host.sessionId);
+    const removed = await remoteQueue.next("document.awareness.remove");
+    assert.equal(removed.payload.documentId, "shared-editor.ts");
+    assert.equal(removed.payload.participantId, host.participantId);
+
+    owner.close();
+    remote.close();
+  } finally {
+    await gatewayB.close();
+    await gatewayA.close();
+  }
+});
