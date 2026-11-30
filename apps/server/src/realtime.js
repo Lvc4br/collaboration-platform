@@ -887,20 +887,32 @@ export function attachRealtime(server, {
     });
 
     socket.on("close", () => {
-      closeSocketDocuments(socket);
+      const documentIds = [...(socket.documentIds ?? [])];
       const currentRoom = rooms.get(identity.sessionId);
       currentRoom?.delete(socket);
       if (currentRoom?.size === 0) {
         rooms.delete(identity.sessionId);
         knownPresenceBySession.delete(identity.sessionId);
       }
-      if (socket.presenceConnectionId) {
-        void presenceRepository.leavePresence({
-          gatewayId, connectionId: socket.presenceConnectionId
-        }).catch(() => {
-          // Expiring leases recover presence if the database is unavailable during close.
-        });
-      }
+      void (async () => {
+        try { await closeSocketDocuments(socket); } catch { /* parent lease cleanup is the fallback */ }
+        if (socket.presenceConnectionId) {
+          try {
+            await presenceRepository.leavePresence({
+              gatewayId, connectionId: socket.presenceConnectionId
+            });
+          } catch {
+            // The exact lease is no longer heartbeated and expires if storage is unavailable.
+          }
+        }
+        for (const documentId of documentIds) {
+          const entry = documents.get(documentKey(identity.sessionId, documentId));
+          if (!entry) continue;
+          await enqueueAwareness(entry, () =>
+            refreshDocumentAwareness(entry, identity.sessionId, documentId, socket.participantId)
+          );
+        }
+      })().catch(() => closeRealtimeClientsForEventLoss());
     });
   }
 
