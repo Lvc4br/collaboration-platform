@@ -113,12 +113,15 @@ export class PostgresPresenceRepository {
   async listActive({ sessionId }) {
     validateUuid(sessionId, "sessionId");
     const result = await this.pool.query(
-      `SELECT participant_id, MAX(display_name) AS display_name,
-              MAX(role) AS role, COUNT(*)::int AS connections
-       FROM collaboration_presence_leases
-       WHERE session_id = $1 AND lease_expires_at > NOW()
-       GROUP BY participant_id
-       ORDER BY participant_id ASC`,
+      `SELECT leases.participant_id, participant.display_name,
+              participant.role, COUNT(*)::int AS connections
+       FROM collaboration_presence_leases AS leases
+       JOIN session_participants AS participant
+         ON participant.session_id = leases.session_id
+        AND participant.id = leases.participant_id
+       WHERE leases.session_id = $1 AND leases.lease_expires_at > NOW()
+       GROUP BY leases.participant_id, participant.display_name, participant.role
+       ORDER BY leases.participant_id ASC`,
       [sessionId]
     );
     return result.rows.map((row) => ({
