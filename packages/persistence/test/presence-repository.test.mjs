@@ -9,6 +9,7 @@ const sessionId = "33333333-3333-4333-8333-333333333333";
 const participantId = "44444444-4444-4444-8444-444444444444";
 const connectionA = "55555555-5555-4555-8555-555555555555";
 const connectionB = "66666666-6666-4666-8666-666666666666";
+const connectionC = "77777777-7777-4777-8777-777777777777";
 
 function lease(overrides = {}) {
   return {
@@ -312,7 +313,7 @@ test("presence lease expiry processes bounded batches", async () => {
     const repository = new InMemoryPresenceRepository();
     await repository.joinPresence(lease({ connectionId: connectionA, leaseMs: 10_000 }));
     await repository.joinPresence(lease({ gatewayId: gatewayB, connectionId: connectionB, leaseMs: 10_000 }));
-    await repository.joinPresence(lease({ gatewayId: gatewayC, connectionId: connectionC, leaseMs: 10_000 }));
+    await repository.joinPresence(lease({ connectionId: connectionC, leaseMs: 10_000 }));
     now += 11_000;
     assert.equal(await repository.expireLeases({ limit: 1 }), 1);
     assert.equal(await repository.expireLeases({ limit: 1 }), 1);
