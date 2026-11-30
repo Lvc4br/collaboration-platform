@@ -963,7 +963,7 @@ export function attachRealtime(server, {
       }
     }).then((unsubscribe) => {
       unsubscribeDocumentEvents = unsubscribe;
-      documentEventsHealthy = true;
+      if (!isClosing) documentEventsHealthy = true;
     })
     : Promise.resolve();
   const presenceSubscription = typeof presenceRepository.subscribe === "function"
@@ -978,7 +978,7 @@ export function attachRealtime(server, {
       }
     }).then((unsubscribe) => {
       unsubscribePresenceEvents = unsubscribe;
-      presenceEventsHealthy = true;
+      if (!isClosing) presenceEventsHealthy = true;
     })
     : Promise.resolve();
 
@@ -1014,6 +1014,9 @@ export function attachRealtime(server, {
       documentEventsHealthy = false;
       presenceEventsHealthy = false;
       closePromise = (async () => {
+        await ready.catch(() => {});
+        documentEventsHealthy = false;
+        presenceEventsHealthy = false;
         clearInterval(heartbeat);
         clearInterval(presenceHeartbeat);
         for (const socket of pendingUpgradeSockets) socket.destroy();
