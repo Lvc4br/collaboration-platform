@@ -166,8 +166,40 @@ export class PostgresDocumentRepository {
          VALUES ($1, $2, $3, $4, 'sha256', $5)`,
         [sessionId, documentId, updateId, hashUpdate(update), sequence]
       );
+      await client.query(
+        "SELECT pg_notify('collaboration_document_events', $1)",
+        [JSON.stringify({ sessionId, documentId, sequence })]
+      );
       return { stored: true, duplicate: false, sequence };
     });
+  }
+
+  async subscribe(listener) {
+    if (typeof listener !== "function") throw new TypeError("A document event listener is required.");
+    const client = await this.pool.connect();
+    let closed = false;
+    const onNotification = (message) => {
+      if (message.channel !== "collaboration_document_events") return;
+      let event;
+      try { event = JSON.parse(message.payload); } catch { return; }
+      if (typeof event?.sessionId !== "string" || typeof event?.documentId !== "string" ||
+          !Number.isSafeInteger(event?.sequence) || event.sequence < 0) return;
+      try { Promise.resolve(listener(event)).catch(() => {}); } catch { /* isolate subscribers */ }
+    };
+    client.on("notification", onNotification);
+    try {
+      await client.query("LISTEN collaboration_document_events");
+    } catch (error) {
+      client.off("notification", onNotification);
+      client.release();
+      throw error;
+    }
+    return async () => {
+      if (closed) return;
+      closed = true;
+      client.off("notification", onNotification);
+      try { await client.query("UNLISTEN collaboration_document_events"); } finally { client.release(); }
+    };
   }
 
   async getUpdates({ sessionId, documentId }) {
@@ -273,6 +305,10 @@ export class PostgresDocumentRepository {
           (session_id, document_id, update_id, payload_hash, hash_algorithm, sequence)
          VALUES ($1, $2, $3, $4, 'sha256', $5)`,
         [sessionId, documentId, transferId, hashUpdate(update), expectedSequence]
+      );
+      await client.query(
+        "SELECT pg_notify('collaboration_document_events', $1)",
+        [JSON.stringify({ sessionId, documentId, sequence: expectedSequence })]
       );
       return { stored: true, duplicate: false, sequence: expectedSequence };
     });

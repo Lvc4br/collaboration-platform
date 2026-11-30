@@ -1,4 +1,5 @@
 import test from "node:test";
+import { EventEmitter } from "node:events";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { InMemoryDocumentRepository, PostgresDocumentRepository } from "../src/document-repository.js";
@@ -194,4 +195,51 @@ test("in-memory transferred snapshots are atomic, stale-safe, and idempotent", a
   assert.deepEqual(await repository.storeSnapshot({ sessionId: "session-a", documentId: "large-doc", transferId, update: new Uint8Array([4, 5]), snapshot, expectedSequence: initial.sequence }), { stored: false, duplicate: true, sequence: initial.sequence });
   await assert.rejects(repository.storeSnapshot({ sessionId: "session-a", documentId: "large-doc", transferId: "123e4567-e89b-42d3-a456-426614174001", update: new Uint8Array([6]), snapshot: new Uint8Array([1]), expectedSequence: 0 }), /replica is stale/);
   await assert.rejects(repository.storeSnapshot({ sessionId: "session-a", documentId: "large-doc", transferId, update: new Uint8Array([4, 6]), snapshot: new Uint8Array([1]), expectedSequence: initial.sequence }), /different payload/);
+});
+
+
+test("Postgres document event subscription validates notifications and releases its listener", async () => {
+  const calls = [];
+  const client = new EventEmitter();
+  client.query = async (sql) => { calls.push(sql); return { rows: [] }; };
+  client.release = () => calls.push("RELEASE");
+  const repository = new PostgresDocumentRepository({
+    async connect() { return client; }
+  });
+  const events = [];
+  const unsubscribe = await repository.subscribe((event) => events.push(event));
+  assert.ok(calls.includes("LISTEN collaboration_document_events"));
+
+  client.emit("notification", {
+    channel: "collaboration_document_events",
+    payload: JSON.stringify({ sessionId: "session-a", documentId: "src-main", sequence: 7 })
+  });
+  client.emit("notification", {
+    channel: "unrelated_channel",
+    payload: JSON.stringify({ sessionId: "session-a", documentId: "src-main", sequence: 8 })
+  });
+  client.emit("notification", {
+    channel: "collaboration_document_events",
+    payload: "not-json"
+  });
+  assert.deepEqual(events, [{ sessionId: "session-a", documentId: "src-main", sequence: 7 }]);
+
+  await unsubscribe();
+  assert.ok(calls.includes("UNLISTEN collaboration_document_events"));
+  assert.equal(calls.at(-1), "RELEASE");
+  await unsubscribe();
+  assert.equal(calls.filter((item) => item === "RELEASE").length, 1);
+});
+
+test("Postgres document event subscription releases its connection when LISTEN fails", async () => {
+  let released = false;
+  const client = new EventEmitter();
+  client.query = async () => { throw new Error("listener unavailable"); };
+  client.release = () => { released = true; };
+  const repository = new PostgresDocumentRepository({
+    async connect() { return client; }
+  });
+  await assert.rejects(repository.subscribe(() => {}), /listener unavailable/);
+  assert.equal(released, true);
+  assert.equal(client.listenerCount("notification"), 0);
 });

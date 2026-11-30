@@ -258,6 +258,59 @@ export function attachRealtime(server, {
     return loading;
   }
 
+  async function handleCommittedDocumentEvent(event) {
+    const entry = documents.get(documentKey(event.sessionId, event.documentId));
+    if (!entry || event.sequence < entry.lastSequence || isClosing) return;
+    entry.writeQueue = entry.writeQueue.then(async () => {
+      if (isClosing || event.sequence < entry.lastSequence) return;
+      const stateVector = entry.shared.encodeStateVector();
+      const snapshot = await documentRepository.getDocumentSnapshot({
+        sessionId: event.sessionId, documentId: event.documentId
+      });
+      if (snapshot?.snapshot) entry.shared.applySnapshot(snapshot.snapshot);
+      const updates = await documentRepository.getUpdates({
+        sessionId: event.sessionId, documentId: event.documentId
+      });
+      for (const record of updates) entry.shared.applyUpdate(record.update);
+      const latestSequence = updates.at(-1)?.sequence ?? snapshot?.sequence ?? 0;
+      if (latestSequence < event.sequence) {
+        throw new Error("Committed document event is ahead of the durable journal.");
+      }
+      const update = entry.shared.encodeUpdateSince(stateVector);
+      entry.lastSequence = Math.max(entry.lastSequence, latestSequence);
+      if (update.byteLength > 0) {
+        const vector = entry.shared.encodeStateVector();
+        if (update.byteLength > 16 * 1024 * 1024 || vector.byteLength > 64 * 1024) {
+          throw new RangeError("Distributed document update exceeds synchronization limits.");
+        }
+        if (update.byteLength > 64 * 1024) {
+          for (const peer of [...entry.subscribers]) {
+            if (peer.readyState === WebSocket.OPEN) {
+              await sendChunkedTransfer(peer, {
+                sessionId: event.sessionId, senderId: "server", documentId: event.documentId,
+                bytes: update, syncStateVectorBase64: encode(vector)
+              });
+            }
+          }
+        } else {
+          broadcastDocument(entry, createEnvelope({
+            type: "document.update",
+            sessionId: event.sessionId,
+            senderId: "server",
+            payload: { documentId: event.documentId, updateBase64: encode(update) }
+          }));
+        }
+      }
+    }).catch(() => {
+      // A replica that cannot apply a committed event must not continue serving
+      // potentially divergent state. Clients reconnect and reload from storage.
+      for (const peer of entry.subscribers) {
+        if (peer.readyState === WebSocket.OPEN) peer.close(1011, "Document replica synchronization failed.");
+      }
+    });
+    await entry.writeQueue;
+  }
+
   function removeDocumentAwareness(entry, sessionId, documentId, participantId) {
     const stillSubscribed = [...entry.subscribers].some(
       (peer) => peer.participantId === participantId && peer.readyState === WebSocket.OPEN
@@ -780,10 +833,19 @@ export function attachRealtime(server, {
     }).finally(() => { heartbeatRunning = false; });
   }, HEARTBEAT_INTERVAL_MS);
 
+  let unsubscribeDocumentEvents;
+  const ready = typeof documentRepository.subscribe === "function"
+    ? documentRepository.subscribe(handleCommittedDocumentEvent).then((unsubscribe) => {
+      unsubscribeDocumentEvents = unsubscribe;
+    })
+    : Promise.resolve();
+
   return {
+    ready,
     close() {
       if (isClosing) return;
       isClosing = true;
+      void Promise.resolve(unsubscribeDocumentEvents?.()).catch(() => {});
       clearInterval(heartbeat);
       for (const socket of pendingUpgradeSockets) socket.destroy();
       pendingUpgradeSockets.clear();
