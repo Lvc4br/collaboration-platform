@@ -47,13 +47,12 @@ test("in-memory presence heartbeat refreshes only unexpired leases and expiry re
   Date.now = () => now;
   try {
     await repository.joinPresence(lease({ leaseMs: 10_000 }));
-    await repository.joinPresence(lease({ connectionId: connectionB, leaseMs: 10_000 }));
-    assert.deepEqual(await repository.heartbeat({ gatewayId: gatewayA, connectionIds: [connectionA], leaseMs: 20_000 }), [connectionA]);
+    assert.equal(await repository.heartbeat({ gatewayId: gatewayA, leaseMs: 20_000 }), 1);
     now += 15_000;
-    assert.deepEqual(await repository.heartbeat({ gatewayId: gatewayA, connectionIds: [connectionA], leaseMs: 20_000 }), [connectionA]);
+    assert.equal(await repository.heartbeat({ gatewayId: gatewayA, leaseMs: 20_000 }), 1);
     now += 21_000;
-    assert.deepEqual(await repository.heartbeat({ gatewayId: gatewayA, connectionIds: [connectionA], leaseMs: 20_000 }), []);
-    assert.equal(await repository.expireLeases(), 2);
+    assert.equal(await repository.heartbeat({ gatewayId: gatewayA, leaseMs: 20_000 }), 0);
+    assert.equal(await repository.expireLeases(), 1);
     assert.deepEqual(await repository.listActive({ sessionId }), []);
   } finally {
     Date.now = originalNow;
@@ -76,12 +75,11 @@ test("Postgres presence repository writes lease changes and publishes transactio
           sql.includes("RETURNING session_id, participant_id")) {
         return { rows: [{ session_id: sessionId, participant_id: participantId }], rowCount: 1 };
       }
-      if (sql.includes("SELECT COUNT(*)::int AS expired_count FROM expired")) {
-        return { rows: [{ expired_count: 2 }] };
+      if (sql.includes("SELECT (SELECT COUNT(*)::int FROM expired)")) {
+        return { rows: [{ expired_count: 2, events_published: 1 }] };
       }
-      if (sql.includes("DELETE FROM collaboration_presence_leases") &&
-          sql.includes("WHERE gateway_id = $1") && sql.includes("RETURNING connection_id")) {
-        return { rows: [{ connection_id: connectionA }, { connection_id: connectionB }, { connection_id: connectionA }], rowCount: 3 };
+      if (sql.includes("SELECT (SELECT COUNT(*)::int FROM removed)")) {
+        return { rows: [{ removed_count: 3, events_published: 2 }] };
       }
       return { rows: [], rowCount: 1 };
     },
@@ -91,7 +89,7 @@ test("Postgres presence repository writes lease changes and publishes transactio
     async connect() { return client; },
     async query(sql, values) {
       calls.push({ sql, values });
-      if (sql.includes("UPDATE collaboration_presence_leases")) return { rowCount: 1, rows: [{ connection_id: connectionA }] };
+      if (sql.includes("UPDATE collaboration_presence_leases")) return { rowCount: 4, rows: [] };
       if (sql.includes("GROUP BY leases.participant_id")) {
         return { rows: [{
           participant_id: participantId, display_name: "Luca", role: "editor", connections: 2
@@ -106,7 +104,7 @@ test("Postgres presence repository writes lease changes and publishes transactio
   assert.deepEqual(await repository.leavePresence({ gatewayId: gatewayA, connectionId: connectionA }), {
     removed: true, sessionId, participantId
   });
-  assert.deepEqual(await repository.heartbeat({ gatewayId: gatewayA, connectionIds: [connectionA] }), [connectionA]);
+  assert.equal(await repository.heartbeat({ gatewayId: gatewayA }), 4);
   assert.deepEqual(await repository.listActive({ sessionId }), [{
     participantId, displayName: "Luca", role: "editor", connections: 2, state: "active"
   }]);
@@ -114,7 +112,7 @@ test("Postgres presence repository writes lease changes and publishes transactio
   assert.equal(await repository.removeGateway({ gatewayId: gatewayA }), 3);
 
   assert.ok(calls.some((call) => call.sql.includes("INSERT INTO collaboration_presence_leases")));
-  assert.ok(calls.filter((call) => call.sql.includes("pg_notify('collaboration_presence_events'")).length >= 1);
+  assert.ok(calls.filter((call) => call.sql.includes("pg_notify('collaboration_presence_events'")).length >= 2);
   assert.ok(calls.some((call) => call.sql === "COMMIT"));
   assert.ok(calls.some((call) => call.sql === "RELEASE"));
 });
@@ -163,4 +161,76 @@ test("Postgres presence subscription validates events and reconnects its dedicat
   await unsubscribe();
   assert.ok(calls.includes("UNLISTEN collaboration_presence_events"));
   assert.equal(calls.filter((item) => item === "RELEASE").length, 1);
+});
+
+
+test("Postgres presence subscription fails startup and cancels retry when LISTEN disconnects during setup", async () => {
+  const client = new EventEmitter();
+  let connects = 0;
+  let releases = 0;
+  let disconnects = 0;
+  client.query = async (sql) => {
+    if (sql.startsWith("LISTEN ")) client.emit("error", new Error("connection lost during LISTEN"));
+    return { rows: [] };
+  };
+  client.release = () => { releases += 1; };
+  const repository = new PostgresPresenceRepository({
+    async connect() { connects += 1; return client; }
+  });
+
+  await assert.rejects(repository.subscribe(() => {}, {
+    reconnectDelayMs: 1,
+    maxReconnectDelayMs: 2,
+    onDisconnect: () => { disconnects += 1; }
+  }), /lost during setup/);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  assert.equal(connects, 1, "failed initial subscription must not leave an orphan reconnect timer");
+  assert.equal(releases, 1, "the failed dedicated client must be released exactly once");
+  assert.equal(disconnects, 1);
+});
+
+
+test("Postgres presence listener retries when reconnect reconciliation fails", async () => {
+  const clients = [];
+  const repository = new PostgresPresenceRepository({
+    async connect() {
+      const client = new EventEmitter();
+      client.query = async () => ({ rows: [] });
+      client.release = () => {};
+      clients.push(client);
+      return client;
+    }
+  });
+  let healthy = true;
+  let reconcileAttempts = 0;
+  let resolveHealthy;
+  const recovered = new Promise((resolve) => { resolveHealthy = resolve; });
+  const keepAlive = setInterval(() => {}, 1_000);
+  try {
+    const unsubscribe = await repository.subscribe(() => {}, {
+      reconnectDelayMs: 1,
+      maxReconnectDelayMs: 5,
+      onDisconnect: () => { healthy = false; },
+      onReconnect: async () => {
+        reconcileAttempts += 1;
+        if (reconcileAttempts === 1) {
+          healthy = true;
+          throw new Error("authoritative reconciliation failed");
+        }
+        healthy = true;
+        resolveHealthy();
+      }
+    });
+
+    clients[0].emit("error", new Error("listener lost"));
+    await recovered;
+    assert.equal(clients.length, 3);
+    assert.equal(reconcileAttempts, 2);
+    assert.equal(healthy, true);
+
+    await unsubscribe();
+  } finally {
+    clearInterval(keepAlive);
+  }
 });
