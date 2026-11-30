@@ -701,6 +701,7 @@ export function attachRealtime(server, {
     }
 
     if (type === "document.awareness") {
+      await entry.writeQueue;
       await enqueueAwareness(entry, async () => {
         const stored = await presenceRepository.setAwareness({
           gatewayId,
