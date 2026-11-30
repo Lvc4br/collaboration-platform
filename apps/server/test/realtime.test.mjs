@@ -845,4 +845,22 @@ test("realtime enforces a configurable per-session concurrent connection limit",
     first.close();
   } finally { await env.close(); }
 });
-\n\ntest("realtime enforces a configurable gateway-wide connection limit", { timeout: 10000 }, async () => {\n  const env = await setup({ maxTotalConnections: 1 });\n  try {\n    const host = await createSession(env.baseUrl);\n    const first = connect(env.wsUrl, host.accessToken);\n    const firstSnapshot = nextMessage(first, "gateway limit snapshot");\n    await once(first, "open");\n    await firstSnapshot;\n    const second = connect(env.wsUrl, host.accessToken);\n    second.on("error", () => {});\n    const closePromise = once(second, "close");\n    await once(second, "open");\n    const [code] = await closePromise;\n    assert.equal(code, 1013);\n    first.close();\n  } finally { await env.close(); }\n});\n
+
+
+test("realtime enforces a configurable gateway-wide connection limit", { timeout: 10000 }, async () => {
+  const env = await setup({ maxTotalConnections: 1 });
+  try {
+    const host = await createSession(env.baseUrl);
+    const first = connect(env.wsUrl, host.accessToken);
+    const firstSnapshot = nextMessage(first, "gateway limit snapshot");
+    await once(first, "open");
+    await firstSnapshot;
+    const second = connect(env.wsUrl, host.accessToken);
+    second.on("error", () => {});
+    const closePromise = once(second, "close");
+    await once(second, "open");
+    const [code] = await closePromise;
+    assert.equal(code, 1013);
+    first.close();
+  } finally { await env.close(); }
+});
