@@ -272,7 +272,7 @@ export function attachRealtime(server, {
           if (state?.snapshot) shared.applySnapshot(state.snapshot);
           const updates = state?.updates ?? [];
           for (const record of updates) shared.applyUpdate(record.update);
-          if (isClosing || !documentEventsHealthy) {
+          if (isClosing || !documentEventsHealthy || !presenceEventsHealthy) {
             throw new Error("Realtime document event stream is unavailable.");
           }
 
@@ -869,7 +869,10 @@ export function attachRealtime(server, {
         socket.destroy();
         return;
       }
-      wss.handleUpgrade(request, socket, head, (client) => handleConnection(client, identity, session, accessTokenHash));
+      wss.handleUpgrade(request, socket, head, (client) => {
+        void handleConnection(client, identity, session, accessTokenHash)
+          .catch(() => client.close(1011, "Realtime connection initialization failed."));
+      });
     } catch {
       if (!socket.destroyed) {
         socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
@@ -903,6 +906,15 @@ export function attachRealtime(server, {
         socket.isAlive = false;
         socket.ping();
       }
+      const renewedConnections = new Set(await presenceRepository.heartbeat({
+        gatewayId, leaseMs: presenceLeaseMs
+      }));
+      for (const socket of wss.clients) {
+        if (socket.presenceConnectionId && !renewedConnections.has(socket.presenceConnectionId)) {
+          socket.terminate();
+        }
+      }
+      await presenceRepository.expireLeases();
     })().catch(() => {
       // If authorization cannot be revalidated, fail closed rather than
       // retaining a potentially revoked realtime capability.
@@ -915,27 +927,38 @@ export function attachRealtime(server, {
   }, HEARTBEAT_INTERVAL_MS);
 
   let unsubscribeDocumentEvents;
-  const ready = typeof documentRepository.subscribe === "function"
-    ? documentRepository.subscribe(handleCommittedDocumentEvent, {
-      onDisconnect: () => {
-        documentEventsHealthy = false;
-        // A gateway that may have missed committed notifications must stop
-        // serving cached replicas. Existing clients reconnect after recovery.
-        for (const socket of wss.clients) socket.terminate();
-        for (const entry of documents.values()) entry.shared.destroy();
-        documents.clear();
-        documentLoads.clear();
-      },
-      onReconnect: () => {
-        // All sockets and cached replicas were discarded on disconnect;
-        // subsequent clients will restore state from PostgreSQL.
-        if (!isClosing) documentEventsHealthy = true;
-      }
-    }).then((unsubscribe) => {
-      unsubscribeDocumentEvents = unsubscribe;
-      documentEventsHealthy = true;
-    })
-    : Promise.resolve();
+  let unsubscribePresenceEvents;
+  const ready = Promise.all([
+    typeof documentRepository.subscribe === "function"
+      ? documentRepository.subscribe(handleCommittedDocumentEvent, {
+        onDisconnect: () => {
+          documentEventsHealthy = false;
+          closeRealtimeClientsForEventLoss();
+        },
+        onReconnect: () => {
+          if (!isClosing) documentEventsHealthy = true;
+        }
+      })
+      : Promise.resolve(null),
+    typeof presenceRepository.subscribe === "function"
+      ? presenceRepository.subscribe(handlePresenceEvent, {
+        onDisconnect: () => {
+          presenceEventsHealthy = false;
+          closeRealtimeClientsForEventLoss();
+        },
+        onReconnect: async () => {
+          await presenceRepository.expireLeases();
+          if (!isClosing) presenceEventsHealthy = true;
+        }
+      })
+      : Promise.resolve(null)
+  ]).then(async ([unsubscribeDocuments, unsubscribePresence]) => {
+    unsubscribeDocumentEvents = unsubscribeDocuments;
+    unsubscribePresenceEvents = unsubscribePresence;
+    await presenceRepository.expireLeases();
+    documentEventsHealthy = true;
+    presenceEventsHealthy = true;
+  });
 
   return {
     ready,
@@ -943,15 +966,19 @@ export function attachRealtime(server, {
       if (closePromise) return closePromise;
       isClosing = true;
       documentEventsHealthy = false;
+      presenceEventsHealthy = false;
       closePromise = (async () => {
         clearInterval(heartbeat);
         for (const socket of pendingUpgradeSockets) socket.destroy();
         pendingUpgradeSockets.clear();
         for (const socket of wss.clients) socket.terminate();
+        try { await presenceRepository.removeGateway({ gatewayId }); } catch { /* leases expire if storage is unavailable */ }
         try { await unsubscribeDocumentEvents?.(); } catch { /* shutdown continues */ }
+        try { await unsubscribePresenceEvents?.(); } catch { /* shutdown continues */ }
         for (const entry of documents.values()) entry.shared.destroy();
         documents.clear();
         documentLoads.clear();
+        knownPresenceBySession.clear();
         wss.close();
       })();
       return closePromise;
