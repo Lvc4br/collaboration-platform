@@ -49,7 +49,7 @@ newer connection for the same participant.
 - `leavePresence({ gatewayId, connectionId })`
 - `heartbeat({ gatewayId, connectionIds, leaseMs })`
 - `listActive({ sessionId })`
-- `expireLeases()`
+- `expireLeases({ limit })` — deletes at most 500 expired leases per call by default; the batch limit is configurable from 1 to 5,000.
 - `removeGateway({ gatewayId })`
 
 The default lease duration is 90 seconds and is bounded between 10 seconds and
@@ -70,5 +70,5 @@ Document awareness persistence is ephemeral and tied to a live presence lease:
 Awareness state is limited to 4 KiB, stored as JSONB, and is not part of the
 durable document journal. It is deleted when its exact connection closes or
 when the parent presence lease expires, leaves, or is removed. The repository
-subscribes to both presence and awareness notification channels; realtime
-gateway fan-out is a separate integration layer.
+subscribes to both presence and awareness notification channels. PR #55 wires
+these leases into document open/close and cross-gateway realtime fan-out.
