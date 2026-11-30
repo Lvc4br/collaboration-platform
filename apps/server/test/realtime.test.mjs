@@ -37,7 +37,7 @@ async function setup({
   return {
     repository, server, realtime, baseUrl, wsUrl,
     async close() {
-      realtime.close();
+      await realtime.close();
       for (const client of realtimeClients) client.terminate();
       await new Promise((resolve) => {
         server.close(resolve);
