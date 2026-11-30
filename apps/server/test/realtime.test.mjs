@@ -1152,6 +1152,11 @@ test("document awareness updates and removals synchronize across realtime gatewa
     assert.equal(join.status, 201);
     const guest = await join.json();
 
+    const ownerSecondConnection = connect(gatewayB.wsUrl, host.accessToken);
+    const ownerSecondQueue = createMessageQueue(ownerSecondConnection);
+    await once(ownerSecondConnection, "open");
+    assert.equal((await ownerSecondQueue.next("session.snapshot")).type, "session.snapshot");
+
     const remote = connect(gatewayB.wsUrl, guest.accessToken);
     const remoteQueue = createMessageQueue(remote);
     await once(remote, "open");
@@ -1159,6 +1164,8 @@ test("document awareness updates and removals synchronize across realtime gatewa
 
     sendEnvelope(owner, "document.open", { documentId: "shared-editor.ts" }, host.sessionId);
     assert.equal((await ownerQueue.next("document.sync.response")).type, "document.sync.response");
+    sendEnvelope(ownerSecondConnection, "document.open", { documentId: "shared-editor.ts" }, host.sessionId);
+    assert.equal((await ownerSecondQueue.next("document.sync.response")).type, "document.sync.response");
     sendEnvelope(remote, "document.open", { documentId: "shared-editor.ts" }, host.sessionId);
     assert.equal((await remoteQueue.next("document.sync.response")).type, "document.sync.response");
 
@@ -1174,18 +1181,21 @@ test("document awareness updates and removals synchronize across realtime gatewa
       cursor: { line: 8, character: 2 },
       selection: { anchorLine: 7, anchorCharacter: 1, activeLine: 8, activeCharacter: 2 }
     };
-    sendEnvelope(owner, "document.awareness", {
+    sendEnvelope(ownerSecondConnection, "document.awareness", {
       documentId: "shared-editor.ts", state: secondState
     }, host.sessionId);
     const secondUpdate = await remoteQueue.next("document.awareness");
     assert.deepEqual(secondUpdate.payload.state, secondState);
 
     sendEnvelope(owner, "document.close", { documentId: "shared-editor.ts" }, host.sessionId);
+    await expectNoMessage(remote, 200);
+    sendEnvelope(ownerSecondConnection, "document.close", { documentId: "shared-editor.ts" }, host.sessionId);
     const removed = await remoteQueue.next("document.awareness.remove");
     assert.equal(removed.payload.documentId, "shared-editor.ts");
     assert.equal(removed.payload.participantId, host.participantId);
 
     owner.close();
+    ownerSecondConnection.close();
     remote.close();
   } finally {
     await gatewayB.close();
