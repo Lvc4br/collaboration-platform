@@ -202,6 +202,9 @@ export function attachRealtime(server, {
   }
 
   async function getDocument(sessionId, documentId, create = false) {
+    if (!documentEventsHealthy || isClosing) {
+      throw new Error("Realtime document event stream is unavailable.");
+    }
     const key = documentKey(sessionId, documentId);
     const cached = documents.get(key);
     if (cached) return cached;
@@ -223,7 +226,9 @@ export function attachRealtime(server, {
           if (state?.snapshot) shared.applySnapshot(state.snapshot);
           const updates = state?.updates ?? [];
           for (const record of updates) shared.applyUpdate(record.update);
-          if (isClosing) throw new Error("Realtime gateway is shutting down.");
+          if (isClosing || !documentEventsHealthy) {
+            throw new Error("Realtime document event stream is unavailable.");
+          }
 
           const latestSequence = updates.at(-1)?.sequence ?? state?.sequence ?? 0;
           const replayBytes = updates.reduce((total, record) => total + record.update.byteLength, 0);
