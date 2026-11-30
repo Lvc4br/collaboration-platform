@@ -234,7 +234,7 @@ test("Postgres presence subscription validates events and reconnects its dedicat
   });
   assert.deepEqual(events, [
     { sessionId, participantId },
-    { type: "awareness", sessionId, participantId, documentId: "src/main.ts", gatewayId: gatewayB }
+    { type: "awareness", sessionId, participantId, documentId: "src/main.ts", gatewayId: gatewayB, operation: "set" }
   ]);
 
   clients[0].emit("error", new Error("listener lost"));
