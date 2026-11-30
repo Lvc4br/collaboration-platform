@@ -100,15 +100,18 @@ export class PostgresPresenceRepository {
     });
   }
 
-  async heartbeat({ gatewayId, leaseMs = DEFAULT_LEASE_MS }) {
+  async heartbeat({ gatewayId, connectionIds, leaseMs = DEFAULT_LEASE_MS }) {
     validateUuid(gatewayId, "gatewayId");
     validateLeaseMs(leaseMs);
+    if (!Array.isArray(connectionIds)) throw new TypeError("connectionIds must be an array.");
+    for (const connectionId of connectionIds) validateUuid(connectionId, "connectionId");
+    if (connectionIds.length === 0) return [];
     const result = await this.pool.query(
       `UPDATE collaboration_presence_leases
-       SET lease_expires_at = NOW() + ($2 * INTERVAL '1 millisecond'), updated_at = NOW()
-       WHERE gateway_id = $1 AND lease_expires_at > NOW()
+       SET lease_expires_at = NOW() + ($3 * INTERVAL '1 millisecond'), updated_at = NOW()
+       WHERE gateway_id = $1 AND connection_id = ANY($2::uuid[]) AND lease_expires_at > NOW()
        RETURNING connection_id`,
-      [gatewayId, leaseMs]
+      [gatewayId, connectionIds, leaseMs]
     );
     return result.rows.map((row) => row.connection_id);
   }
@@ -244,13 +247,16 @@ export class InMemoryPresenceRepository {
     return { removed: true, sessionId: lease.sessionId, participantId: lease.participantId };
   }
 
-  async heartbeat({ gatewayId, leaseMs = DEFAULT_LEASE_MS }) {
+  async heartbeat({ gatewayId, connectionIds, leaseMs = DEFAULT_LEASE_MS }) {
     validateUuid(gatewayId, "gatewayId");
     validateLeaseMs(leaseMs);
+    if (!Array.isArray(connectionIds)) throw new TypeError("connectionIds must be an array.");
+    for (const connectionId of connectionIds) validateUuid(connectionId, "connectionId");
+    const allowed = new Set(connectionIds);
     const now = Date.now();
     const refreshed = [];
     for (const lease of this.#leases.values()) {
-      if (lease.gatewayId === gatewayId && lease.expiresAt > now) {
+      if (lease.gatewayId === gatewayId && allowed.has(lease.connectionId) && lease.expiresAt > now) {
         lease.expiresAt = now + leaseMs;
         refreshed.push(lease.connectionId);
       }
