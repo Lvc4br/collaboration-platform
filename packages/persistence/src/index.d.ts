@@ -59,7 +59,7 @@ export interface ActivePresenceParticipant {
 export interface PresenceRepository {
   joinPresence(input: PresenceLeaseInput): Promise<{ joined: true; connectionId: string }>;
   leavePresence(input: { gatewayId: string; connectionId: string }): Promise<{ removed: boolean; sessionId?: string; participantId?: string }>;
-  heartbeat(input: { gatewayId: string; leaseMs?: number }): Promise<number>;
+  heartbeat(input: { gatewayId: string; leaseMs?: number }): Promise<string[]>;
   listActive(input: { sessionId: string }): Promise<ActivePresenceParticipant[]>;
   expireLeases(): Promise<number>;
   removeGateway(input: { gatewayId: string }): Promise<number>;
