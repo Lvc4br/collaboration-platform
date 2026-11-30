@@ -1202,3 +1202,48 @@ test("document awareness updates and removals synchronize across realtime gatewa
     await gatewayA.close();
   }
 });
+
+
+test("presence activity updates synchronize across realtime gateways", { timeout: 15000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  const gatewayA = await setup({ repository, presenceRepository });
+  const gatewayB = await setup({ repository, presenceRepository });
+  let owner;
+  let guest;
+  try {
+    const host = await createSession(gatewayA.baseUrl);
+    owner = connect(gatewayA.wsUrl, host.accessToken);
+    const ownerQueue = createMessageQueue(owner);
+    await once(owner, "open");
+    assert.equal((await ownerQueue.next("session.snapshot")).type, "session.snapshot");
+
+    const join = await fetch(`${gatewayA.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Remote participant", inviteToken: host.inviteToken })
+    });
+    assert.equal(join.status, 201);
+    const participant = await join.json();
+
+    guest = connect(gatewayB.wsUrl, participant.accessToken);
+    const guestQueue = createMessageQueue(guest);
+    await once(guest, "open");
+    const snapshot = await guestQueue.next("session.snapshot");
+    assert.equal(snapshot.participants.find((item) => item.participantId === host.participantId).state, "active");
+
+    const activityState = {
+      state: "focused",
+      cursor: { documentUri: "file:///workspace/app.ts", line: 21, character: 8 }
+    };
+    sendEnvelope(owner, "presence.update", activityState, host.sessionId);
+    const update = await guestQueue.next("presence.update");
+    assert.equal(update.senderId, host.participantId);
+    assert.deepEqual(update.payload, activityState);
+  } finally {
+    owner?.close();
+    guest?.close();
+    await gatewayB.close();
+    await gatewayA.close();
+  }
+});
