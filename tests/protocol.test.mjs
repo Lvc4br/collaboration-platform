@@ -48,3 +48,38 @@ test("rejects non-canonical timestamps", () => {
   const result = validateEnvelope({ ...createEnvelope(validInput), sentAt: "yesterday" });
   assert.equal(result.valid, false);
 });
+
+
+test("accepts server-sequenced document updates without a client sequence", () => {
+  const envelope = createEnvelope({
+    ...validInput,
+    type: "document.update",
+    payload: {
+      documentId: "src-main.ts",
+      updateBase64: Buffer.from([1, 2, 3]).toString("base64"),
+      serverSequence: 42
+    }
+  });
+  assert.equal(validateEnvelope(envelope).valid, true);
+});
+
+test("rejects document updates that mix client and server sequence fields", () => {
+  const result = validateEnvelope({
+    ...createEnvelope({
+      ...validInput,
+      type: "document.update",
+      payload: {
+        documentId: "src-main.ts",
+        updateBase64: Buffer.from([1, 2, 3]).toString("base64"),
+        clientSequence: 1
+      }
+    }),
+    payload: {
+      documentId: "src-main.ts",
+      updateBase64: Buffer.from([1, 2, 3]).toString("base64"),
+      clientSequence: 1,
+      serverSequence: 42
+    }
+  });
+  assert.equal(result.valid, false);
+});
