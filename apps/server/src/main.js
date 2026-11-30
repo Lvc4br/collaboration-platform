@@ -32,7 +32,7 @@ if (!Number.isInteger(maxPendingUpgrades) || maxPendingUpgrades < 1 || maxPendin
 }
 
 const poolMax = Number.parseInt(process.env.DATABASE_POOL_MAX ?? "10", 10);
-if (!Number.isInteger(poolMax) || poolMax < 3 || poolMax > 100) {
+if (storageMode === "postgres" && (!Number.isInteger(poolMax) || poolMax < 3 || poolMax > 100)) {
   throw new Error("DATABASE_POOL_MAX must be an integer between 3 and 100 (two dedicated event listeners plus application queries).");
 }
 
@@ -87,7 +87,7 @@ async function start() {
     repository, documentRepository, presenceRepository,
     allowedOrigins, maxPendingUpgrades, presenceLeaseMs
   });
-  // Establish the dedicated PostgreSQL LISTEN connection before accepting traffic.
+  // Establish document and presence event listeners before accepting traffic.
   await realtime.ready;
   const host = process.env.HOST ?? (process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1");
 
