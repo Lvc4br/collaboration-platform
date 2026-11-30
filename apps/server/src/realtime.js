@@ -244,7 +244,9 @@ export function attachRealtime(server, {
               replayBytes >= SNAPSHOT_COMPACT_BYTES_THRESHOLD ? 0 : updates.length,
             bytesSinceSnapshot: updates.length >= SNAPSHOT_COMPACT_UPDATE_THRESHOLD ||
               replayBytes >= SNAPSHOT_COMPACT_BYTES_THRESHOLD ? 0 : replayBytes,
-            lastSequence: latestSequence
+            lastSequence: latestSequence,
+            sessionId,
+            documentId
           };
           documents.set(key, entry);
           return entry;
@@ -260,9 +262,9 @@ export function attachRealtime(server, {
 
   async function handleCommittedDocumentEvent(event) {
     const entry = documents.get(documentKey(event.sessionId, event.documentId));
-    if (!entry || event.sequence < entry.lastSequence || isClosing) return;
+    if (!entry || (!event.reconcile && event.sequence < entry.lastSequence) || isClosing) return;
     entry.writeQueue = entry.writeQueue.then(async () => {
-      if (isClosing || event.sequence < entry.lastSequence) return;
+      if (isClosing || (!event.reconcile && event.sequence < entry.lastSequence)) return;
       const stateVector = entry.shared.encodeStateVector();
       const state = await documentRepository.getDocumentState({
         sessionId: event.sessionId, documentId: event.documentId
@@ -271,7 +273,7 @@ export function attachRealtime(server, {
       if (state.snapshot) entry.shared.applySnapshot(state.snapshot);
       for (const record of state.updates) entry.shared.applyUpdate(record.update);
       const latestSequence = state.updates.at(-1)?.sequence ?? state.sequence ?? 0;
-      if (latestSequence < event.sequence) {
+      if (!event.reconcile && latestSequence < event.sequence) {
         throw new Error("Committed document event is ahead of the durable journal.");
       }
       const update = entry.shared.encodeUpdateSince(stateVector);
@@ -833,7 +835,19 @@ export function attachRealtime(server, {
 
   let unsubscribeDocumentEvents;
   const ready = typeof documentRepository.subscribe === "function"
-    ? documentRepository.subscribe(handleCommittedDocumentEvent).then((unsubscribe) => {
+    ? documentRepository.subscribe(handleCommittedDocumentEvent, {
+      onReconnect: async () => {
+        const loadedEntries = [...documents.values()];
+        for (const entry of loadedEntries) {
+          await handleCommittedDocumentEvent({
+            sessionId: entry.sessionId,
+            documentId: entry.documentId,
+            sequence: entry.lastSequence,
+            reconcile: true
+          });
+        }
+      }
+    }).then((unsubscribe) => {
       unsubscribeDocumentEvents = unsubscribe;
     })
     : Promise.resolve();
