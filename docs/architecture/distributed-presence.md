@@ -44,7 +44,9 @@ re-authenticate and establish a new lease.
 
 ## Authorization and data integrity
 
-Migration 005 adds a statement-level delete trigger for the presence lease table.\n\nThe composite foreign key (session_id, participant_id) references the
+Migration 005 adds a statement-level delete trigger for the presence lease table.
+
+The composite foreign key (session_id, participant_id) references the
 canonical session participant. Removing a participant or closing/deleting a
 session cascades its leases. A statement-level delete trigger publishes one
 notification per affected session/participant pair, including cascaded
