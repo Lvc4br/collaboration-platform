@@ -241,7 +241,13 @@ class ParticipantsProvider {
     return this.items.map((participant) => {
       const role = participant.self ? `${participant.role} · you` : participant.role;
       const item = new vscode.TreeItem(`${participant.displayName} · ${role}`);
-      item.description = participant.state ?? "active";
+      const state = participant.state ?? "active";
+      item.description = participant.cursor
+        ? `${state} · L${participant.cursor.line + 1}:C${participant.cursor.character + 1}`
+        : state;
+      if (participant.cursor) {
+        item.tooltip = `${participant.cursor.documentUri} · line ${participant.cursor.line + 1}, column ${participant.cursor.character + 1}`;
+      }
       item.contextValue = "collaborationParticipant";
       return item;
     });
