@@ -90,6 +90,20 @@ curl --fail http://127.0.0.1:4317/health
 
 Restore uses PostgreSQL custom-format `pg_restore` in a single transaction and replaces existing database objects. Verify the backup and target before confirming. If restore fails, inspect the database and logs before restarting the application. Test restores periodically in a separate environment.
 
+
+### Backup retention (manual or externally scheduled)
+
+The pruning command defaults to a dry run and only considers regular files named `collaboration-*.dump` in the selected directory. It does not follow symlinks and defaults to a 30-day cutoff. Review its output before applying deletions:
+
+```bash
+npm run selfhost:backup-prune
+npm run selfhost:backup-prune -- ./backups --days=45
+# Apply deletion only after reviewing the dry-run output:
+npm run selfhost:backup-prune -- ./backups --days=30 --apply
+```
+
+Schedule backup creation and pruning separately using a host scheduler (cron on Linux or Task Scheduler on Windows), with the backup job first and pruning only after successful backup checks. Keep an off-host encrypted copy; pruning is not a substitute for tested recovery. The pruner intentionally does not delete arbitrary dumps or CI roundtrip files.
+
 ## Container hardening included
 
 - Server runs as the unprivileged `node` user.
