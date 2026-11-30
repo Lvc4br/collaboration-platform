@@ -475,10 +475,10 @@ export function attachRealtime(server, {
       if (socket.readyState !== WebSocket.OPEN) {
         return;
       }
-      entry.subscribers.add(socket);
-      socket.documentIds.add(documentId);
       await syncDocumentAwareness(socket.sessionId, documentId);
       if (socket.readyState !== WebSocket.OPEN) return;
+      entry.subscribers.add(socket);
+      socket.documentIds.add(documentId);
       const state = entry.shared.encodeState();
       const vector = entry.shared.encodeStateVector();
       if (vector.byteLength > 64 * 1024 || state.byteLength > 16 * 1024 * 1024) {
