@@ -104,7 +104,8 @@ export function attachRealtime(server, {
   repository,
   documentRepository = new InMemoryDocumentRepository(),
   eventRateLimits = {},
-  maxConnectionsPerSession = 32
+  maxConnectionsPerSession = 32,
+  maxTotalConnections = 500
 }) {
   if (!Number.isSafeInteger(maxConnectionsPerSession) || maxConnectionsPerSession < 1 || maxConnectionsPerSession > 1000) {
     throw new RangeError('maxConnectionsPerSession must be an integer between 1 and 1000.');
