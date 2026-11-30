@@ -60,6 +60,52 @@ test("in-memory presence heartbeat refreshes only unexpired leases and expiry re
   }
 });
 
+test("in-memory document awareness is shared across gateways and falls back to another connection", async () => {
+  const repository = new InMemoryPresenceRepository();
+  const events = [];
+  const unsubscribe = await repository.subscribe((event) => events.push(event));
+  await repository.joinPresence(lease());
+  await repository.joinPresence(lease({ gatewayId: gatewayB, connectionId: connectionB }));
+
+  const awarenessA = {
+    ...lease(), documentId: "src/main.ts",
+    state: { cursor: { line: 1, character: 2 } }
+  };
+  const awarenessB = {
+    ...lease({ gatewayId: gatewayB, connectionId: connectionB }),
+    documentId: "src/main.ts",
+    state: { cursor: { line: 8, character: 4 } }
+  };
+  assert.equal(await repository.setAwareness(awarenessA), true);
+  assert.equal(await repository.setAwareness(awarenessB), true);
+  assert.deepEqual((await repository.listAwareness({ sessionId, documentId: "src/main.ts" })).map((item) => item.state), [
+    awarenessB.state
+  ]);
+
+  assert.equal(await repository.removeAwareness({
+    gatewayId: gatewayB, connectionId: connectionB, documentId: "src/main.ts"
+  }), true);
+  assert.deepEqual((await repository.listAwareness({ sessionId, documentId: "src/main.ts" })).map((item) => item.state), [
+    awarenessA.state
+  ]);
+
+  await repository.leavePresence({ gatewayId: gatewayA, connectionId: connectionA });
+  assert.deepEqual(await repository.listAwareness({ sessionId, documentId: "src/main.ts" }), []);
+  assert.ok(events.some((event) => event.type === "awareness" && event.documentId === "src/main.ts"));
+  await unsubscribe();
+});
+
+test("in-memory document awareness validates and bounds state payloads", async () => {
+  const repository = new InMemoryPresenceRepository();
+  await repository.joinPresence(lease());
+  await assert.rejects(repository.setAwareness({
+    ...lease(), documentId: "bad document", state: {}
+  }), /safe identifier/);
+  await assert.rejects(repository.setAwareness({
+    ...lease(), documentId: "src/main.ts", state: { value: "x".repeat(5000) }
+  }), /4096-byte limit/);
+});
+
 test("in-memory presence validates identifiers, roles, and bounded lease durations", async () => {
   const repository = new InMemoryPresenceRepository();
   await assert.rejects(repository.joinPresence(lease({ gatewayId: "not-a-uuid" })), /valid UUID/);
@@ -72,6 +118,12 @@ test("Postgres presence repository writes lease changes and publishes transactio
   const client = {
     async query(sql, values) {
       calls.push({ sql, values });
+      if (sql.includes("INSERT INTO collaboration_document_awareness_leases")) {
+        return { rows: [{ connection_id: connectionA }], rowCount: 1 };
+      }
+      if (sql.includes("DELETE FROM collaboration_document_awareness_leases")) {
+        return { rows: [{ session_id: sessionId, participant_id: participantId }], rowCount: 1 };
+      }
       if (sql.includes("WHERE gateway_id = $1 AND connection_id = $2") &&
           sql.includes("RETURNING session_id, participant_id")) {
         return { rows: [{ session_id: sessionId, participant_id: participantId }], rowCount: 1 };
@@ -97,6 +149,13 @@ test("Postgres presence repository writes lease changes and publishes transactio
           participant_id: participantId, display_name: "Luca", role: "editor", connections: 2
         }] };
       }
+      if (sql.includes("DISTINCT ON (awareness.participant_id)")) {
+        return { rows: [{
+          participant_id: participantId,
+          state: { cursor: { line: 3, character: 7 } },
+          updated_at: new Date("2026-11-29T00:00:00.000Z")
+        }] };
+      }
       return { rows: [], rowCount: 1 };
     }
   };
@@ -112,9 +171,21 @@ test("Postgres presence repository writes lease changes and publishes transactio
   }]);
   assert.equal(await repository.expireLeases(), 2);
   assert.equal(await repository.removeGateway({ gatewayId: gatewayA }), 3);
+  const awarenessInput = {
+    ...lease(), documentId: "src/main.ts",
+    state: { cursor: { line: 3, character: 7 } }
+  };
+  assert.equal(await repository.setAwareness(awarenessInput), true);
+  assert.equal(await repository.removeAwareness({
+    gatewayId: gatewayA, connectionId: connectionA, documentId: "src/main.ts"
+  }), true);
+  assert.deepEqual(await repository.listAwareness({ sessionId, documentId: "src/main.ts" }), [{
+    participantId, state: awarenessInput.state, updatedAt: new Date("2026-11-29T00:00:00.000Z")
+  }]);
 
   assert.ok(calls.some((call) => call.sql.includes("INSERT INTO collaboration_presence_leases")));
   assert.ok(calls.filter((call) => call.sql.includes("pg_notify('collaboration_presence_events'")).length >= 1);
+  assert.ok(calls.some((call) => call.sql.includes("pg_notify('collaboration_awareness_events'")));
   assert.ok(calls.some((call) => call.sql === "COMMIT"));
   assert.ok(calls.some((call) => call.sql === "RELEASE"));
 });
@@ -152,15 +223,24 @@ test("Postgres presence subscription validates events and reconnects its dedicat
     channel: "collaboration_document_events",
     payload: JSON.stringify({ sessionId, participantId })
   });
-  assert.deepEqual(events, [{ sessionId, participantId }]);
+  clients[0].emit("notification", {
+    channel: "collaboration_awareness_events",
+    payload: JSON.stringify({ sessionId, participantId, documentId: "src/main.ts", gatewayId: gatewayB })
+  });
+  assert.deepEqual(events, [
+    { sessionId, participantId },
+    { type: "awareness", sessionId, participantId, documentId: "src/main.ts", gatewayId: gatewayB }
+  ]);
 
   clients[0].emit("error", new Error("listener lost"));
   await new Promise((resolve) => setTimeout(resolve, 25));
   assert.equal(clients.length, 2);
   assert.equal(reconnected, 1);
   assert.ok(calls.includes("LISTEN collaboration_presence_events"));
+  assert.ok(calls.includes("LISTEN collaboration_awareness_events"));
 
   await unsubscribe();
   assert.ok(calls.includes("UNLISTEN collaboration_presence_events"));
+  assert.ok(calls.includes("UNLISTEN collaboration_awareness_events"));
   assert.equal(calls.filter((item) => item === "RELEASE").length, 1);
 });
