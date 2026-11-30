@@ -109,7 +109,7 @@ Schedule backup creation and pruning separately using a host scheduler (cron on 
 
 ### Realtime connection guard
 
-The realtime gateway limits each session to 32 simultaneous WebSocket connections and the gateway-wide total to 500 by default. When a session reaches this cap, additional connections are closed with a retryable overload code. The server integration can configure the per-session limit (1–1000) and gateway-wide limit (1–5000) through gateway attachment options; the self-hosted runtime currently uses the defaults. This is an operational guard, not a substitute for firewalling, authentication, or distributed capacity controls.
+The realtime gateway limits each session to 32 simultaneous WebSocket connections and the gateway-wide total to 500 by default. When a session reaches its cap or the gateway-wide cap is reached, additional connections are closed with a retryable overload code. Configure the self-hosted gateway-wide limit with `COLLABORATION_MAX_TOTAL_CONNECTIONS` in `.env` (1–5000; default 500). Configure concurrent authorization/upgrade lookups with `COLLABORATION_MAX_PENDING_UPGRADES` (1–1000; default 64). The per-session limit remains 32 in the self-hosted runtime; the server integration can configure it through gateway attachment options. These are operational guards, not substitutes for firewalling, authentication, or distributed capacity controls.
 
 ## Container hardening included
 

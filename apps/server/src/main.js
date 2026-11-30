@@ -29,6 +29,11 @@ if (!Number.isInteger(maxPendingUpgrades) || maxPendingUpgrades < 1 || maxPendin
   throw new Error("COLLABORATION_MAX_PENDING_UPGRADES must be an integer between 1 and 1000.");
 }
 
+const maxTotalConnections = Number(process.env.COLLABORATION_MAX_TOTAL_CONNECTIONS ?? "500");
+if (!Number.isSafeInteger(maxTotalConnections) || maxTotalConnections < 1 || maxTotalConnections > 5000) {
+  throw new Error("COLLABORATION_MAX_TOTAL_CONNECTIONS must be an integer between 1 and 5000.");
+}
+
 const poolMax = Number.parseInt(process.env.DATABASE_POOL_MAX ?? "10", 10);
 if (!Number.isInteger(poolMax) || poolMax < 1 || poolMax > 100) {
   throw new Error("DATABASE_POOL_MAX must be an integer between 1 and 100.");
@@ -73,7 +78,13 @@ async function start() {
   server = createCollaborationServer({ repository });
   const allowedOrigins = (process.env.COLLABORATION_ALLOWED_ORIGINS ?? "")
     .split(",").map((origin) => origin.trim()).filter(Boolean);
-  realtime = attachRealtime(server, { repository, documentRepository, allowedOrigins, maxPendingUpgrades });
+  realtime = attachRealtime(server, {
+    repository,
+    documentRepository,
+    allowedOrigins,
+    maxPendingUpgrades,
+    maxTotalConnections
+  });
   const host = process.env.HOST ?? (process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1");
 
   await new Promise((resolve, reject) => {
