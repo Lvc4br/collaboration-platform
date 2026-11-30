@@ -236,7 +236,13 @@ export function attachRealtime(server, {
 
   async function handlePresenceEvent(event) {
     if (isClosing || !presenceEventsHealthy) return;
-    await syncPresence(event.sessionId);
+    try {
+      await syncPresence(event.sessionId);
+    } catch {
+      // A failed authoritative read means the gateway cannot safely publish
+      // participant state; force clients to reconnect and rebuild snapshots.
+      closeRealtimeClientsForEventLoss();
+    }
   }
 
   function closeRealtimeClientsForEventLoss() {
