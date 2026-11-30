@@ -861,12 +861,12 @@ export function attachRealtime(server, {
     })
     : Promise.resolve();
 
+  let closePromise;
   return {
     ready,
     close() {
-      if (isClosing) return;
+      if (closePromise) return closePromise;
       isClosing = true;
-      void Promise.resolve(unsubscribeDocumentEvents?.()).catch(() => {});
       clearInterval(heartbeat);
       for (const socket of pendingUpgradeSockets) socket.destroy();
       pendingUpgradeSockets.clear();
@@ -874,6 +874,8 @@ export function attachRealtime(server, {
       documents.clear();
       for (const socket of wss.clients) socket.terminate();
       wss.close();
+      closePromise = Promise.resolve(unsubscribeDocumentEvents?.()).catch(() => {});
+      return closePromise;
     }
   };
 }
