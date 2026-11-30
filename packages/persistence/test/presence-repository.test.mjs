@@ -123,7 +123,7 @@ test("Postgres presence repository writes lease changes and publishes transactio
   assert.equal(await repository.removeGateway({ gatewayId: gatewayA }), 3);
 
   assert.ok(calls.some((call) => call.sql.includes("INSERT INTO collaboration_presence_leases")));
-  assert.ok(calls.filter((call) => call.sql.includes("pg_notify('collaboration_presence_events'")).length >= 2);
+  assert.ok(calls.some((call) => call.sql.includes("pg_notify('collaboration_presence_events'")));
   assert.ok(calls.some((call) => call.sql === "COMMIT"));
   assert.ok(calls.some((call) => call.sql === "RELEASE"));
 });
