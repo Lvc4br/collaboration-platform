@@ -439,7 +439,6 @@ export class InMemoryPresenceRepository {
     for (const [key, lease] of this.#leases) {
       if (lease.expiresAt <= now) {
         this.#removeAwarenessForConnection(lease.gatewayId, lease.connectionId);
-        this.#removeAwarenessForConnection(lease.gatewayId, lease.connectionId);
         this.#leases.delete(key);
         changed.set(JSON.stringify([lease.sessionId, lease.participantId]), lease);
         expired += 1;
@@ -455,12 +454,13 @@ export class InMemoryPresenceRepository {
     const changed = new Map();
     for (const [key, lease] of this.#leases) {
       if (lease.gatewayId === gatewayId) {
+        this.#removeAwarenessForConnection(lease.gatewayId, lease.connectionId);
         this.#leases.delete(key);
         changed.set(JSON.stringify([lease.sessionId, lease.participantId]), lease);
         removed += 1;
       }
     }
-    for (const lease of changed.values()) this.#publish(lease.sessionId, lease.participantId);
+    for (const lease of changed.values()) this.#publish({ sessionId: lease.sessionId, participantId: lease.participantId });
     return removed;
   }
 }
