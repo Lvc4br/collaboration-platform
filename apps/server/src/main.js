@@ -32,8 +32,8 @@ if (!Number.isInteger(maxPendingUpgrades) || maxPendingUpgrades < 1 || maxPendin
 }
 
 const poolMax = Number.parseInt(process.env.DATABASE_POOL_MAX ?? "10", 10);
-if (!Number.isInteger(poolMax) || poolMax < 1 || poolMax > 100) {
-  throw new Error("DATABASE_POOL_MAX must be an integer between 1 and 100.");
+if (!Number.isInteger(poolMax) || poolMax < 3 || poolMax > 100) {
+  throw new Error("DATABASE_POOL_MAX must be an integer between 3 and 100 (two dedicated event listeners plus application queries).");
 }
 
 const presenceLeaseMs = Number.parseInt(process.env.COLLABORATION_PRESENCE_LEASE_MS ?? "90000", 10);
