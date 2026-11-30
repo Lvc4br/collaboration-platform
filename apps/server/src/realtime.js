@@ -1036,33 +1036,39 @@ export function attachRealtime(server, {
 
   let unsubscribeDocumentEvents;
   let unsubscribePresenceEvents;
+  let documentListenerLost = false;
+  let presenceListenerLost = false;
   const documentSubscription = typeof documentRepository.subscribe === "function"
     ? documentRepository.subscribe(handleCommittedDocumentEvent, {
       onDisconnect: () => {
+        documentListenerLost = true;
         documentEventsHealthy = false;
         closeRealtimeClientsForEventLoss();
       },
       onReconnect: () => {
+        documentListenerLost = false;
         if (!isClosing) documentEventsHealthy = true;
       }
     }).then((unsubscribe) => {
       unsubscribeDocumentEvents = unsubscribe;
-      if (!isClosing) documentEventsHealthy = true;
+      if (!isClosing && !documentListenerLost) documentEventsHealthy = true;
     })
     : Promise.resolve();
   const presenceSubscription = typeof presenceRepository.subscribe === "function"
     ? presenceRepository.subscribe(handlePresenceEvent, {
       onDisconnect: () => {
+        presenceListenerLost = true;
         presenceEventsHealthy = false;
         closeRealtimeClientsForEventLoss();
       },
       onReconnect: async () => {
         await presenceRepository.expireLeases();
+        presenceListenerLost = false;
         if (!isClosing) presenceEventsHealthy = true;
       }
     }).then((unsubscribe) => {
       unsubscribePresenceEvents = unsubscribe;
-      if (!isClosing) presenceEventsHealthy = true;
+      if (!isClosing && !presenceListenerLost) presenceEventsHealthy = true;
     })
     : Promise.resolve();
 
