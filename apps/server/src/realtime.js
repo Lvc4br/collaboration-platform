@@ -395,7 +395,7 @@ export function attachRealtime(server, {
             payload: {
               documentId: event.documentId,
               updateBase64: encode(update),
-              clientSequence: latestSequence
+              serverSequence: latestSequence
             }
           }));
         }
