@@ -236,6 +236,8 @@ export class PostgresPresenceRepository {
        JOIN collaboration_presence_leases AS presence
          ON presence.gateway_id = awareness.gateway_id
         AND presence.connection_id = awareness.connection_id
+        AND presence.session_id = awareness.session_id
+        AND presence.participant_id = awareness.participant_id
        WHERE awareness.session_id = $1 AND awareness.document_id = $2
          AND presence.lease_expires_at > NOW()
        ORDER BY awareness.participant_id, awareness.updated_at DESC`,
