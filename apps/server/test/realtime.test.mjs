@@ -16,7 +16,8 @@ async function setup({
   eventRateLimits = {},
   maxConnectionsPerSession,
   maxTotalConnections,
-  allowedOrigins
+  allowedOrigins,
+  maxPendingUpgrades
 } = {}) {
   const server = createCollaborationServer({ repository });
   const realtime = attachRealtime(server, {
@@ -25,7 +26,8 @@ async function setup({
     eventRateLimits,
     ...(maxConnectionsPerSession === undefined ? {} : { maxConnectionsPerSession }),
     ...(maxTotalConnections === undefined ? {} : { maxTotalConnections }),
-    ...(allowedOrigins === undefined ? {} : { allowedOrigins })
+    ...(allowedOrigins === undefined ? {} : { allowedOrigins }),
+    ...(maxPendingUpgrades === undefined ? {} : { maxPendingUpgrades })
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -64,6 +66,43 @@ async function createSession(baseUrl) {
   assert.equal(response.status, 201);
   return response.json();
 }
+
+test("realtime bounds concurrent websocket authorization lookups", { timeout: 10000 }, async () => {
+  const env = await setup({ maxPendingUpgrades: 1 });
+  try {
+    const host = await createSession(env.baseUrl);
+    const originalLookup = env.repository.getAccessIdentity.bind(env.repository);
+    let releaseLookup;
+    let enteredLookup;
+    const lookupGate = new Promise((resolve) => { releaseLookup = resolve; });
+    const lookupEntered = new Promise((resolve) => { enteredLookup = resolve; });
+    env.repository.getAccessIdentity = async (...args) => {
+      enteredLookup();
+      await lookupGate;
+      return originalLookup(...args);
+    };
+
+    const first = connect(env.wsUrl, host.accessToken);
+    first.on("error", () => {});
+    await lookupEntered;
+
+    const second = connect(env.wsUrl, host.accessToken);
+    second.on("error", () => {});
+    const rejected = new Promise((resolve) => {
+      second.once("unexpected-response", (_request, response) => resolve(response.statusCode));
+    });
+    assert.equal(await rejected, 503);
+
+    releaseLookup();
+    const snapshot = nextMessage(first, "admitted websocket snapshot");
+    await once(first, "open");
+    assert.equal((await snapshot).type, "session.snapshot");
+    first.close();
+    second.terminate();
+  } finally {
+    await env.close();
+  }
+});
 
 test("realtime rejects untrusted websocket origins and accepts configured origins", { timeout: 10000 }, async () => {
   const env = await setup({ allowedOrigins: ["https://editor.example"] });
