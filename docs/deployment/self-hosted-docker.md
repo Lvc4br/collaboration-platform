@@ -26,6 +26,8 @@ The initializer generates a random 256-bit PostgreSQL password and a matching co
 
 The server reads `DATABASE_URL_FILE` from a mounted Docker secret. PostgreSQL reads its password from `POSTGRES_PASSWORD_FILE`. Migrations run automatically at startup.
 
+For browser-based WebSocket clients, set `COLLABORATION_ALLOWED_ORIGINS` in `.env` to a comma-separated list of exact trusted origins (scheme and host, including a non-default port when applicable), for example `https://app.example.com`. Requests with an `Origin` header are rejected unless the exact origin is listed. Native clients such as the VS Code extension may omit the header and remain supported. An empty list therefore permits native clients but blocks browser-originated WebSocket handshakes; do not use a wildcard.
+
 The application remains bound to host loopback at `127.0.0.1:4317`; PostgreSQL has no published host port. For optional public HTTPS, configure DNS for a domain you control and use the Caddy overlay below. Do not change the application port binding or publish PostgreSQL.
 
 ## Optional public HTTPS with Caddy
