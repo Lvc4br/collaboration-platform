@@ -39,7 +39,7 @@ Session creation, joining, role changes, and leaving use transactions. Operation
 
 ## Realtime presence leases
 
-Migration `004_presence_leases.sql` creates per-connection leases scoped by gateway, session, and participant. Migration `005_presence_delete_notifications.sql` notifies gateways when participant/session cascades delete leases.
+Migration `004_presence_leases.sql` creates per-connection presence leases. Migration `005_presence_delete_notifications.sql` notifies gateways about cascaded presence removals. Migration `006_document_awareness_leases.sql` adds ephemeral per-connection document cursor/selection state and cascade notifications.
 gateway, session, and participant. Each WebSocket connection receives its own
 UUID lease; this prevents a delayed close event from accidentally removing a
 newer connection for the same participant.
@@ -61,3 +61,16 @@ participant is deleted. Join, leave, expiry, and gateway cleanup publish
 session/participant identifiers on `collaboration_presence_events` in the
 same transaction as the lease mutation; the next realtime integration step
 will consume these events and synchronize gateway-local room snapshots.
+
+
+Document awareness persistence is ephemeral and tied to a live presence lease:
+
+- `setAwareness({ gatewayId, connectionId, sessionId, participantId, documentId, state })`
+- `removeAwareness({ gatewayId, connectionId, documentId })`
+- `listAwareness({ sessionId, documentId })`
+
+Awareness state is limited to 4 KiB, stored as JSONB, and is not part of the
+durable document journal. It is deleted when its exact connection closes or
+when the parent presence lease expires, leaves, or is removed. The repository
+subscribes to both presence and awareness notification channels; realtime
+gateway fan-out is a separate integration layer.
