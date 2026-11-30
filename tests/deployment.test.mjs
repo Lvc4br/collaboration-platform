@@ -65,3 +65,14 @@ test("optional Caddy overlay terminates HTTPS and proxies to the private applica
   assert.match(caddy, /\{\$COLLABORATION_DOMAIN\}/);
   assert.match(envExample, /COLLABORATION_DOMAIN=/);
 });
+
+
+test("backup retention pruner defaults to dry-run and restricts deletion candidates", async () => {
+  const pruner = await readFile(new URL("../scripts/selfhost-backup-prune.mjs", import.meta.url), "utf8");
+  const packageJson = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+  assert.match(pruner, /--apply/);
+  assert.match(pruner, /collaboration-.*\\.dump/);
+  assert.match(pruner, /lstat/);
+  assert.match(pruner, /3650/);
+  assert.equal(packageJson.scripts["selfhost:backup-prune"], "node scripts/selfhost-backup-prune.mjs");
+});
