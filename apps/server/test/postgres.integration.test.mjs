@@ -400,8 +400,8 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
         }
       })));
       const forwardedUpdate = await remoteDocumentUpdate;
-      assert.ok(Number.isSafeInteger(forwardedUpdate.payload.clientSequence));
-      assert.ok(forwardedUpdate.payload.clientSequence >= 1);
+      assert.ok(Number.isSafeInteger(forwardedUpdate.payload.serverSequence));
+      assert.ok(forwardedUpdate.payload.serverSequence >= 1);
       const replicaDocument = createSharedDocument();
       try {
         replicaDocument.applyUpdate(new Uint8Array(Buffer.from(forwardedUpdate.payload.updateBase64, "base64")));
