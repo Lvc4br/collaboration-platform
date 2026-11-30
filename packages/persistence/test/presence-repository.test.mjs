@@ -47,12 +47,13 @@ test("in-memory presence heartbeat refreshes only unexpired leases and expiry re
   Date.now = () => now;
   try {
     await repository.joinPresence(lease({ leaseMs: 10_000 }));
+    await repository.joinPresence(lease({ connectionId: connectionB, leaseMs: 10_000 }));
     assert.deepEqual(await repository.heartbeat({ gatewayId: gatewayA, connectionIds: [connectionA], leaseMs: 20_000 }), [connectionA]);
     now += 15_000;
     assert.deepEqual(await repository.heartbeat({ gatewayId: gatewayA, leaseMs: 20_000 }), [connectionA]);
     now += 21_000;
     assert.deepEqual(await repository.heartbeat({ gatewayId: gatewayA, leaseMs: 20_000 }), []);
-    assert.equal(await repository.expireLeases(), 1);
+    assert.equal(await repository.expireLeases(), 2);
     assert.deepEqual(await repository.listActive({ sessionId }), []);
   } finally {
     Date.now = originalNow;
