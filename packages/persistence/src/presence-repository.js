@@ -126,56 +126,6 @@ export class PostgresPresenceRepository {
     });
   }
 
-  async setAwareness(input) {
-    const stateJson = validateAwarenessInput(input);
-    const leaseKey = JSON.stringify([input.gatewayId, input.connectionId]);
-    const lease = this.#leases.get(leaseKey);
-    if (!lease || lease.sessionId !== input.sessionId || lease.participantId !== input.participantId ||
-        lease.expiresAt <= Date.now()) return false;
-    const key = JSON.stringify([input.gatewayId, input.connectionId, input.documentId]);
-    this.#awareness.set(key, {
-      gatewayId: input.gatewayId, connectionId: input.connectionId,
-      sessionId: input.sessionId, participantId: input.participantId,
-      documentId: input.documentId, state: JSON.parse(stateJson), updatedAt: Date.now()
-    });
-    this.#publishAwareness(lease, input.documentId);
-    return true;
-  }
-
-  async removeAwareness({ gatewayId, connectionId, documentId }) {
-    validateUuid(gatewayId, "gatewayId");
-    validateUuid(connectionId, "connectionId");
-    if (typeof documentId !== "string" || !DOCUMENT_ID.test(documentId)) {
-      throw new TypeError("documentId must be a safe identifier of at most 128 characters.");
-    }
-    const key = JSON.stringify([gatewayId, connectionId, documentId]);
-    const awareness = this.#awareness.get(key);
-    if (!awareness) return false;
-    this.#awareness.delete(key);
-    this.#publishAwareness(awareness, documentId);
-    return true;
-  }
-
-  async listAwareness({ sessionId, documentId }) {
-    validateAwarenessReference({ sessionId, documentId });
-    const now = Date.now();
-    const participants = new Map();
-    for (const awareness of this.#awareness.values()) {
-      const lease = this.#leases.get(JSON.stringify([awareness.gatewayId, awareness.connectionId]));
-      if (!lease || lease.expiresAt <= now || awareness.sessionId !== sessionId ||
-          awareness.documentId !== documentId) continue;
-      const current = participants.get(awareness.participantId);
-      if (!current || awareness.updatedAt > current.updatedAt) {
-        participants.set(awareness.participantId, {
-          participantId: awareness.participantId,
-          state: awareness.state,
-          updatedAt: awareness.updatedAt
-        });
-      }
-    }
-    return [...participants.values()].sort((a, b) => a.participantId.localeCompare(b.participantId));
-  }
-
   async heartbeat({ gatewayId, connectionIds, leaseMs = DEFAULT_LEASE_MS }) {
     validateUuid(gatewayId, "gatewayId");
     validateLeaseMs(leaseMs);
@@ -394,6 +344,56 @@ export class InMemoryPresenceRepository {
     this.#leases.delete(key);
     this.#publish({ sessionId: lease.sessionId, participantId: lease.participantId });
     return { removed: true, sessionId: lease.sessionId, participantId: lease.participantId };
+  }
+
+  async setAwareness(input) {
+    const stateJson = validateAwarenessInput(input);
+    const leaseKey = JSON.stringify([input.gatewayId, input.connectionId]);
+    const lease = this.#leases.get(leaseKey);
+    if (!lease || lease.sessionId !== input.sessionId || lease.participantId !== input.participantId ||
+        lease.expiresAt <= Date.now()) return false;
+    const key = JSON.stringify([input.gatewayId, input.connectionId, input.documentId]);
+    this.#awareness.set(key, {
+      gatewayId: input.gatewayId, connectionId: input.connectionId,
+      sessionId: input.sessionId, participantId: input.participantId,
+      documentId: input.documentId, state: JSON.parse(stateJson), updatedAt: Date.now()
+    });
+    this.#publishAwareness(lease, input.documentId);
+    return true;
+  }
+
+  async removeAwareness({ gatewayId, connectionId, documentId }) {
+    validateUuid(gatewayId, "gatewayId");
+    validateUuid(connectionId, "connectionId");
+    if (typeof documentId !== "string" || !DOCUMENT_ID.test(documentId)) {
+      throw new TypeError("documentId must be a safe identifier of at most 128 characters.");
+    }
+    const key = JSON.stringify([gatewayId, connectionId, documentId]);
+    const awareness = this.#awareness.get(key);
+    if (!awareness) return false;
+    this.#awareness.delete(key);
+    this.#publishAwareness(awareness, documentId);
+    return true;
+  }
+
+  async listAwareness({ sessionId, documentId }) {
+    validateAwarenessReference({ sessionId, documentId });
+    const now = Date.now();
+    const participants = new Map();
+    for (const awareness of this.#awareness.values()) {
+      const lease = this.#leases.get(JSON.stringify([awareness.gatewayId, awareness.connectionId]));
+      if (!lease || lease.expiresAt <= now || awareness.sessionId !== sessionId ||
+          awareness.documentId !== documentId) continue;
+      const current = participants.get(awareness.participantId);
+      if (!current || awareness.updatedAt > current.updatedAt) {
+        participants.set(awareness.participantId, {
+          participantId: awareness.participantId,
+          state: awareness.state,
+          updatedAt: awareness.updatedAt
+        });
+      }
+    }
+    return [...participants.values()].sort((a, b) => a.participantId.localeCompare(b.participantId));
   }
 
   async heartbeat({ gatewayId, connectionIds, leaseMs = DEFAULT_LEASE_MS }) {
