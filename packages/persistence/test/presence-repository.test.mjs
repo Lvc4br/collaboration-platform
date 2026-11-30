@@ -81,11 +81,12 @@ test("Postgres presence repository writes lease changes and publishes transactio
           sql.includes("RETURNING session_id, participant_id")) {
         return { rows: [{ session_id: sessionId, participant_id: participantId }], rowCount: 1 };
       }
-      if (sql.includes("SELECT (SELECT COUNT(*)::int FROM expired)")) {
-        return { rows: [{ expired_count: 2, events_published: 1 }] };
+      if (sql.includes("SELECT COUNT(*)::int AS expired_count FROM expired")) {
+        return { rows: [{ expired_count: 2 }] };
       }
-      if (sql.includes("SELECT (SELECT COUNT(*)::int FROM removed)")) {
-        return { rows: [{ removed_count: 3, events_published: 2 }] };
+      if (sql.includes("DELETE FROM collaboration_presence_leases") &&
+          sql.includes("WHERE gateway_id = $1") && sql.includes("RETURNING connection_id")) {
+        return { rows: [{ connection_id: connectionA }, { connection_id: connectionB }, { connection_id: connectionA }], rowCount: 3 };
       }
       return { rows: [], rowCount: 1 };
     },
