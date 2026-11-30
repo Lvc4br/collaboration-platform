@@ -249,7 +249,7 @@ export function attachRealtime(server, {
 
   async function getDocument(sessionId, documentId, create = false) {
     if (!documentEventsHealthy || isClosing) {
-      throw new Error("Realtime document event stream is unavailable.");
+      throw new Error("Realtime event stream is unavailable.");
     }
     const key = documentKey(sessionId, documentId);
     const cached = documents.get(key);
@@ -273,7 +273,7 @@ export function attachRealtime(server, {
           const updates = state?.updates ?? [];
           for (const record of updates) shared.applyUpdate(record.update);
           if (isClosing || !documentEventsHealthy || !presenceEventsHealthy) {
-            throw new Error("Realtime document event stream is unavailable.");
+            throw new Error("Realtime event stream is unavailable.");
           }
 
           const latestSequence = updates.at(-1)?.sequence ?? state?.sequence ?? 0;
