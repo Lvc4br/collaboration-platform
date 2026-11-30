@@ -104,6 +104,39 @@ test("realtime bounds concurrent websocket authorization lookups", { timeout: 10
   }
 });
 
+test("realtime shutdown closes pending websocket authorization handshakes", { timeout: 10000 }, async () => {
+  const env = await setup({ maxPendingUpgrades: 1 });
+  try {
+    const host = await createSession(env.baseUrl);
+    const originalLookup = env.repository.getAccessIdentity.bind(env.repository);
+    let releaseLookup;
+    let enteredLookup;
+    const lookupGate = new Promise((resolve) => { releaseLookup = resolve; });
+    const lookupEntered = new Promise((resolve) => { enteredLookup = resolve; });
+    env.repository.getAccessIdentity = async (...args) => {
+      enteredLookup();
+      await lookupGate;
+      return originalLookup(...args);
+    };
+
+    const client = connect(env.wsUrl, host.accessToken);
+    client.on("error", () => {});
+    let opened = false;
+    client.once("open", () => { opened = true; });
+    await lookupEntered;
+
+    const closed = once(client, "close");
+    env.realtime.close();
+    releaseLookup();
+    await closed;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(opened, false, "a pending handshake must not complete after shutdown");
+    assert.equal(client.readyState, WebSocket.CLOSED);
+  } finally {
+    await env.close();
+  }
+});
+
 test("realtime rejects untrusted websocket origins and accepts configured origins", { timeout: 10000 }, async () => {
   const env = await setup({ allowedOrigins: ["https://editor.example"] });
   try {
