@@ -38,6 +38,38 @@ export class PostgresSessionRepository implements SessionRepository {
 export type { DocumentRepository, DocumentUpdateRecord } from "./document-repository.d.ts";
 export { InMemoryDocumentRepository, PostgresDocumentRepository } from "./document-repository.js";
 
+export interface PresenceLeaseInput {
+  gatewayId: string;
+  connectionId: string;
+  sessionId: string;
+  participantId: string;
+  displayName: string;
+  role: "owner" | "editor" | "viewer";
+  leaseMs?: number;
+}
+
+export interface ActivePresenceParticipant {
+  participantId: string;
+  displayName: string;
+  role: "owner" | "editor" | "viewer";
+  connections: number;
+  state: "active";
+}
+
+export interface PresenceRepository {
+  joinPresence(input: PresenceLeaseInput): Promise<{ joined: true; connectionId: string }>;
+  leavePresence(input: { gatewayId: string; connectionId: string }): Promise<{ removed: boolean; sessionId?: string; participantId?: string }>;
+  heartbeat(input: { gatewayId: string; leaseMs?: number }): Promise<number>;
+  listActive(input: { sessionId: string }): Promise<ActivePresenceParticipant[]>;
+  expireLeases(): Promise<number>;
+  removeGateway(input: { gatewayId: string }): Promise<number>;
+}
+
+export class InMemoryPresenceRepository implements PresenceRepository {}
+export class PostgresPresenceRepository implements PresenceRepository {
+  constructor(pool: { connect(): Promise<unknown>; query(text: string, values?: unknown[]): Promise<unknown> });
+}
+
 export function runMigrations(
   pool: { connect(): Promise<unknown> },
   options?: { directory?: string }
