@@ -906,13 +906,12 @@ export function attachRealtime(server, {
         socket.isAlive = false;
         socket.ping();
       }
+      const socketsWithPresence = [...wss.clients].filter((socket) => socket.presenceConnectionId);
       const renewedConnections = new Set(await presenceRepository.heartbeat({
         gatewayId, leaseMs: presenceLeaseMs
       }));
-      for (const socket of wss.clients) {
-        if (socket.presenceConnectionId && !renewedConnections.has(socket.presenceConnectionId)) {
-          socket.terminate();
-        }
+      for (const socket of socketsWithPresence) {
+        if (!renewedConnections.has(socket.presenceConnectionId)) socket.terminate();
       }
       await presenceRepository.expireLeases();
     })().catch(() => {
