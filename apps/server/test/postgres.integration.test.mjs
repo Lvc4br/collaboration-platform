@@ -174,7 +174,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       gatewayId: cascadeGateway, connectionId: cascadeConnection, sessionId, participantId,
       displayName: "Presence tester", role: "editor"
     });
-    const awarenessDocumentId = "src-main.ts";
+    const awarenessDocumentId = "src-main";
     const awarenessState = { cursor: { line: 12, character: 4 } };
     assert.equal(await presence.setAwareness({
       gatewayId: cascadeGateway, connectionId: cascadeConnection, sessionId, participantId,
@@ -402,14 +402,14 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       const ownerDocumentSync = nextSocketMessage(ownerSocket, "document.sync.response");
       ownerSocket.send(JSON.stringify(createEnvelope({
         type: "document.open", sessionId: host.sessionId, senderId: host.participantId,
-        payload: { documentId: "cross-gateway-awareness.ts" }
+        payload: { documentId: "cross-gateway-awareness" }
       })));
       assert.equal((await ownerDocumentSync).type, "document.sync.response");
 
       const guestDocumentSync = nextSocketMessage(guestSocket, "document.sync.response");
       guestSocket.send(JSON.stringify(createEnvelope({
         type: "document.open", sessionId: host.sessionId, senderId: guest.participantId,
-        payload: { documentId: "cross-gateway-awareness.ts" }
+        payload: { documentId: "cross-gateway-awareness" }
       })));
       assert.equal((await guestDocumentSync).type, "document.sync.response");
 
@@ -420,7 +420,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       const remoteAwareness = nextSocketMessage(guestSocket, "document.awareness");
       ownerSocket.send(JSON.stringify(createEnvelope({
         type: "document.awareness", sessionId: host.sessionId, senderId: host.participantId,
-        payload: { documentId: "cross-gateway-awareness.ts", state: awarenessState }
+        payload: { documentId: "cross-gateway-awareness", state: awarenessState }
       })));
       const awarenessMessage = await remoteAwareness;
       assert.equal(awarenessMessage.senderId, host.participantId);
@@ -429,7 +429,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       const awarenessRemoval = nextSocketMessage(guestSocket, "document.awareness.remove");
       ownerSocket.send(JSON.stringify(createEnvelope({
         type: "document.close", sessionId: host.sessionId, senderId: host.participantId,
-        payload: { documentId: "cross-gateway-awareness.ts" }
+        payload: { documentId: "cross-gateway-awareness" }
       })));
       const removedAwareness = await awarenessRemoval;
       assert.equal(removedAwareness.payload.participantId, host.participantId);
