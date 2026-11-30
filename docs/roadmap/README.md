@@ -28,7 +28,8 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] Per-connection rate limits for presence and document events, plus bounded pending-message queues.
 - [ ] Broader abuse, load, and distributed-rate-limit testing.
 - [x] PostgreSQL-backed cross-gateway participant presence snapshots, join/leave fan-out, per-connection leases, bounded expiry, and listener recovery.
-- [ ] Cross-gateway generic `presence.update` activity-state fan-out and distributed rate limiting.
+- [x] Cross-gateway generic `presence.update` activity-state fan-out.
+- [ ] Distributed rate limiting across gateways.
 
 
 ## M3 — Collaborative document editing
