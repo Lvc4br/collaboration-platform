@@ -143,7 +143,7 @@ export function attachRealtime(server, {
       throw new TypeError(`A document repository with ${method} is required.`);
     }
   }
-  for (const method of ["joinPresence", "leavePresence", "heartbeat", "listActive", "expireLeases", "removeGateway"]) {
+  for (const method of ["joinPresence", "leavePresence", "heartbeat", "listActive", "setAwareness", "removeAwareness", "listAwareness", "expireLeases", "removeGateway"]) {
     if (typeof presenceRepository?.[method] !== "function") {
       throw new TypeError(`A presence repository with ${method} is required.`);
     }
@@ -237,7 +237,11 @@ export function attachRealtime(server, {
   async function handlePresenceEvent(event) {
     if (isClosing || !presenceEventsHealthy) return;
     try {
-      await syncPresence(event.sessionId);
+      if (event.type === "awareness") {
+        await syncDocumentAwareness(event);
+      } else {
+        await syncPresence(event.sessionId);
+      }
     } catch {
       // A failed authoritative read means the gateway cannot safely publish
       // participant state; force clients to reconnect and rebuild snapshots.
@@ -302,6 +306,7 @@ export function attachRealtime(server, {
             shared,
             subscribers: new Set(),
             awareness: new Map(),
+            awarenessQueue: Promise.resolve(),
             writeQueue: Promise.resolve(),
             updatesSinceSnapshot: updates.length >= SNAPSHOT_COMPACT_UPDATE_THRESHOLD ||
               replayBytes >= SNAPSHOT_COMPACT_BYTES_THRESHOLD ? 0 : updates.length,
@@ -372,26 +377,54 @@ export function attachRealtime(server, {
     await entry.writeQueue;
   }
 
-  function removeDocumentAwareness(entry, sessionId, documentId, participantId) {
-    const stillSubscribed = [...entry.subscribers].some(
-      (peer) => peer.participantId === participantId && peer.readyState === WebSocket.OPEN
-    );
-    if (stillSubscribed || !entry.awareness.delete(participantId)) return;
-    broadcastDocument(entry, createEnvelope({
-      type: "document.awareness.remove",
-      sessionId,
-      senderId: "server",
-      payload: { documentId, participantId }
-    }));
+  function enqueueAwareness(entry, operation) {
+    const result = entry.awarenessQueue.then(operation);
+    entry.awarenessQueue = result.catch(() => {});
+    return result;
   }
 
-  function closeSocketDocuments(socket) {
+  async function refreshDocumentAwareness(entry, sessionId, documentId, participantId, except) {
+    const active = await presenceRepository.listAwareness({ sessionId, documentId });
+    const current = active.find((item) => item.participantId === participantId);
+    if (current) {
+      const previous = entry.awareness.get(participantId);
+      if (JSON.stringify(previous) === JSON.stringify(current.state)) return;
+      entry.awareness.set(participantId, current.state);
+      broadcastDocument(entry, createEnvelope({
+        type: "document.awareness", sessionId, senderId: participantId,
+        payload: { documentId, state: current.state }
+      }), except);
+      return;
+    }
+    if (entry.awareness.delete(participantId)) {
+      broadcastDocument(entry, createEnvelope({
+        type: "document.awareness.remove", sessionId, senderId: "server",
+        payload: { documentId, participantId }
+      }), except);
+    }
+  }
+
+  async function syncDocumentAwareness(event) {
+    if (event.gatewayId === gatewayId) return;
+    const entry = documents.get(documentKey(event.sessionId, event.documentId));
+    if (!entry) return;
+    await enqueueAwareness(entry, () =>
+      refreshDocumentAwareness(entry, event.sessionId, event.documentId, event.participantId)
+    );
+  }
+
+  async function closeSocketDocuments(socket) {
     socket.transferAssembler?.close();
     for (const documentId of socket.documentIds ?? []) {
       const entry = documents.get(documentKey(socket.sessionId, documentId));
       if (!entry) continue;
       entry.subscribers.delete(socket);
-      removeDocumentAwareness(entry, socket.sessionId, documentId, socket.participantId);
+      await enqueueAwareness(entry, async () => {
+        await presenceRepository.removeAwareness({
+          gatewayId, connectionId: socket.presenceConnectionId, documentId
+        });
+        await refreshDocumentAwareness(entry, socket.sessionId, documentId, socket.participantId);
+      });
     }
     socket.documentIds?.clear();
   }
