@@ -180,6 +180,16 @@ test("Postgres presence repository writes lease changes and publishes transactio
     cursor: { documentUri: "file:///src-main.ts", line: 3, character: 7 }
   };
   assert.equal(await repository.setPresenceState({ ...lease(), state: activityState }), true);
+  await assert.rejects(
+    repository.setPresenceState({ ...lease(), state: { state: "away" } }),
+    /active, idle, or focused/
+  );
+  await assert.rejects(
+    repository.setPresenceState({
+      ...lease(), state: { state: "idle", cursor: { documentUri: "file:///main.ts", line: -1, character: 0 } }
+    }),
+    /non-negative line\/character/
+  );
   assert.deepEqual(await repository.listActive({ sessionId }), [{
     participantId, displayName: "Luca", role: "editor", connections: 2,
     state: "focused", cursor: activityState.cursor
