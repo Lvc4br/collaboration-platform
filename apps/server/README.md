@@ -42,6 +42,8 @@ Important configuration:
 - COLLABORATION_ALLOWED_ORIGINS for exact browser origins
 - COLLABORATION_MAX_PENDING_UPGRADES (1–1000; default 64)
 - COLLABORATION_PRESENCE_LEASE_MS (10,000–600,000; default 90,000)
+- COLLABORATION_MAX_CONNECTIONS_PER_SESSION (1–1,000; default 32; cluster-wide in PostgreSQL mode)
+- COLLABORATION_MAX_TOTAL_CONNECTIONS (1–5,000; default 500; cluster-wide in PostgreSQL mode)
 
 Do not commit database credentials. Use a secret manager or deployment environment.
 
