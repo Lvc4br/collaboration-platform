@@ -63,6 +63,15 @@ export interface PresenceRepository {
   listActive(input: { sessionId: string }): Promise<ActivePresenceParticipant[]>;
   expireLeases(): Promise<number>;
   removeGateway(input: { gatewayId: string }): Promise<number>;
+  subscribe?(
+    listener: (event: { sessionId: string; participantId: string }) => void | Promise<void>,
+    options?: {
+      onDisconnect?: (error?: Error) => void | Promise<void>;
+      onReconnect?: () => void | Promise<void>;
+      reconnectDelayMs?: number;
+      maxReconnectDelayMs?: number;
+    }
+  ): Promise<() => Promise<void>>;
 }
 
 export class InMemoryPresenceRepository implements PresenceRepository {}

@@ -1,4 +1,5 @@
 import test from "node:test";
+import { EventEmitter } from "node:events";
 import assert from "node:assert/strict";
 import { InMemoryPresenceRepository, PostgresPresenceRepository } from "../src/presence-repository.js";
 
@@ -114,4 +115,122 @@ test("Postgres presence repository writes lease changes and publishes transactio
   assert.ok(calls.filter((call) => call.sql.includes("pg_notify('collaboration_presence_events'")).length >= 2);
   assert.ok(calls.some((call) => call.sql === "COMMIT"));
   assert.ok(calls.some((call) => call.sql === "RELEASE"));
+});
+
+
+test("Postgres presence subscription validates events and reconnects its dedicated listener", async () => {
+  const clients = [];
+  const calls = [];
+  const repository = new PostgresPresenceRepository({
+    async connect() {
+      const client = new EventEmitter();
+      client.query = async (sql) => { calls.push(sql); return { rows: [] }; };
+      client.release = (error) => calls.push(error ? "RELEASE_ERROR" : "RELEASE");
+      clients.push(client);
+      return client;
+    }
+  });
+  const events = [];
+  let reconnected = 0;
+  const unsubscribe = await repository.subscribe((event) => events.push(event), {
+    reconnectDelayMs: 5,
+    maxReconnectDelayMs: 10,
+    onReconnect: () => { reconnected += 1; }
+  });
+
+  clients[0].emit("notification", {
+    channel: "collaboration_presence_events",
+    payload: JSON.stringify({ sessionId, participantId })
+  });
+  clients[0].emit("notification", {
+    channel: "collaboration_presence_events",
+    payload: JSON.stringify({ sessionId, participantId: "invalid" })
+  });
+  clients[0].emit("notification", {
+    channel: "collaboration_document_events",
+    payload: JSON.stringify({ sessionId, participantId })
+  });
+  assert.deepEqual(events, [{ sessionId, participantId }]);
+
+  clients[0].emit("error", new Error("listener lost"));
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(clients.length, 2);
+  assert.equal(reconnected, 1);
+  assert.ok(calls.includes("LISTEN collaboration_presence_events"));
+
+  await unsubscribe();
+  assert.ok(calls.includes("UNLISTEN collaboration_presence_events"));
+  assert.equal(calls.filter((item) => item === "RELEASE").length, 1);
+});
+
+
+test("Postgres presence subscription fails startup and cancels retry when LISTEN disconnects during setup", async () => {
+  const client = new EventEmitter();
+  let connects = 0;
+  let releases = 0;
+  let disconnects = 0;
+  client.query = async (sql) => {
+    if (sql.startsWith("LISTEN ")) client.emit("error", new Error("connection lost during LISTEN"));
+    return { rows: [] };
+  };
+  client.release = () => { releases += 1; };
+  const repository = new PostgresPresenceRepository({
+    async connect() { connects += 1; return client; }
+  });
+
+  await assert.rejects(repository.subscribe(() => {}, {
+    reconnectDelayMs: 1,
+    maxReconnectDelayMs: 2,
+    onDisconnect: () => { disconnects += 1; }
+  }), /lost during setup/);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  assert.equal(connects, 1, "failed initial subscription must not leave an orphan reconnect timer");
+  assert.equal(releases, 1, "the failed dedicated client must be released exactly once");
+  assert.equal(disconnects, 1);
+});
+
+
+test("Postgres presence listener retries when reconnect reconciliation fails", async () => {
+  const clients = [];
+  const repository = new PostgresPresenceRepository({
+    async connect() {
+      const client = new EventEmitter();
+      client.query = async () => ({ rows: [] });
+      client.release = () => {};
+      clients.push(client);
+      return client;
+    }
+  });
+  let healthy = true;
+  let reconcileAttempts = 0;
+  let resolveHealthy;
+  const recovered = new Promise((resolve) => { resolveHealthy = resolve; });
+  const keepAlive = setInterval(() => {}, 1_000);
+  try {
+    const unsubscribe = await repository.subscribe(() => {}, {
+      reconnectDelayMs: 1,
+      maxReconnectDelayMs: 5,
+      onDisconnect: () => { healthy = false; },
+      onReconnect: async () => {
+        reconcileAttempts += 1;
+        if (reconcileAttempts === 1) {
+          healthy = true;
+          throw new Error("authoritative reconciliation failed");
+        }
+        healthy = true;
+        resolveHealthy();
+      }
+    });
+
+    clients[0].emit("error", new Error("listener lost"));
+    await recovered;
+    assert.equal(clients.length, 3);
+    assert.equal(reconcileAttempts, 2);
+    assert.equal(healthy, true);
+
+    await unsubscribe();
+  } finally {
+    clearInterval(keepAlive);
+  }
 });

@@ -1,3 +1,5 @@
+import { subscribePostgresNotifications } from "./postgres-notification-listener.js";
+
 const DEFAULT_LEASE_MS = 90_000;
 const MIN_LEASE_MS = 10_000;
 const MAX_LEASE_MS = 10 * 60_000;
@@ -151,6 +153,19 @@ export class PostgresPresenceRepository {
                 (SELECT COUNT(*)::int FROM notified) AS events_published`
       );
       return Number(result.rows[0]?.expired_count ?? 0);
+    });
+  }
+
+  async subscribe(listener, options = {}) {
+    if (typeof listener !== "function") throw new TypeError("A presence event listener is required.");
+    return subscribePostgresNotifications(this.pool, {
+      ...options,
+      channels: ["collaboration_presence_events"],
+      listener: (_channel, event) => {
+        if (typeof event?.sessionId !== "string" || !UUID.test(event.sessionId) ||
+            typeof event?.participantId !== "string" || !UUID.test(event.participantId)) return;
+        return listener(event);
+      }
     });
   }
 
