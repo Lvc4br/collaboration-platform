@@ -47,7 +47,7 @@ Do not commit database credentials. Use a secret manager or deployment environme
 
 ## Current limitations
 
-- Ephemeral presence.update payloads and Yjs awareness/cursor state remain gateway-local.
+- Ephemeral presence.update payloads remain gateway-local; Yjs cursor/selection awareness is shared across gateways through short-lived per-connection leases and notifications.
 - Global connection admission limits are per gateway, not cluster-wide.
 - Active permission changes are revalidated on messages and heartbeat, but are not pushed immediately to every connected client.
 - Workspace file writes, path authorization, terminal, debugger, and remote execution are not implemented.
