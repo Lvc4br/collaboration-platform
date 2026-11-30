@@ -39,7 +39,7 @@ Session creation, joining, role changes, and leaving use transactions. Operation
 
 ## Realtime presence leases
 
-Migration `004_presence_leases.sql` creates per-connection leases scoped by
+Migrations `004_presence_leases.sql` and `005_presence_delete_notifications.sql` create per-connection leases scoped by and publish cascaded lease deletions.
 gateway, session, and participant. Each WebSocket connection receives its own
 UUID lease; this prevents a delayed close event from accidentally removing a
 newer connection for the same participant.
