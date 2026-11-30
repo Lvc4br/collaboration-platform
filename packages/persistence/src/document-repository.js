@@ -224,14 +224,6 @@ export class PostgresDocumentRepository {
     let reconnectTimer = null;
     let reconnectDelay = retryMinMs;
     let reconnecting = false;
-    let initialResolve;
-    let initialReject;
-    const initialConnection = new Promise((resolve, reject) => {
-      initialResolve = resolve;
-      initialReject = reject;
-    });
-    let firstConnection = true;
-
     const notifyListener = (event) => {
       if (closed) return;
       try { Promise.resolve(listener(event)).catch(() => {}); } catch { /* isolate subscribers */ }
@@ -295,12 +287,7 @@ export class PostgresDocumentRepository {
         }
         currentClient = client;
         reconnectDelay = retryMinMs;
-        if (!reconnectingAttempt) {
-          firstConnection = false;
-          initialResolve();
-        } else {
-          await onReconnect();
-        }
+        if (reconnectingAttempt) await onReconnect();
         // The initial connection is ready only after LISTEN has succeeded.
       } catch (error) {
         if (client) {
@@ -312,7 +299,6 @@ export class PostgresDocumentRepository {
             try { client.release(true); } catch { /* preserve connection error */ }
           }
         }
-        if (!reconnectingAttempt && firstConnection) initialReject(error);
         throw error;
       } finally {
         reconnecting = false;
@@ -320,9 +306,8 @@ export class PostgresDocumentRepository {
       }
     };
 
+    // Startup resolves only after the initial LISTEN succeeds; failures abort startup.
     await connect(false);
-    // Keep the promise explicit so startup callers receive a rejection when LISTEN fails.
-    await initialConnection;
     const unsubscribe = async () => {
       if (closed) return;
       closed = true;
