@@ -7,7 +7,8 @@ import { createCollaborationServer } from "../src/index.js";
 import { attachRealtime } from "../src/realtime.js";
 import {
   InMemorySessionRepository,
-  InMemoryDocumentRepository
+  InMemoryDocumentRepository,
+  InMemoryPresenceRepository
 } from "../../../packages/persistence/src/index.js";
 
 async function setup({
