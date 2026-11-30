@@ -15,7 +15,8 @@ async function setup({
   documentRepository = new InMemoryDocumentRepository(),
   eventRateLimits = {},
   maxConnectionsPerSession,
-  maxTotalConnections
+  maxTotalConnections,
+  allowedOrigins
 } = {}) {
   const server = createCollaborationServer({ repository });
   const realtime = attachRealtime(server, {
@@ -23,7 +24,8 @@ async function setup({
     documentRepository,
     eventRateLimits,
     ...(maxConnectionsPerSession === undefined ? {} : { maxConnectionsPerSession }),
-    ...(maxTotalConnections === undefined ? {} : { maxTotalConnections })
+    ...(maxTotalConnections === undefined ? {} : { maxTotalConnections }),
+    ...(allowedOrigins === undefined ? {} : { allowedOrigins })
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -44,8 +46,10 @@ async function setup({
 }
 const realtimeClients = new Set();
 
-function connect(url, token) {
-  const socket = new WebSocket(url, { headers: { authorization: `Bearer ${token}` } });
+function connect(url, token, extraHeaders = {}) {
+  const socket = new WebSocket(url, {
+    headers: { authorization: `Bearer ${token}`, ...extraHeaders }
+  });
   realtimeClients.add(socket);
   socket.once("close", () => realtimeClients.delete(socket));
   return socket;
@@ -60,6 +64,28 @@ async function createSession(baseUrl) {
   assert.equal(response.status, 201);
   return response.json();
 }
+
+test("realtime rejects untrusted websocket origins and accepts configured origins", { timeout: 10000 }, async () => {
+  const env = await setup({ allowedOrigins: ["https://editor.example"] });
+  try {
+    const host = await createSession(env.baseUrl);
+    const rejected = connect(env.wsUrl, host.accessToken, { origin: "https://attacker.example" });
+    rejected.on("error", () => {});
+    const denied = new Promise((resolve) => {
+      rejected.once("unexpected-response", (_request, response) => resolve(response.statusCode));
+    });
+    assert.equal(await denied, 403);
+    rejected.terminate();
+
+    const trusted = connect(env.wsUrl, host.accessToken, { origin: "https://editor.example" });
+    const snapshot = nextMessage(trusted, "trusted-origin snapshot");
+    await once(trusted, "open");
+    assert.equal((await snapshot).type, "session.snapshot");
+    trusted.close();
+  } finally {
+    await env.close();
+  }
+});
 
 test("authenticated websocket receives snapshot and presence join is session scoped", { timeout: 15000 }, async () => {
   const env = await setup();
