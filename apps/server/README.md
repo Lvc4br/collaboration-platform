@@ -1,8 +1,8 @@
 # @collaboration-platform/server
 
-Pre-alpha local collaboration API and realtime presence transport.
+Pre-alpha collaboration API and realtime gateway.
 
-## Run
+## Run locally
 
 From the repository root:
 
@@ -11,35 +11,44 @@ npm install
 npm run start --workspace @collaboration-platform/server
 ```
 
-The server binds to `127.0.0.1:4317` by default. Set `PORT` to change the port.
+The server binds to 127.0.0.1:4317 by default. Set PORT to change the port.
 
 ## HTTP endpoints
 
-- `GET /health`
-- `POST /v1/sessions` — JSON: `{ "displayName": "Host" }`
-- `POST /v1/sessions/:id/join` — JSON: `{ "displayName": "Guest", "inviteToken": "..." }`
-- `GET /v1/sessions/:id` — bearer access token required
-- `PATCH /v1/sessions/:id/participants/:participantId` — owner token; role `editor` or `viewer`
-- `DELETE /v1/sessions/:id/participants/me` — leave session
+- GET /health
+- POST /v1/sessions — create a session
+- POST /v1/sessions/:id/join — join with an invitation token
+- GET /v1/sessions/:id — read session metadata with a bearer token
+- PATCH /v1/sessions/:id/participants/:participantId — owner changes role to editor or viewer
+- DELETE /v1/sessions/:id/participants/me — leave a session
 
 ## WebSocket endpoint
 
-Connect to `ws://127.0.0.1:4317/v1/realtime` after creating or joining a session. Send the access token in the HTTP Upgrade `Authorization: Bearer <token>` header. Do not put tokens in query strings.
+Connect to ws://127.0.0.1:4317/v1/realtime after creating or joining a session. Send the access token in the HTTP Upgrade Authorization: Bearer header; never put tokens in query strings.
 
-The server authenticates the token, derives the participant and session identity, and sends an initial `session.snapshot`. Other participants' online/offline transitions are broadcast as `session.join` and `session.leave` envelopes. Presence is in-memory, single-process, and not durable.
+The gateway authenticates each connection, sends a session.snapshot, and broadcasts session.join/session.leave transitions. In PostgreSQL mode, snapshots and transitions are shared across gateway instances through per-connection presence leases, heartbeat expiry, and PostgreSQL notifications. In memory mode, presence is shared only by gateways using the same in-memory repository instance.
 
-The initial transport has an 8 KiB frame limit, rejects binary frames, and uses ping/pong heartbeats. The VS Code extension manages connection status and bounded reconnect.
+Collaborative documents use Yjs with durable snapshot-plus-journal storage in PostgreSQL. Committed document updates are fanned out between gateways through PostgreSQL LISTEN/NOTIFY. The VS Code extension handles document synchronization and bounded reconnect.
 
-## Persistence
+## Persistence and deployment
 
-The default local entry point uses in-memory storage. A PostgreSQL adapter/schema exists; bootstrap and migration wiring is tracked in a separate pull request and must be reviewed before use.
+Local development defaults to in-memory persistence. Production requires PostgreSQL and automatically applies pending numbered SQL migrations before the HTTP listener opens.
 
-## Limitations and safety
+Important configuration:
 
-This is not a production service:
-- No collaborative document synchronization, Yjs, remote cursors, or selections.
-- No account system, refresh tokens, distributed rate limiting, or durable audit log.
-- Existing WebSocket connections are not yet actively invalidated on token revocation.
-- Realtime fan-out is in-process only and does not work across multiple server instances.
-- No terminal, filesystem, debugger, or remote execution endpoint exists.
-- Bind is loopback-only. Do not expose this server to a network or deploy it publicly.
+- COLLABORATION_STORAGE=postgres in production
+- DATABASE_URL or DATABASE_URL_FILE for the PostgreSQL connection
+- DATABASE_POOL_MAX (1–100; default 10)
+- COLLABORATION_ALLOWED_ORIGINS for exact browser origins
+- COLLABORATION_MAX_PENDING_UPGRADES (1–1000; default 64)
+- COLLABORATION_PRESENCE_LEASE_MS (10,000–600,000; default 90,000)
+
+Do not commit database credentials. Use a secret manager or deployment environment.
+
+## Current limitations
+
+- Ephemeral presence.update payloads and Yjs awareness/cursor state remain gateway-local.
+- Global connection admission limits are per gateway, not cluster-wide.
+- Active permission changes are revalidated on messages and heartbeat, but are not pushed immediately to every connected client.
+- Workspace file writes, path authorization, terminal, debugger, and remote execution are not implemented.
+- This remains pre-alpha software; do not expose an unreviewed deployment publicly.
