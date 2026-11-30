@@ -159,8 +159,8 @@ export class PostgresPresenceRepository {
   async subscribe(listener, options = {}) {
     if (typeof listener !== "function") throw new TypeError("A presence event listener is required.");
     return subscribePostgresNotifications(this.pool, {
-      channels: ["collaboration_presence_events"],
       ...options,
+      channels: ["collaboration_presence_events"],
       listener: (_channel, event) => {
         if (typeof event?.sessionId !== "string" || !UUID.test(event.sessionId) ||
             typeof event?.participantId !== "string" || !UUID.test(event.participantId)) return;
