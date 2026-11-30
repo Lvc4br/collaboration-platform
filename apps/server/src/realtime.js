@@ -10,6 +10,7 @@ const MAX_DOCUMENTS_PER_SESSION = 64;
 const SNAPSHOT_COMPACT_UPDATE_THRESHOLD = 500;
 const SNAPSHOT_COMPACT_BYTES_THRESHOLD = 1024 * 1024;
 const HEARTBEAT_INTERVAL_MS = 30_000;
+const HEARTBEAT_CONCURRENCY = 8;
 const MAX_OUTBOUND_BUFFER_BYTES = 2 * 1024 * 1024;
 const TRANSFER_CHUNK_BYTES = 48 * 1024;
 const MAX_PENDING_MESSAGES_PER_SOCKET = 416;
@@ -107,7 +108,8 @@ export function attachRealtime(server, {
   maxConnectionsPerSession = 32,
   maxTotalConnections = 500,
   allowedOrigins = [],
-  maxPendingUpgrades = 64
+  maxPendingUpgrades = 64,
+  heartbeatIntervalMs = HEARTBEAT_INTERVAL_MS
 }) {
   if (!Number.isSafeInteger(maxConnectionsPerSession) || maxConnectionsPerSession < 1 || maxConnectionsPerSession > 1000) {
     throw new RangeError('maxConnectionsPerSession must be an integer between 1 and 1000.');
@@ -129,6 +131,9 @@ export function attachRealtime(server, {
   const allowedOriginSet = new Set(allowedOrigins);
   if (!Number.isSafeInteger(maxPendingUpgrades) || maxPendingUpgrades < 1 || maxPendingUpgrades > 1000) {
     throw new RangeError("maxPendingUpgrades must be an integer between 1 and 1000.");
+  }
+  if (!Number.isSafeInteger(heartbeatIntervalMs) || heartbeatIntervalMs < 10 || heartbeatIntervalMs > 120_000) {
+    throw new RangeError("heartbeatIntervalMs must be an integer between 10 and 120000.");
   }
   let pendingUpgrades = 0;
   if (!repository || typeof repository.getAccessIdentity !== "function") {
@@ -736,33 +741,45 @@ export function attachRealtime(server, {
     if (heartbeatRunning) return;
     heartbeatRunning = true;
     void (async () => {
-      for (const socket of wss.clients) {
-        if (socket.readyState !== WebSocket.OPEN) continue;
-        if (socket.isAlive === false) { socket.terminate(); continue; }
-        const identity = await repository.getAccessIdentity(socket.accessTokenHash);
-        const session = identity?.sessionId === socket.sessionId &&
-          identity?.participantId === socket.participantId
-          ? await repository.getSession(socket.sessionId) : null;
-        const participant = session?.status === "active"
-          ? session.participants.find((item) => item.id === socket.participantId)
-          : null;
-        if (!identity || !participant) {
-          socket.close(1008, "Session access was revoked or participant is no longer active.");
-          continue;
+      const sockets = [...wss.clients];
+      let nextIndex = 0;
+      const worker = async () => {
+        while (nextIndex < sockets.length) {
+          const socket = sockets[nextIndex++];
+          if (socket.readyState !== WebSocket.OPEN) continue;
+          if (socket.isAlive === false) {
+            socket.terminate();
+            continue;
+          }
+          try {
+            const identity = await repository.getAccessIdentity(socket.accessTokenHash);
+            const session = identity?.sessionId === socket.sessionId &&
+              identity?.participantId === socket.participantId
+              ? await repository.getSession(socket.sessionId) : null;
+            const participant = session?.status === "active"
+              ? session.participants.find((item) => item.id === socket.participantId)
+              : null;
+            if (!identity || !participant) {
+              socket.close(1008, "Session access was revoked or participant is no longer active.");
+              continue;
+            }
+            socket.isAlive = false;
+            socket.ping();
+          } catch {
+            // A single repository failure must not evict unrelated sessions.
+            // Fail closed for this connection and continue the bounded sweep.
+            if (socket.readyState === WebSocket.OPEN) {
+              socket.close(1011, "Could not revalidate realtime authorization.");
+            }
+          }
         }
-        socket.isAlive = false;
-        socket.ping();
-      }
-    })().catch(() => {
-      // If authorization cannot be revalidated, fail closed rather than
-      // retaining a potentially revoked realtime capability.
-      for (const socket of wss.clients) {
-        if (socket.readyState === WebSocket.OPEN) {
-          socket.close(1011, "Could not revalidate realtime authorization.");
-        }
-      }
-    }).finally(() => { heartbeatRunning = false; });
-  }, HEARTBEAT_INTERVAL_MS);
+      };
+      await Promise.all(Array.from(
+        { length: Math.min(HEARTBEAT_CONCURRENCY, sockets.length) },
+        () => worker()
+      ));
+    })().finally(() => { heartbeatRunning = false; });
+  }, heartbeatIntervalMs);
 
   return {
     close() {

@@ -17,7 +17,8 @@ async function setup({
   maxConnectionsPerSession,
   maxTotalConnections,
   allowedOrigins,
-  maxPendingUpgrades
+  maxPendingUpgrades,
+  heartbeatIntervalMs
 } = {}) {
   const server = createCollaborationServer({ repository });
   const realtime = attachRealtime(server, {
@@ -27,7 +28,8 @@ async function setup({
     ...(maxConnectionsPerSession === undefined ? {} : { maxConnectionsPerSession }),
     ...(maxTotalConnections === undefined ? {} : { maxTotalConnections }),
     ...(allowedOrigins === undefined ? {} : { allowedOrigins }),
-    ...(maxPendingUpgrades === undefined ? {} : { maxPendingUpgrades })
+    ...(maxPendingUpgrades === undefined ? {} : { maxPendingUpgrades }),
+    ...(heartbeatIntervalMs === undefined ? {} : { heartbeatIntervalMs })
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -66,6 +68,33 @@ async function createSession(baseUrl) {
   assert.equal(response.status, 201);
   return response.json();
 }
+
+test("realtime heartbeat isolates repository failures to the affected connection", { timeout: 10000 }, async () => {
+  const env = await setup({ heartbeatIntervalMs: 25 });
+  try {
+    const firstHost = await createSession(env.baseUrl);
+    const secondHost = await createSession(env.baseUrl);
+    const failingSocket = connect(env.wsUrl, firstHost.accessToken);
+    const healthySocket = connect(env.wsUrl, secondHost.accessToken);
+    failingSocket.on("error", () => {});
+    healthySocket.on("error", () => {});
+    await Promise.all([once(failingSocket, "open"), once(healthySocket, "open")]);
+
+    const failingHash = createHash("sha256").update(firstHost.accessToken).digest("hex");
+    const originalLookup = env.repository.getAccessIdentity.bind(env.repository);
+    env.repository.getAccessIdentity = async (tokenHash) => {
+      if (tokenHash === failingHash) throw new Error("simulated repository outage for one connection");
+      return originalLookup(tokenHash);
+    };
+
+    const [code] = await once(failingSocket, "close");
+    assert.equal(code, 1011);
+    assert.equal(healthySocket.readyState, WebSocket.OPEN);
+    healthySocket.close();
+  } finally {
+    await env.close();
+  }
+});
 
 test("realtime bounds concurrent websocket authorization lookups", { timeout: 10000 }, async () => {
   const env = await setup({ maxPendingUpgrades: 1 });

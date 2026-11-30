@@ -37,7 +37,7 @@
 - Self-host Compose baseline keeps PostgreSQL private, binds the app to host loopback, mounts database credentials as secrets, and runs the server as a non-root read-only container with dropped capabilities.
 - Document subscription checks and subscriber-scoped broadcasts.
 - Durable update journal, optimistic sequence checks, snapshot compaction, and idempotency receipts.
-- Active WebSocket grants are revalidated on inbound messages and heartbeat; revoked tokens/participants are disconnected.
+- Active WebSocket grants are revalidated on inbound messages and heartbeat; revoked tokens/participants are disconnected. Heartbeat authorization sweeps use bounded concurrency, and a repository failure closes only the affected connection rather than unrelated sessions.
 - VS Code SecretStorage for access tokens.
 - Explicit workspace-sharing consent, workspace-relative paths, and default exclusions for common secret files/directories and binary/out-of-workspace content.
 
