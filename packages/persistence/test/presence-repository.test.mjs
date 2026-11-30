@@ -1,4 +1,5 @@
 import test from "node:test";
+import { EventEmitter } from "node:events";
 import assert from "node:assert/strict";
 import { InMemoryPresenceRepository, PostgresPresenceRepository } from "../src/presence-repository.js";
 
@@ -114,4 +115,50 @@ test("Postgres presence repository writes lease changes and publishes transactio
   assert.ok(calls.filter((call) => call.sql.includes("pg_notify('collaboration_presence_events'")).length >= 2);
   assert.ok(calls.some((call) => call.sql === "COMMIT"));
   assert.ok(calls.some((call) => call.sql === "RELEASE"));
+});
+
+
+test("Postgres presence subscription validates events and reconnects its dedicated listener", async () => {
+  const clients = [];
+  const calls = [];
+  const repository = new PostgresPresenceRepository({
+    async connect() {
+      const client = new EventEmitter();
+      client.query = async (sql) => { calls.push(sql); return { rows: [] }; };
+      client.release = (error) => calls.push(error ? "RELEASE_ERROR" : "RELEASE");
+      clients.push(client);
+      return client;
+    }
+  });
+  const events = [];
+  let reconnected = 0;
+  const unsubscribe = await repository.subscribe((event) => events.push(event), {
+    reconnectDelayMs: 5,
+    maxReconnectDelayMs: 10,
+    onReconnect: () => { reconnected += 1; }
+  });
+
+  clients[0].emit("notification", {
+    channel: "collaboration_presence_events",
+    payload: JSON.stringify({ sessionId, participantId })
+  });
+  clients[0].emit("notification", {
+    channel: "collaboration_presence_events",
+    payload: JSON.stringify({ sessionId, participantId: "invalid" })
+  });
+  clients[0].emit("notification", {
+    channel: "collaboration_document_events",
+    payload: JSON.stringify({ sessionId, participantId })
+  });
+  assert.deepEqual(events, [{ sessionId, participantId }]);
+
+  clients[0].emit("error", new Error("listener lost"));
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(clients.length, 2);
+  assert.equal(reconnected, 1);
+  assert.ok(calls.includes("LISTEN collaboration_presence_events"));
+
+  await unsubscribe();
+  assert.ok(calls.includes("UNLISTEN collaboration_presence_events"));
+  assert.equal(calls.filter((item) => item === "RELEASE").length, 1);
 });
