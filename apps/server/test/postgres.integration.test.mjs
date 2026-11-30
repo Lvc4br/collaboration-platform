@@ -32,7 +32,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     });
 
     assert.deepEqual(await runMigrations(scopedPool), [
-      "001_initial.sql", "002_document_journal.sql", "003_document_snapshots.sql", "004_presence_leases.sql", "005_presence_delete_notifications.sql"
+      "001_initial.sql", "002_document_journal.sql", "003_document_snapshots.sql", "004_presence_leases.sql", "005_presence_delete_notifications.sql", "006_document_awareness_leases.sql"
     ]);
     assert.deepEqual(await runMigrations(scopedPool), []);
 
@@ -117,20 +117,46 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       gatewayId: cascadeGateway, connectionId: cascadeConnection, sessionId, participantId,
       displayName: "Presence tester", role: "editor"
     });
+    const awarenessDocumentId = "src/main.ts";
+    const awarenessState = { cursor: { line: 12, character: 4 } };
+    assert.equal(await presence.setAwareness({
+      gatewayId: cascadeGateway, connectionId: cascadeConnection, sessionId, participantId,
+      documentId: awarenessDocumentId, state: awarenessState
+    }), true);
+    assert.deepEqual((await presence.listAwareness({ sessionId, documentId: awarenessDocumentId })).map((item) => item.state), [
+      awarenessState
+    ]);
+
     const cascadeListener = new PostgresPresenceRepository(scopedPool);
     let resolveCascadeEvent;
+    let resolveAwarenessCascadeEvent;
     const cascadeEvent = new Promise((resolve) => { resolveCascadeEvent = resolve; });
-    const unsubscribeCascade = await cascadeListener.subscribe(resolveCascadeEvent);
+    const awarenessCascadeEvent = new Promise((resolve) => { resolveAwarenessCascadeEvent = resolve; });
+    const unsubscribeCascade = await cascadeListener.subscribe((event) => {
+      if (event.type === "awareness") resolveAwarenessCascadeEvent(event);
+      else resolveCascadeEvent(event);
+    });
     await scopedPool.query(
       "DELETE FROM session_participants WHERE session_id = $1 AND id = $2",
       [sessionId, participantId]
     );
-    const cascadeNotification = await Promise.race([
-      cascadeEvent,
-      new Promise((_, reject) => setTimeout(() => reject(new Error("Presence cascade notification timed out.")), 5_000))
+    const [cascadeNotification, awarenessCascadeNotification] = await Promise.all([
+      Promise.race([
+        cascadeEvent,
+        new Promise((_, reject) => setTimeout(() => reject(new Error("Presence cascade notification timed out.")), 5_000))
+      ]),
+      Promise.race([
+        awarenessCascadeEvent,
+        new Promise((_, reject) => setTimeout(() => reject(new Error("Awareness cascade notification timed out.")), 5_000))
+      ])
     ]);
     assert.deepEqual(cascadeNotification, { sessionId, participantId });
+    assert.deepEqual(awarenessCascadeNotification, {
+      type: "awareness", sessionId, participantId,
+      documentId: awarenessDocumentId, gatewayId: cascadeGateway
+    });
     assert.deepEqual(await presence.listActive({ sessionId }), []);
+    assert.deepEqual(await presence.listAwareness({ sessionId, documentId: awarenessDocumentId }), []);
     await unsubscribeCascade();
 
     const documents = new PostgresDocumentRepository(scopedPool);
