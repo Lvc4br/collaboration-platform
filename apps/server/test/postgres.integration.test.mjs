@@ -7,6 +7,7 @@ import { Pool } from "pg";
 import { createCollaborationServer } from "../src/index.js";
 import { attachRealtime } from "../src/realtime.js";
 import { createEnvelope } from "../../../packages/protocol/src/index.js";
+import { createSharedDocument } from "../../../packages/documents/src/index.js";
 import {
   PostgresDocumentRepository,
   PostgresPresenceRepository,
@@ -324,6 +325,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     let ownerSocket;
     let guestSocket;
     let e2eSessionId;
+    const sourceDocument = createSharedDocument();
     try {
       gatewayTwo = await createGateway();
       const hostResponse = await fetch(`${gatewayOne.baseUrl}/v1/sessions`, {
@@ -387,6 +389,25 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       })));
       assert.equal((await guestDocumentSync).type, "document.sync.response");
 
+      sourceDocument.getText().insert(0, "PostgreSQL cross-gateway edit");
+      const remoteDocumentUpdate = nextSocketMessage(guestSocket, "document.update");
+      ownerSocket.send(JSON.stringify(createEnvelope({
+        type: "document.update", sessionId: host.sessionId, senderId: host.participantId,
+        payload: {
+          documentId: "cross-gateway-awareness.ts",
+          updateBase64: Buffer.from(sourceDocument.encodeState()).toString("base64"),
+          clientSequence: 1
+        }
+      })));
+      const forwardedUpdate = await remoteDocumentUpdate;
+      const replicaDocument = createSharedDocument();
+      try {
+        replicaDocument.applyUpdate(new Uint8Array(Buffer.from(forwardedUpdate.payload.updateBase64, "base64")));
+        assert.equal(replicaDocument.getText().toString(), "PostgreSQL cross-gateway edit");
+      } finally {
+        replicaDocument.destroy();
+      }
+
       const awarenessState = {
         cursor: { line: 6, character: 12 },
         selection: { anchorLine: 5, anchorCharacter: 2, activeLine: 6, activeCharacter: 12 }
@@ -418,6 +439,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       assert.equal(leaveEvent.senderId, guest.participantId);
       ownerSocket.close();
     } finally {
+      sourceDocument.destroy();
       guestSocket?.terminate();
       ownerSocket?.terminate();
       await gatewayTwo?.close();
