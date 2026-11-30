@@ -197,7 +197,7 @@ export class PostgresPresenceRepository {
        JOIN session_participants AS participant
          ON participant.session_id = leases.session_id
         AND participant.id = leases.participant_id
-       WHERE leases.session_id = $1 AND leases.lease_expires_at > NOW()
+       WHERE leases.session_id = $1 AND leases.lease_expires_at > clock_timestamp()
        GROUP BY leases.participant_id, participant.display_name, participant.role
        ORDER BY leases.participant_id ASC`,
       [sessionId]
