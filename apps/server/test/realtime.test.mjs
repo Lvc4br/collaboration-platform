@@ -1157,14 +1157,14 @@ test("document awareness updates and removals synchronize across realtime gatewa
     await once(remote, "open");
     assert.equal((await remoteQueue.next("session.snapshot")).type, "session.snapshot");
 
-    sendEnvelope(owner, "document.open", { documentId: "shared-editor.ts" }, host.sessionId);
+    sendEnvelope(owner, "document.open", { documentId: "shared-editor" }, host.sessionId);
     assert.equal((await ownerQueue.next("document.sync.response")).type, "document.sync.response");
-    sendEnvelope(remote, "document.open", { documentId: "shared-editor.ts" }, host.sessionId);
+    sendEnvelope(remote, "document.open", { documentId: "shared-editor" }, host.sessionId);
     assert.equal((await remoteQueue.next("document.sync.response")).type, "document.sync.response");
 
     const firstState = { cursor: { line: 4, character: 9 } };
     sendEnvelope(owner, "document.awareness", {
-      documentId: "shared-editor.ts", state: firstState
+      documentId: "shared-editor", state: firstState
     }, host.sessionId);
     const firstUpdate = await remoteQueue.next("document.awareness");
     assert.equal(firstUpdate.senderId, host.participantId);
@@ -1175,14 +1175,14 @@ test("document awareness updates and removals synchronize across realtime gatewa
       selection: { anchorLine: 7, anchorCharacter: 1, activeLine: 8, activeCharacter: 2 }
     };
     sendEnvelope(owner, "document.awareness", {
-      documentId: "shared-editor.ts", state: secondState
+      documentId: "shared-editor", state: secondState
     }, host.sessionId);
     const secondUpdate = await remoteQueue.next("document.awareness");
     assert.deepEqual(secondUpdate.payload.state, secondState);
 
-    sendEnvelope(owner, "document.close", { documentId: "shared-editor.ts" }, host.sessionId);
+    sendEnvelope(owner, "document.close", { documentId: "shared-editor" }, host.sessionId);
     const removed = await remoteQueue.next("document.awareness.remove");
-    assert.equal(removed.payload.documentId, "shared-editor.ts");
+    assert.equal(removed.payload.documentId, "shared-editor");
     assert.equal(removed.payload.participantId, host.participantId);
 
     owner.close();
