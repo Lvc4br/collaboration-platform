@@ -162,3 +162,30 @@ test("Postgres presence subscription validates events and reconnects its dedicat
   assert.ok(calls.includes("UNLISTEN collaboration_presence_events"));
   assert.equal(calls.filter((item) => item === "RELEASE").length, 1);
 });
+
+
+test("Postgres presence subscription fails startup and cancels retry when LISTEN disconnects during setup", async () => {
+  const client = new EventEmitter();
+  let connects = 0;
+  let releases = 0;
+  let disconnects = 0;
+  client.query = async (sql) => {
+    if (sql.startsWith("LISTEN ")) client.emit("error", new Error("connection lost during LISTEN"));
+    return { rows: [] };
+  };
+  client.release = () => { releases += 1; };
+  const repository = new PostgresPresenceRepository({
+    async connect() { connects += 1; return client; }
+  });
+
+  await assert.rejects(repository.subscribe(() => {}, {
+    reconnectDelayMs: 1,
+    maxReconnectDelayMs: 2,
+    onDisconnect: () => { disconnects += 1; }
+  }), /lost during setup/);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  assert.equal(connects, 1, "failed initial subscription must not leave an orphan reconnect timer");
+  assert.equal(releases, 1, "the failed dedicated client must be released exactly once");
+  assert.equal(disconnects, 1);
+});
