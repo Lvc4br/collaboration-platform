@@ -275,10 +275,14 @@ function activate(context) {
     const state = focused ? (editor ? "focused" : "active") : "idle";
     if (!editor) return { state };
     const position = editor.selection.active;
+    const workspaceFolder = vscode.workspace.getWorkspaceFolder(editor.document.uri);
+    const documentUri = workspaceFolder
+      ? vscode.workspace.asRelativePath(editor.document.uri, false)
+      : editor.document.uri.path.split("/").pop();
     return {
       state,
       cursor: {
-        documentUri: editor.document.uri.toString(),
+        documentUri,
         line: position.line,
         character: position.character
       }
