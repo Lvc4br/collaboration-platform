@@ -105,7 +105,8 @@ export function attachRealtime(server, {
   documentRepository = new InMemoryDocumentRepository(),
   eventRateLimits = {},
   maxConnectionsPerSession = 32,
-  maxTotalConnections = 500
+  maxTotalConnections = 500,
+  allowedOrigins = []
 }) {
   if (!Number.isSafeInteger(maxConnectionsPerSession) || maxConnectionsPerSession < 1 || maxConnectionsPerSession > 1000) {
     throw new RangeError('maxConnectionsPerSession must be an integer between 1 and 1000.');
@@ -113,6 +114,18 @@ export function attachRealtime(server, {
   if (!Number.isSafeInteger(maxTotalConnections) || maxTotalConnections < 1 || maxTotalConnections > 5000) {
     throw new RangeError('maxTotalConnections must be an integer between 1 and 5000.');
   }
+  if (!Array.isArray(allowedOrigins) || allowedOrigins.some((origin) => {
+    if (typeof origin !== "string" || origin.length === 0) return true;
+    try {
+      const parsed = new URL(origin);
+      return parsed.origin !== origin || !["http:", "https:"].includes(parsed.protocol);
+    } catch {
+      return true;
+    }
+  })) {
+    throw new TypeError("allowedOrigins must contain exact HTTP(S) origins.");
+  }
+  const allowedOriginSet = new Set(allowedOrigins);
   if (!repository || typeof repository.getAccessIdentity !== "function") {
     throw new TypeError("A session repository with getAccessIdentity is required.");
   }
@@ -675,6 +688,14 @@ export function attachRealtime(server, {
     catch { socket.write("HTTP/1.1 400 Bad Request\r\n\r\n"); socket.destroy(); return; }
     if (url.pathname !== "/v1/realtime") {
       socket.write("HTTP/1.1 404 Not Found\r\n\r\n"); socket.destroy(); return;
+    }
+    // Browser WebSocket clients always send Origin. Native VS Code/self-hosted
+    // clients may omit it; when present, require an exact configured origin.
+    const origin = request.headers.origin;
+    if (origin !== undefined && !allowedOriginSet.has(origin)) {
+      socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
     }
     const token = readBearer(request);
     if (!token) {
