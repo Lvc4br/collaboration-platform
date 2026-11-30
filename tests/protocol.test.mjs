@@ -53,6 +53,7 @@ test("rejects non-canonical timestamps", () => {
 test("accepts server-sequenced document updates without a client sequence", () => {
   const envelope = createEnvelope({
     ...validInput,
+    senderId: "server",
     type: "document.update",
     payload: {
       documentId: "src-main.ts",
