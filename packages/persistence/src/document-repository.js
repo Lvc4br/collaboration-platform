@@ -305,7 +305,9 @@ export class PostgresDocumentRepository {
           client.removeAllListeners?.("notification");
           client.removeAllListeners?.("error");
           client.removeAllListeners?.("end");
-          try { client.release(true); } catch { /* preserve connection error */ }
+          if (!disconnected) {
+            try { client.release(true); } catch { /* preserve connection error */ }
+          }
         }
         if (!reconnectingAttempt && firstConnection) initialReject(error);
         throw error;
