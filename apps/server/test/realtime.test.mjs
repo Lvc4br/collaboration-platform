@@ -888,7 +888,8 @@ test("realtime enforces a configurable gateway-wide connection limit", { timeout
     const firstSnapshot = nextMessage(first, "gateway limit snapshot");
     await once(first, "open");
     await firstSnapshot;
-    const second = connect(env.wsUrl, host.accessToken);
+    const otherSession = await createSession(env.baseUrl);
+    const second = connect(env.wsUrl, otherSession.accessToken);
     second.on("error", () => {});
     const closePromise = once(second, "close");
     await once(second, "open");
