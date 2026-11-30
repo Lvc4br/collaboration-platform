@@ -915,6 +915,26 @@ export function attachRealtime(server, {
         socket.isAlive = false;
         socket.ping();
       }
+    })().catch(() => {
+      // If authorization cannot be revalidated, fail closed rather than
+      // retaining a potentially revoked realtime capability.
+      for (const socket of wss.clients) {
+        if (socket.readyState === WebSocket.OPEN) {
+          socket.close(1011, "Could not revalidate realtime authorization.");
+        }
+      }
+    }).finally(() => { heartbeatRunning = false; });
+  }, HEARTBEAT_INTERVAL_MS);
+
+  let presenceHeartbeatRunning = false;
+  const presenceHeartbeatIntervalMs = Math.min(
+    HEARTBEAT_INTERVAL_MS,
+    Math.max(1_000, Math.floor(presenceLeaseMs / 3))
+  );
+  const presenceHeartbeat = setInterval(() => {
+    if (presenceHeartbeatRunning) return;
+    presenceHeartbeatRunning = true;
+    void (async () => {
       const socketsWithPresence = [...wss.clients].filter((socket) => socket.presenceConnectionId);
       const renewedConnections = new Set(await presenceRepository.heartbeat({
         gatewayId,
@@ -926,15 +946,9 @@ export function attachRealtime(server, {
       }
       await presenceRepository.expireLeases();
     })().catch(() => {
-      // If authorization cannot be revalidated, fail closed rather than
-      // retaining a potentially revoked realtime capability.
-      for (const socket of wss.clients) {
-        if (socket.readyState === WebSocket.OPEN) {
-          socket.close(1011, "Could not revalidate realtime authorization.");
-        }
-      }
-    }).finally(() => { heartbeatRunning = false; });
-  }, HEARTBEAT_INTERVAL_MS);
+      closeRealtimeClientsForEventLoss();
+    }).finally(() => { presenceHeartbeatRunning = false; });
+  }, presenceHeartbeatIntervalMs);
 
   let unsubscribeDocumentEvents;
   let unsubscribePresenceEvents;
@@ -1001,6 +1015,7 @@ export function attachRealtime(server, {
       presenceEventsHealthy = false;
       closePromise = (async () => {
         clearInterval(heartbeat);
+        clearInterval(presenceHeartbeat);
         for (const socket of pendingUpgradeSockets) socket.destroy();
         pendingUpgradeSockets.clear();
         for (const socket of wss.clients) socket.terminate();
