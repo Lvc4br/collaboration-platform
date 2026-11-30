@@ -1128,3 +1128,116 @@ test("realtime startup releases a healthy document listener when presence listen
   await realtime.close();
   assert.equal(documentListenerReleased, true);
 });
+
+
+test("document awareness is synchronized and snapshotted across gateways", { timeout: 20000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  const gatewayA = await setup({ repository, presenceRepository });
+  const gatewayB = await setup({ repository, presenceRepository });
+  let owner;
+  let guestOne;
+  let guestTwo;
+  let observer;
+  try {
+    const host = await createSession(gatewayA.baseUrl);
+    owner = connect(gatewayA.wsUrl, host.accessToken);
+    const ownerSessionSnapshot = nextMessage(owner, "owner session snapshot");
+    await once(owner, "open");
+    await ownerSessionSnapshot;
+
+    const guestResponse = await fetch(`${gatewayA.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Awareness guest", inviteToken: host.inviteToken })
+    });
+    assert.equal(guestResponse.status, 201);
+    const guest = await guestResponse.json();
+
+    const ownerJoin = nextMessage(owner, "guest session join");
+    guestOne = connect(gatewayB.wsUrl, guest.accessToken);
+    const guestOneSnapshot = nextMessage(guestOne, "guest session snapshot");
+    await once(guestOne, "open");
+    await guestOneSnapshot;
+    assert.equal((await ownerJoin).type, "session.join");
+
+    const documentId = "src/awareness.ts";
+    const ownerDocumentSync = nextMessage(owner, "owner document sync");
+    sendEnvelope(owner, "document.open", { documentId }, host.sessionId, host.participantId);
+    assert.equal((await ownerDocumentSync).type, "document.sync.response");
+
+    const guestDocumentSync = nextMessage(guestOne, "guest document sync");
+    sendEnvelope(guestOne, "document.open", { documentId }, host.sessionId, guest.participantId);
+    assert.equal((await guestDocumentSync).type, "document.sync.response");
+
+    const firstState = { cursor: { line: 4, character: 7 } };
+    const ownerFirstAwareness = nextMessage(owner, "first remote awareness update");
+    sendEnvelope(guestOne, "document.awareness", { documentId, state: firstState }, host.sessionId, guest.participantId);
+    const firstAwareness = await ownerFirstAwareness;
+    assert.equal(firstAwareness.type, "document.awareness");
+    assert.deepEqual(firstAwareness.payload.state, firstState);
+
+    const observerResponse = await fetch(`${gatewayA.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Awareness observer", inviteToken: host.inviteToken })
+    });
+    assert.equal(observerResponse.status, 201);
+    const observerIdentity = await observerResponse.json();
+    const ownerObserverJoin = nextMessage(owner, "observer session join");
+    observer = connect(gatewayA.wsUrl, observerIdentity.accessToken);
+    const observerSnapshot = nextMessage(observer, "observer session snapshot");
+    await once(observer, "open");
+    await observerSnapshot;
+    assert.equal((await ownerObserverJoin).type, "session.join");
+
+    const observerDocumentSync = nextMessage(observer, "observer document sync");
+    const observerAwarenessSnapshot = nextMessage(observer, "observer awareness snapshot");
+    sendEnvelope(observer, "document.open", { documentId }, host.sessionId, observerIdentity.participantId);
+    assert.equal((await observerDocumentSync).type, "document.sync.response");
+    const awarenessSnapshot = await observerAwarenessSnapshot;
+    assert.equal(awarenessSnapshot.type, "document.awareness");
+    assert.equal(awarenessSnapshot.senderId, guest.participantId);
+    assert.deepEqual(awarenessSnapshot.payload.state, firstState);
+
+    guestTwo = connect(gatewayB.wsUrl, guest.accessToken);
+    const guestTwoSnapshot = nextMessage(guestTwo, "second guest session snapshot");
+    await once(guestTwo, "open");
+    assert.equal((await guestTwoSnapshot).type, "session.snapshot");
+    const guestTwoDocumentSync = nextMessage(guestTwo, "second guest document sync");
+    sendEnvelope(guestTwo, "document.open", { documentId }, host.sessionId, guest.participantId);
+    assert.equal((await guestTwoDocumentSync).type, "document.sync.response");
+
+    const secondState = { cursor: { line: 9, character: 2 } };
+    const ownerSecondAwareness = nextMessage(owner, "second remote awareness update");
+    const observerSecondAwareness = nextMessage(observer, "second observer awareness update");
+    sendEnvelope(guestTwo, "document.awareness", { documentId, state: secondState }, host.sessionId, guest.participantId);
+    assert.deepEqual((await ownerSecondAwareness).payload.state, secondState);
+    assert.deepEqual((await observerSecondAwareness).payload.state, secondState);
+
+    sendEnvelope(guestOne, "document.close", { documentId }, host.sessionId, guest.participantId);
+    await expectNoMessage(owner, 100);
+
+    const ownerAwarenessRemove = nextMessage(owner, "last awareness connection closed");
+    const observerAwarenessRemove = nextMessage(observer, "observer awareness removal");
+    sendEnvelope(guestTwo, "document.close", { documentId }, host.sessionId, guest.participantId);
+    const [ownerRemoval, observerRemoval] = await Promise.all([ownerAwarenessRemove, observerAwarenessRemove]);
+    assert.equal(ownerRemoval.type, "document.awareness.remove");
+    assert.equal(ownerRemoval.payload.participantId, guest.participantId);
+    assert.equal(observerRemoval.type, "document.awareness.remove");
+
+    const ownerGuestLeave = nextMessage(owner, "guest leaves session");
+    guestOne.close();
+    guestTwo.close();
+    assert.equal((await ownerGuestLeave).type, "session.leave");
+    observer.close();
+    owner.close();
+  } finally {
+    guestOne?.terminate();
+    guestTwo?.terminate();
+    observer?.terminate();
+    owner?.terminate();
+    await gatewayB.close();
+    await gatewayA.close();
+  }
+});
