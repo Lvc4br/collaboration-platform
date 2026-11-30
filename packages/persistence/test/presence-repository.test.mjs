@@ -179,6 +179,9 @@ test("Postgres presence repository writes lease changes and publishes transactio
   const client = {
     async query(sql, values) {
       calls.push({ sql, values });
+      if (sql.includes("UPDATE collaboration_presence_leases")) {
+        return { rows: [{ connection_id: connectionA }], rowCount: 1 };
+      }
       if (sql.includes("INSERT INTO collaboration_document_awareness_leases")) {
         return { rows: [{ connection_id: connectionA }], rowCount: 1 };
       }
@@ -245,6 +248,8 @@ test("Postgres presence repository writes lease changes and publishes transactio
   }]);
 
   assert.ok(calls.some((call) => call.sql.includes("INSERT INTO collaboration_presence_leases")));
+  assert.ok(calls.some((call) => call.sql.includes("pg_advisory_xact_lock($1, 1)")));
+  assert.ok(calls.some((call) => call.sql.includes("pg_advisory_xact_lock_shared($1, 1)")));
   assert.ok(calls.filter((call) => call.sql.includes("pg_notify('collaboration_presence_events'")).length >= 1);
   assert.ok(calls.some((call) => call.sql.includes("pg_notify('collaboration_awareness_events'")));
   assert.ok(calls.some((call) => call.sql === "COMMIT"));
