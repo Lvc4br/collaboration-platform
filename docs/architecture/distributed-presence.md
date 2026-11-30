@@ -2,12 +2,11 @@
 
 ## Scope of this milestone
 
-This document defines the PostgreSQL persistence contract for distributed
-presence. The migration and repositories in this milestone provide durable
-per-connection leases. Realtime gateway integration, event subscription,
-heartbeat scheduling, and cross-gateway snapshots are separate follow-up work;
-the current gateway presence map remains process-local until that integration
-is complete.
+This document defines the PostgreSQL persistence and realtime
+integration contract for distributed presence. Each admitted WebSocket owns
+a durable per-connection lease. Gateways subscribe to presence notifications,
+build snapshots from the authoritative lease table, and broadcast participant
+join/leave transitions to their local session rooms.
 
 ## Lease identity
 
@@ -67,3 +66,36 @@ notification as a complete presence snapshot.
 PostgreSQL NOTIFY is a wake-up signal, not a durable event log. Consumers
 must rebuild snapshots from the lease table after reconnecting. Lease expiry
 is the recovery mechanism for gateway crashes and missed leave events.
+
+
+## Realtime gateway integration
+
+In PostgreSQL mode, each gateway uses a unique UUID and registers a lease for
+every authenticated WebSocket. Session snapshots aggregate active leases from
+all gateways. A participant joining or leaving on another gateway causes the
+local gateway to re-read the active lease set and broadcast only an actual
+online/offline transition; opening a second connection for an already-online
+participant does not create a duplicate join event.
+
+The gateway refreshes leases every 30 seconds and compares the exact returned
+connection IDs with its local sockets. A socket whose lease is no longer
+renewable is terminated and must reconnect. Expired leases are cleaned during
+startup and heartbeat processing. Graceful shutdown removes every lease owned
+by the gateway before its listener and database pool are closed.
+
+The PostgreSQL presence event subscription shares the resilient notification
+listener implementation with document fan-out. If the presence event stream
+disconnects, the gateway rejects new upgrades with HTTP 503 and terminates
+existing sockets rather than serving stale online state. After reconnection,
+new clients rebuild their snapshots from PostgreSQL.
+
+The in-memory adapter implements the same lease and notification contract for
+multi-gateway tests, but it is not shared between separate production
+processes. Cross-gateway presence requires PostgreSQL mode.
+
+## Remaining scope
+
+Presence join/leave and active participant counts are distributed. Ephemeral
+presence.update payloads and Yjs awareness/cursor state remain gateway-local;
+they are not persisted or fanned out across instances yet. Global connection
+limits are also enforced per gateway, not as a cluster-wide admission budget.
