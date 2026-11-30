@@ -27,7 +27,10 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] VS Code connection status, participant list, and bounded reconnect.
 - [x] Per-connection rate limits for presence and document events, plus bounded pending-message queues.
 - [ ] Broader abuse, load, and distributed-rate-limit testing.
-- [ ] Multi-instance fan-out and distributed presence.
+- [x] PostgreSQL presence leases, heartbeat/expiry, and reconnecting LISTEN/NOTIFY event subscription.
+- [ ] Cross-gateway participant presence and Yjs awareness fan-out (gateway integration and CI still in progress).
+- [ ] Cluster-wide session/global connection admission (PR #56; final CI pending).
+- [ ] Broader abuse, load, and distributed-rate-limit testing.
 
 ## M3 — Collaborative document editing
 - [x] Adopt Yjs for shared text documents.
@@ -37,7 +40,9 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] VS Code local/remote text synchronization and viewer read-only behavior.
 - [x] Offline local update reconciliation and reconnect tests.
 - [x] Remote cursors/selections with Yjs relative cursor anchors.
-- [ ] Multi-instance document fan-out and robust cross-reconnect transfer recovery.
+- [x] PostgreSQL multi-instance durable document fan-out with consistent snapshot/journal reads.
+- [ ] Robust cross-reconnect transfer recovery, including interrupted chunked transfers.
+- [ ] Broader concurrency, fuzzing, and long-running session tests.
 - [ ] Broader concurrency, fuzzing, and long-running session tests.
 
 ## M4 — VS Code product experience
@@ -58,7 +63,9 @@ This roadmap distinguishes delivered work on the current feature line from plann
 
 ## M6 — Deployment and ecosystem
 - [x] Single-host Docker Compose self-hosting baseline with PostgreSQL, mounted secrets, loopback binding, and container hardening.
-- [ ] Production self-hosted operations, TLS/reverse-proxy automation, backups, and disaster recovery.
+- [x] Caddy HTTPS reverse-proxy deployment option.
+- [x] PostgreSQL backup/restore workflow and safe backup retention.
+- [ ] Production operations runbooks, monitoring/alerting, automated restore drills, and high-availability orchestration.
 - [ ] P2P and authenticated relay fallback.
 - [ ] Public SDK, plugin API, and additional editor adapters.
 - [ ] Organizations, SSO, retention, audit export, and operational hardening.
