@@ -47,7 +47,7 @@ test("in-memory presence heartbeat refreshes only unexpired leases and expiry re
   Date.now = () => now;
   try {
     await repository.joinPresence(lease({ leaseMs: 10_000 }));
-    assert.deepEqual(await repository.heartbeat({ gatewayId: gatewayA, leaseMs: 20_000 }), [connectionA]);
+    assert.deepEqual(await repository.heartbeat({ gatewayId: gatewayA, connectionIds: [connectionA], leaseMs: 20_000 }), [connectionA]);
     now += 15_000;
     assert.deepEqual(await repository.heartbeat({ gatewayId: gatewayA, leaseMs: 20_000 }), [connectionA]);
     now += 21_000;
@@ -104,7 +104,7 @@ test("Postgres presence repository writes lease changes and publishes transactio
   assert.deepEqual(await repository.leavePresence({ gatewayId: gatewayA, connectionId: connectionA }), {
     removed: true, sessionId, participantId
   });
-  assert.deepEqual(await repository.heartbeat({ gatewayId: gatewayA }), [connectionA]);
+  assert.deepEqual(await repository.heartbeat({ gatewayId: gatewayA, connectionIds: [connectionA] }), [connectionA]);
   assert.deepEqual(await repository.listActive({ sessionId }), [{
     participantId, displayName: "Luca", role: "editor", connections: 2, state: "active"
   }]);
