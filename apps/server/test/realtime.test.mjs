@@ -29,6 +29,7 @@ async function setup({
     ...(allowedOrigins === undefined ? {} : { allowedOrigins }),
     ...(maxPendingUpgrades === undefined ? {} : { maxPendingUpgrades })
   });
+  await realtime.ready;
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
@@ -37,7 +38,7 @@ async function setup({
   return {
     repository, server, realtime, baseUrl, wsUrl,
     async close() {
-      realtime.close();
+      await realtime.close();
       for (const client of realtimeClients) client.terminate();
       await new Promise((resolve) => {
         server.close(resolve);
@@ -974,4 +975,42 @@ test("realtime enforces a configurable gateway-wide connection limit", { timeout
     assert.equal(code, 1013);
     first.close();
   } finally { await env.close(); }
+});
+
+
+test("realtime gateway fails closed while PostgreSQL document notifications are disconnected", { timeout: 10000 }, async () => {
+  const documentRepository = new InMemoryDocumentRepository();
+  let lifecycle;
+  documentRepository.subscribe = async (_listener, callbacks) => {
+    lifecycle = callbacks;
+    return async () => {};
+  };
+  const env = await setup({ documentRepository });
+  try {
+    const host = await createSession(env.baseUrl);
+    const first = connect(env.wsUrl, host.accessToken);
+    const firstSnapshot = nextMessage(first, "initial snapshot before listener loss");
+    await once(first, "open");
+    assert.equal((await firstSnapshot).type, "session.snapshot");
+
+    lifecycle.onDisconnect(new Error("database connection lost"));
+    await once(first, "close");
+
+    const rejected = connect(env.wsUrl, host.accessToken);
+    rejected.on("error", () => {});
+    const denied = new Promise((resolve) => {
+      rejected.once("unexpected-response", (_request, response) => resolve(response.statusCode));
+    });
+    assert.equal(await denied, 503);
+    rejected.terminate();
+
+    lifecycle.onReconnect();
+    const recovered = connect(env.wsUrl, host.accessToken);
+    const recoveredSnapshot = nextMessage(recovered, "snapshot after listener recovery");
+    await once(recovered, "open");
+    assert.equal((await recoveredSnapshot).type, "session.snapshot");
+    recovered.close();
+  } finally {
+    await env.close();
+  }
 });

@@ -94,3 +94,23 @@ The gateway automatically creates snapshots after 500 journal entries or 1 MiB o
 - This fan-out currently covers durable document updates and transferred snapshots. Presence and awareness remain process-local; cross-instance presence leases, expiry, and distributed connection accounting remain separate work.
 - Active permission changes are not yet propagated to already-connected sockets.
 - Filesystem writes, workspace path authorization, and editor-specific file lifecycle remain outside this milestone.
+
+
+## LISTEN connection recovery
+
+The PostgreSQL document-event subscription owns a dedicated pool client and now
+reconnects automatically after an `error` or `end` event. Reconnection uses
+bounded exponential backoff (1 second by default, capped at 30 seconds). The
+subscription exposes lifecycle callbacks so the realtime gateway can stop
+serving data while the event stream is unavailable.
+
+When the listener disconnects, the gateway fails closed: it rejects new
+WebSocket upgrades with HTTP 503, terminates existing realtime sockets, and
+discards cached Yjs replicas. Once `LISTEN` is re-established, the gateway
+accepts new connections; each document is restored from its consistent
+PostgreSQL snapshot-plus-journal read. This deliberately favors a reconnect
+over serving a potentially stale replica during an event gap.
+
+Gateway shutdown awaits `UNLISTEN` and releases the dedicated listener client
+before the PostgreSQL pool is closed. Reconnect timers are cancelled during
+shutdown, and lifecycle callbacks cannot restart a closed subscription.

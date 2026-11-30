@@ -93,7 +93,7 @@ async function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
   process.stdout.write("Received " + signal + "; shutting down.\n");
-  realtime?.close();
+  await realtime?.close();
   if (server?.listening) {
     await new Promise((resolve) => server.close(resolve));
   }
