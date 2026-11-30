@@ -250,6 +250,7 @@ export class PostgresDocumentRepository {
       if (closed || reconnecting) return;
       reconnecting = true;
       let client;
+      let disconnected = false;
       try {
         client = await this.pool.connect();
         if (closed) {
@@ -264,7 +265,6 @@ export class PostgresDocumentRepository {
               !Number.isSafeInteger(event?.sequence) || event.sequence < 0) return;
           notifyListener(event);
         };
-        let disconnected = false;
         const detach = () => {
           client.off("notification", onNotification);
           client.off("error", onError);
@@ -284,6 +284,7 @@ export class PostgresDocumentRepository {
         client.once("error", onError);
         client.once("end", onEnd);
         await client.query("LISTEN collaboration_document_events");
+        if (disconnected) throw new Error("PostgreSQL notification listener disconnected during setup.");
         if (closed) {
           detach();
           client.release();
@@ -300,6 +301,7 @@ export class PostgresDocumentRepository {
         // The initial connection is ready only after LISTEN has succeeded.
       } catch (error) {
         if (client) {
+          if (currentClient === client) currentClient = null;
           client.removeAllListeners?.("notification");
           client.removeAllListeners?.("error");
           client.removeAllListeners?.("end");
@@ -309,6 +311,7 @@ export class PostgresDocumentRepository {
         throw error;
       } finally {
         reconnecting = false;
+        if (disconnected && !closed) scheduleReconnect();
       }
     };
 
