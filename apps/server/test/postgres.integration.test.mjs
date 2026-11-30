@@ -117,7 +117,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       gatewayId: cascadeGateway, connectionId: cascadeConnection, sessionId, participantId,
       displayName: "Presence tester", role: "editor"
     });
-    const awarenessDocumentId = "src/main.ts";
+    const awarenessDocumentId = "src-main.ts";
     const awarenessState = { cursor: { line: 12, character: 4 } };
     assert.equal(await presence.setAwareness({
       gatewayId: cascadeGateway, connectionId: cascadeConnection, sessionId, participantId,
