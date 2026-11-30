@@ -927,36 +927,58 @@ export function attachRealtime(server, {
 
   let unsubscribeDocumentEvents;
   let unsubscribePresenceEvents;
-  const ready = Promise.all([
-    typeof documentRepository.subscribe === "function"
-      ? documentRepository.subscribe(handleCommittedDocumentEvent, {
-        onDisconnect: () => {
-          documentEventsHealthy = false;
-          closeRealtimeClientsForEventLoss();
-        },
-        onReconnect: () => {
-          if (!isClosing) documentEventsHealthy = true;
-        }
-      })
-      : Promise.resolve(null),
-    typeof presenceRepository.subscribe === "function"
-      ? presenceRepository.subscribe(handlePresenceEvent, {
-        onDisconnect: () => {
-          presenceEventsHealthy = false;
-          closeRealtimeClientsForEventLoss();
-        },
-        onReconnect: async () => {
-          await presenceRepository.expireLeases();
-          if (!isClosing) presenceEventsHealthy = true;
-        }
-      })
-      : Promise.resolve(null)
-  ]).then(async ([unsubscribeDocuments, unsubscribePresence]) => {
-    unsubscribeDocumentEvents = unsubscribeDocuments;
-    unsubscribePresenceEvents = unsubscribePresence;
-    await presenceRepository.expireLeases();
-    documentEventsHealthy = true;
-    presenceEventsHealthy = true;
+  const documentSubscription = typeof documentRepository.subscribe === "function"
+    ? documentRepository.subscribe(handleCommittedDocumentEvent, {
+      onDisconnect: () => {
+        documentEventsHealthy = false;
+        closeRealtimeClientsForEventLoss();
+      },
+      onReconnect: () => {
+        if (!isClosing) documentEventsHealthy = true;
+      }
+    }).then((unsubscribe) => {
+      unsubscribeDocumentEvents = unsubscribe;
+      documentEventsHealthy = true;
+    })
+    : Promise.resolve();
+  const presenceSubscription = typeof presenceRepository.subscribe === "function"
+    ? presenceRepository.subscribe(handlePresenceEvent, {
+      onDisconnect: () => {
+        presenceEventsHealthy = false;
+        closeRealtimeClientsForEventLoss();
+      },
+      onReconnect: async () => {
+        await presenceRepository.expireLeases();
+        if (!isClosing) presenceEventsHealthy = true;
+      }
+    }).then((unsubscribe) => {
+      unsubscribePresenceEvents = unsubscribe;
+      presenceEventsHealthy = true;
+    })
+    : Promise.resolve();
+
+  const ready = Promise.allSettled([documentSubscription, presenceSubscription]).then(async (results) => {
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure) {
+      documentEventsHealthy = false;
+      presenceEventsHealthy = false;
+      await Promise.allSettled([
+        unsubscribeDocumentEvents?.(),
+        unsubscribePresenceEvents?.()
+      ]);
+      throw failure.reason;
+    }
+    try {
+      await presenceRepository.expireLeases();
+    } catch (error) {
+      documentEventsHealthy = false;
+      presenceEventsHealthy = false;
+      await Promise.allSettled([
+        unsubscribeDocumentEvents?.(),
+        unsubscribePresenceEvents?.()
+      ]);
+      throw error;
+    }
   });
 
   return {
