@@ -55,7 +55,7 @@ The server composition root now supports two explicit modes:
 - Local development: `COLLABORATION_STORAGE=memory` (default outside production).
 - Durable deployment: `COLLABORATION_STORAGE=postgres` with `DATABASE_URL`.
 
-Production automatically selects PostgreSQL and refuses to start with in-memory persistence. The server creates one node-postgres pool and injects that same pool into both `PostgresSessionRepository` and `PostgresDocumentRepository`; this is required because document rows reference sessions in the same database. Startup checks connectivity and runs pending SQL migrations before opening the HTTP listener. A configured PostgreSQL startup fails closed if the URL, database, or migrations are unavailable.
+Production automatically selects PostgreSQL and refuses to start with in-memory persistence. The server creates one node-postgres pool and injects it into the session, document, and presence repositories. Two dedicated LISTEN clients are held for document and presence events, so DATABASE_POOL_MAX must be at least 3. Startup checks connectivity and runs pending SQL migrations before opening the HTTP listener. A configured PostgreSQL startup fails closed if the URL, database, or migrations are unavailable.
 
 Example environment:
 
@@ -91,7 +91,7 @@ The gateway automatically creates snapshots after 500 journal entries or 1 MiB o
 - PostgreSQL-backed multi-instance document fan-out uses a dedicated `LISTEN collaboration_document_events` connection per gateway. Successful journal appends and snapshot transfers publish a compact `NOTIFY` event in the same transaction as the durable write. Other gateways reload the committed snapshot/journal, merge the Yjs state into their local replica, and broadcast only the resulting state-vector diff to subscribers. The notification contains identifiers and sequence metadata only; document bytes remain in PostgreSQL, avoiding PostgreSQL's small NOTIFY payload limit.
 - Event subscription is established before the HTTP listener accepts traffic. Listener connection failures therefore fail startup closed in PostgreSQL mode. If a gateway cannot reload or apply a committed event, it closes subscribers with 1011 so clients reconnect and recover from durable storage.
 - The originating gateway advances its local sequence before its own post-commit notification is handled; duplicate notifications are harmless. Optimistic sequence checks still reject stale concurrent writes with `DOCUMENT_STALE`, and the VS Code adapter preserves the editor buffer while instructing the user to synchronize and review/retry local edits.
-- This fan-out currently covers durable document updates and transferred snapshots. Presence and awareness remain process-local; cross-instance presence leases, expiry, and distributed connection accounting remain separate work.
+- This fan-out covers durable document updates and transferred snapshots. Participant join/leave and active connection counts are distributed through PostgreSQL presence leases. Ephemeral presence.update payloads and Yjs awareness remain gateway-local, and global connection admission limits are still enforced per gateway.
 - Active permission changes are not yet propagated to already-connected sockets.
 - Filesystem writes, workspace path authorization, and editor-specific file lifecycle remain outside this milestone.
 

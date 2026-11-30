@@ -46,12 +46,18 @@ test("in-memory presence heartbeat refreshes only unexpired leases and expiry re
   let now = 1_000_000;
   Date.now = () => now;
   try {
-    await repository.joinPresence(lease({ leaseMs: 10_000 }));
-    assert.equal(await repository.heartbeat({ gatewayId: gatewayA, leaseMs: 20_000 }), 1);
+    const { connectionId } = await repository.joinPresence(lease({ leaseMs: 10_000 }));
+    assert.deepEqual(await repository.heartbeat({
+      gatewayId: gatewayA, connectionIds: [connectionId], leaseMs: 20_000
+    }), [connectionId]);
     now += 15_000;
-    assert.equal(await repository.heartbeat({ gatewayId: gatewayA, leaseMs: 20_000 }), 1);
+    assert.deepEqual(await repository.heartbeat({
+      gatewayId: gatewayA, connectionIds: [connectionId], leaseMs: 20_000
+    }), [connectionId]);
     now += 21_000;
-    assert.equal(await repository.heartbeat({ gatewayId: gatewayA, leaseMs: 20_000 }), 0);
+    assert.deepEqual(await repository.heartbeat({
+      gatewayId: gatewayA, connectionIds: [connectionId], leaseMs: 20_000
+    }), []);
     assert.equal(await repository.expireLeases(), 1);
     assert.deepEqual(await repository.listActive({ sessionId }), []);
   } finally {
@@ -75,11 +81,12 @@ test("Postgres presence repository writes lease changes and publishes transactio
           sql.includes("RETURNING session_id, participant_id")) {
         return { rows: [{ session_id: sessionId, participant_id: participantId }], rowCount: 1 };
       }
-      if (sql.includes("SELECT (SELECT COUNT(*)::int FROM expired)")) {
-        return { rows: [{ expired_count: 2, events_published: 1 }] };
+      if (sql.includes("expired_count")) {
+        return { rows: [{ expired_count: 2 }] };
       }
-      if (sql.includes("SELECT (SELECT COUNT(*)::int FROM removed)")) {
-        return { rows: [{ removed_count: 3, events_published: 2 }] };
+      if (sql.includes("DELETE FROM collaboration_presence_leases") &&
+          sql.includes("WHERE gateway_id = $1") && sql.includes("RETURNING connection_id")) {
+        return { rows: [{ connection_id: connectionA }, { connection_id: connectionB }, { connection_id: connectionA }], rowCount: 3 };
       }
       return { rows: [], rowCount: 1 };
     },
@@ -89,7 +96,9 @@ test("Postgres presence repository writes lease changes and publishes transactio
     async connect() { return client; },
     async query(sql, values) {
       calls.push({ sql, values });
-      if (sql.includes("UPDATE collaboration_presence_leases")) return { rowCount: 4, rows: [] };
+      if (sql.includes("UPDATE collaboration_presence_leases")) {
+        return { rowCount: 1, rows: [{ connection_id: connectionA }] };
+      }
       if (sql.includes("GROUP BY leases.participant_id")) {
         return { rows: [{
           participant_id: participantId, display_name: "Luca", role: "editor", connections: 2
@@ -104,7 +113,9 @@ test("Postgres presence repository writes lease changes and publishes transactio
   assert.deepEqual(await repository.leavePresence({ gatewayId: gatewayA, connectionId: connectionA }), {
     removed: true, sessionId, participantId
   });
-  assert.equal(await repository.heartbeat({ gatewayId: gatewayA }), 4);
+  assert.deepEqual(await repository.heartbeat({
+    gatewayId: gatewayA, connectionIds: [connectionA]
+  }), [connectionA]);
   assert.deepEqual(await repository.listActive({ sessionId }), [{
     participantId, displayName: "Luca", role: "editor", connections: 2, state: "active"
   }]);
@@ -112,7 +123,7 @@ test("Postgres presence repository writes lease changes and publishes transactio
   assert.equal(await repository.removeGateway({ gatewayId: gatewayA }), 3);
 
   assert.ok(calls.some((call) => call.sql.includes("INSERT INTO collaboration_presence_leases")));
-  assert.ok(calls.filter((call) => call.sql.includes("pg_notify('collaboration_presence_events'")).length >= 2);
+  assert.ok(calls.some((call) => call.sql.includes("pg_notify('collaboration_presence_events'")));
   assert.ok(calls.some((call) => call.sql === "COMMIT"));
   assert.ok(calls.some((call) => call.sql === "RELEASE"));
 });

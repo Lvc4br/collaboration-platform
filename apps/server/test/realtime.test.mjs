@@ -7,12 +7,16 @@ import { createCollaborationServer } from "../src/index.js";
 import { attachRealtime } from "../src/realtime.js";
 import {
   InMemorySessionRepository,
-  InMemoryDocumentRepository
+  InMemoryDocumentRepository,
+  InMemoryPresenceRepository
 } from "../../../packages/persistence/src/index.js";
 
 async function setup({
   repository = new InMemorySessionRepository(),
   documentRepository = new InMemoryDocumentRepository(),
+  presenceRepository,
+  gatewayId,
+  presenceLeaseMs,
   eventRateLimits = {},
   maxConnectionsPerSession,
   maxTotalConnections,
@@ -23,6 +27,9 @@ async function setup({
   const realtime = attachRealtime(server, {
     repository,
     documentRepository,
+    ...(presenceRepository === undefined ? {} : { presenceRepository }),
+    ...(gatewayId === undefined ? {} : { gatewayId }),
+    ...(presenceLeaseMs === undefined ? {} : { presenceLeaseMs }),
     eventRateLimits,
     ...(maxConnectionsPerSession === undefined ? {} : { maxConnectionsPerSession }),
     ...(maxTotalConnections === undefined ? {} : { maxTotalConnections }),
@@ -1010,6 +1017,156 @@ test("realtime gateway fails closed while PostgreSQL document notifications are 
     await once(recovered, "open");
     assert.equal((await recoveredSnapshot).type, "session.snapshot");
     recovered.close();
+  } finally {
+    await env.close();
+  }
+});
+
+
+test("presence snapshots and participant transitions synchronize across gateways", { timeout: 15000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  const gatewayA = await setup({ repository, presenceRepository });
+  const gatewayB = await setup({ repository, presenceRepository });
+  try {
+    const host = await createSession(gatewayA.baseUrl);
+    const owner = connect(gatewayA.wsUrl, host.accessToken);
+    const ownerSnapshot = nextMessage(owner, "owner initial snapshot");
+    await once(owner, "open");
+    assert.equal((await ownerSnapshot).type, "session.snapshot");
+
+    const joinResponse = await fetch(`${gatewayA.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Remote guest", inviteToken: host.inviteToken })
+    });
+    assert.equal(joinResponse.status, 201);
+    const guest = await joinResponse.json();
+
+    const ownerJoin = nextMessage(owner, "cross-gateway participant join");
+    const guestOne = connect(gatewayB.wsUrl, guest.accessToken);
+    const guestOneSnapshot = nextMessage(guestOne, "remote guest snapshot");
+    await once(guestOne, "open");
+    const snapshotOne = await guestOneSnapshot;
+    assert.equal(snapshotOne.type, "session.snapshot");
+    assert.deepEqual(snapshotOne.participants.map((item) => item.participantId).sort(), [
+      host.participantId, guest.participantId
+    ].sort());
+    const joinEvent = await ownerJoin;
+    assert.equal(joinEvent.type, "session.join");
+    assert.equal(joinEvent.payload.participantId, guest.participantId);
+
+    const guestTwo = connect(gatewayB.wsUrl, guest.accessToken);
+    const guestTwoSnapshot = nextMessage(guestTwo, "second connection snapshot");
+    await once(guestTwo, "open");
+    const snapshotTwo = await guestTwoSnapshot;
+    const guestPresence = snapshotTwo.participants.find((item) => item.participantId === guest.participantId);
+    assert.equal(guestPresence.connections, 2);
+
+    guestOne.close();
+    guestTwo.close();
+    const leaveEvent = await nextMessage(owner, "cross-gateway participant leave");
+    assert.equal(leaveEvent.type, "session.leave");
+    assert.equal(leaveEvent.senderId, guest.participantId);
+    owner.close();
+  } finally {
+    await gatewayB.close();
+    await gatewayA.close();
+  }
+});
+
+
+test("realtime gateway fails closed while PostgreSQL presence notifications are disconnected", { timeout: 10000 }, async () => {
+  const presenceRepository = new InMemoryPresenceRepository();
+  let lifecycle;
+  presenceRepository.subscribe = async (_listener, callbacks) => {
+    lifecycle = callbacks;
+    return async () => {};
+  };
+  const env = await setup({ presenceRepository });
+  try {
+    const host = await createSession(env.baseUrl);
+    const first = connect(env.wsUrl, host.accessToken);
+    const firstSnapshot = nextMessage(first, "initial snapshot before presence listener loss");
+    await once(first, "open");
+    assert.equal((await firstSnapshot).type, "session.snapshot");
+
+    lifecycle.onDisconnect(new Error("presence listener connection lost"));
+    await once(first, "close");
+
+    const rejected = connect(env.wsUrl, host.accessToken);
+    rejected.on("error", () => {});
+    const denied = new Promise((resolve) => {
+      rejected.once("unexpected-response", (_request, response) => resolve(response.statusCode));
+    });
+    assert.equal(await denied, 503);
+    rejected.terminate();
+
+    await lifecycle.onReconnect();
+    const recovered = connect(env.wsUrl, host.accessToken);
+    const recoveredSnapshot = nextMessage(recovered, "snapshot after presence listener recovery");
+    await once(recovered, "open");
+    assert.equal((await recoveredSnapshot).type, "session.snapshot");
+    recovered.close();
+  } finally {
+    await env.close();
+  }
+});
+
+
+test("realtime startup releases a healthy document listener when presence listener setup fails", async () => {
+  const repository = new InMemorySessionRepository();
+  const documentRepository = new InMemoryDocumentRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  let documentListenerReleased = false;
+  documentRepository.subscribe = async () => async () => { documentListenerReleased = true; };
+  presenceRepository.subscribe = async () => { throw new Error("presence listener unavailable"); };
+  const server = createCollaborationServer({ repository });
+  const realtime = attachRealtime(server, { repository, documentRepository, presenceRepository });
+
+  await assert.rejects(realtime.ready, /presence listener unavailable/);
+  await realtime.close();
+  assert.equal(documentListenerReleased, true);
+});
+
+
+test("realtime startup preserves unhealthy document listener state after an immediate disconnect", { timeout: 10000 }, async () => {
+  const documentRepository = new InMemoryDocumentRepository();
+  documentRepository.subscribe = async (_listener, lifecycle) => {
+    lifecycle.onDisconnect(new Error("document listener disconnected during startup"));
+    return async () => {};
+  };
+  const env = await setup({ documentRepository });
+  try {
+    const host = await createSession(env.baseUrl);
+    const socket = connect(env.wsUrl, host.accessToken);
+    socket.on("error", () => {});
+    const status = new Promise((resolve) => {
+      socket.once("unexpected-response", (_request, response) => resolve(response.statusCode));
+    });
+    assert.equal(await status, 503);
+    socket.terminate();
+  } finally {
+    await env.close();
+  }
+});
+
+test("realtime startup preserves unhealthy presence listener state after an immediate disconnect", { timeout: 10000 }, async () => {
+  const presenceRepository = new InMemoryPresenceRepository();
+  presenceRepository.subscribe = async (_listener, lifecycle) => {
+    lifecycle.onDisconnect(new Error("presence listener disconnected during startup"));
+    return async () => {};
+  };
+  const env = await setup({ presenceRepository });
+  try {
+    const host = await createSession(env.baseUrl);
+    const socket = connect(env.wsUrl, host.accessToken);
+    socket.on("error", () => {});
+    const status = new Promise((resolve) => {
+      socket.once("unexpected-response", (_request, response) => resolve(response.statusCode));
+    });
+    assert.equal(await status, 503);
+    socket.terminate();
   } finally {
     await env.close();
   }

@@ -3,7 +3,7 @@ import { WebSocketServer, WebSocket } from "ws";
 import { createEnvelope, validateEnvelope } from "../../../packages/protocol/src/index.js";
 import { DocumentTransferAssembler } from "../../../packages/protocol/src/document-transfer.js";
 import { createSharedDocument } from "../../../packages/documents/src/index.js";
-import { InMemoryDocumentRepository } from "../../../packages/persistence/src/index.js";
+import { InMemoryDocumentRepository, InMemoryPresenceRepository } from "../../../packages/persistence/src/index.js";
 
 const MAX_MESSAGE_BYTES = 96 * 1024;
 const MAX_DOCUMENTS_PER_SESSION = 64;
@@ -103,6 +103,9 @@ function decode(value) {
 export function attachRealtime(server, {
   repository,
   documentRepository = new InMemoryDocumentRepository(),
+  presenceRepository = new InMemoryPresenceRepository(),
+  gatewayId = randomUUID(),
+  presenceLeaseMs = 90_000,
   eventRateLimits = {},
   maxConnectionsPerSession = 32,
   maxTotalConnections = 500,
@@ -140,6 +143,17 @@ export function attachRealtime(server, {
       throw new TypeError(`A document repository with ${method} is required.`);
     }
   }
+  for (const method of ["joinPresence", "leavePresence", "heartbeat", "listActive", "expireLeases", "removeGateway"]) {
+    if (typeof presenceRepository?.[method] !== "function") {
+      throw new TypeError(`A presence repository with ${method} is required.`);
+    }
+  }
+  if (typeof gatewayId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(gatewayId)) {
+    throw new TypeError("gatewayId must be a valid UUID.");
+  }
+  if (!Number.isSafeInteger(presenceLeaseMs) || presenceLeaseMs < 10_000 || presenceLeaseMs > 600_000) {
+    throw new RangeError("presenceLeaseMs must be between 10000 and 600000 milliseconds.");
+  }
 
   const configuredEventRateLimits = { ...DEFAULT_EVENT_RATE_LIMITS, ...eventRateLimits };
   for (const [type, limit] of Object.entries(configuredEventRateLimits)) {
@@ -155,11 +169,13 @@ export function attachRealtime(server, {
     clientTracking: true
   });
   const rooms = new Map();
-  const participantConnections = new Map();
+  const knownPresenceBySession = new Map();
+  const pendingSessionConnections = new Map();
   const documents = new Map();
   const documentLoads = new Map();
   let isClosing = false;
   let documentEventsHealthy = typeof documentRepository.subscribe !== "function";
+  let presenceEventsHealthy = typeof presenceRepository.subscribe !== "function";
   let closePromise;
 
   const documentKey = (sessionId, documentId) => JSON.stringify([sessionId, documentId]);
@@ -176,34 +192,74 @@ export function attachRealtime(server, {
     }
   }
 
-  function addPresence(sessionId, participant) {
-    let participants = participantConnections.get(sessionId);
-    if (!participants) participantConnections.set(sessionId, participants = new Map());
-    const current = participants.get(participant.id);
-    participants.set(participant.id, {
-      displayName: participant.displayName,
-      role: participant.role,
-      connections: (current?.connections ?? 0) + 1
-    });
-    return !current;
+  function applyPresenceSnapshot(sessionId, online, except) {
+    const room = rooms.get(sessionId);
+    if (!room || room.size === 0) {
+      knownPresenceBySession.delete(sessionId);
+      return;
+    }
+    let known = knownPresenceBySession.get(sessionId);
+    if (!known) {
+      known = new Map(online.map((item) => [item.participantId, item]));
+      knownPresenceBySession.set(sessionId, known);
+      return;
+    }
+    const active = new Map(online.map((item) => [item.participantId, item]));
+    for (const [participantId, participant] of active) {
+      if (!known.has(participantId)) {
+        broadcast(sessionId, createEnvelope({
+          type: "session.join", sessionId, senderId: participantId,
+          payload: { participantId, displayName: participant.displayName }
+        }), except);
+      }
+      known.set(participantId, participant);
+    }
+    for (const [participantId] of known) {
+      if (active.has(participantId)) continue;
+      known.delete(participantId);
+      broadcast(sessionId, createEnvelope({
+        type: "session.leave", sessionId, senderId: participantId,
+        payload: { reason: "disconnected" }
+      }), except);
+    }
   }
 
-  function removePresence(sessionId, participantId) {
-    const participants = participantConnections.get(sessionId);
-    const current = participants?.get(participantId);
-    if (!current) return false;
-    if (current.connections > 1) {
-      participants.set(participantId, { ...current, connections: current.connections - 1 });
-      return false;
+  async function syncPresence(sessionId) {
+    const room = rooms.get(sessionId);
+    if (!room || room.size === 0) {
+      knownPresenceBySession.delete(sessionId);
+      return;
     }
-    participants.delete(participantId);
-    if (participants.size === 0) participantConnections.delete(sessionId);
-    return true;
+    const online = await presenceRepository.listActive({ sessionId });
+    applyPresenceSnapshot(sessionId, online);
+  }
+
+  async function handlePresenceEvent(event) {
+    if (isClosing || !presenceEventsHealthy) return;
+    try {
+      await syncPresence(event.sessionId);
+    } catch {
+      // A failed authoritative read means the gateway cannot safely publish
+      // participant state; force clients to reconnect and rebuild snapshots.
+      closeRealtimeClientsForEventLoss();
+    }
+  }
+
+  function closeRealtimeClientsForEventLoss() {
+    for (const socket of wss.clients) socket.terminate();
+    rooms.clear();
+    for (const entry of documents.values()) entry.shared.destroy();
+    documents.clear();
+    documentLoads.clear();
+    knownPresenceBySession.clear();
+    void presenceRepository.removeGateway({ gatewayId }).catch(() => {
+      // Lease expiry is the fallback when storage is unavailable during recovery.
+    });
   }
 
   async function getDocument(sessionId, documentId, create = false) {
     if (!documentEventsHealthy || isClosing) {
-      throw new Error("Realtime document event stream is unavailable.");
+      throw new Error("Realtime event stream is unavailable.");
     }
     const key = documentKey(sessionId, documentId);
     const cached = documents.get(key);
@@ -226,8 +282,8 @@ export function attachRealtime(server, {
           if (state?.snapshot) shared.applySnapshot(state.snapshot);
           const updates = state?.updates ?? [];
           for (const record of updates) shared.applyUpdate(record.update);
-          if (isClosing || !documentEventsHealthy) {
-            throw new Error("Realtime document event stream is unavailable.");
+          if (isClosing || !documentEventsHealthy || !presenceEventsHealthy) {
+            throw new Error("Realtime event stream is unavailable.");
           }
 
           const latestSequence = updates.at(-1)?.sequence ?? state?.sequence ?? 0;
@@ -619,7 +675,7 @@ export function attachRealtime(server, {
       socket.documentIds.delete(documentId);
     }
   }
-  function handleConnection(socket, identity, session, accessTokenHash) {
+  async function handleConnection(socket, identity, session, accessTokenHash) {
     const participant = session.participants.find((item) => item.id === identity.participantId);
     if (!participant || session.status !== "active") {
       socket.close(1008, "Session participant is no longer active.");
@@ -632,36 +688,68 @@ export function attachRealtime(server, {
       socket.close(1013, "Realtime gateway connection limit reached.");
       return;
     }
-    let room = rooms.get(identity.sessionId);
-    if (room && room.size >= maxConnectionsPerSession) {
-      socket.close(1013, 'Session connection limit reached.');
+    const pendingForSession = pendingSessionConnections.get(identity.sessionId) ?? 0;
+    const existingRoom = rooms.get(identity.sessionId);
+    if ((existingRoom?.size ?? 0) + pendingForSession >= maxConnectionsPerSession) {
+      socket.close(1013, "Session connection limit reached.");
       return;
     }
-    if (!room) rooms.set(identity.sessionId, room = new Set());
-    room.add(socket);
-    socket.isAlive = true;
-    socket.sessionId = identity.sessionId;
-    socket.participantId = participant.id;
-    socket.accessTokenHash = accessTokenHash;
-    socket.messageQueue = Promise.resolve();
-    socket.pendingMessages = 0;
-    socket.documentIds = new Set();
-    socket.transferAssembler = new DocumentTransferAssembler();
+    pendingSessionConnections.set(identity.sessionId, pendingForSession + 1);
+    const connectionId = randomUUID();
+    let leaseCreated = false;
+    try {
+      await presenceRepository.joinPresence({
+        gatewayId, connectionId, sessionId: identity.sessionId,
+        participantId: participant.id, displayName: participant.displayName,
+        role: participant.role, leaseMs: presenceLeaseMs
+      });
+      leaseCreated = true;
+      if (socket.readyState !== WebSocket.OPEN) {
+        await presenceRepository.leavePresence({ gatewayId, connectionId });
+        return;
+      }
+      const online = await presenceRepository.listActive({ sessionId: identity.sessionId });
+      if (socket.readyState !== WebSocket.OPEN) {
+        await presenceRepository.leavePresence({ gatewayId, connectionId });
+        return;
+      }
 
-    const firstConnection = addPresence(identity.sessionId, participant);
-    const online = [...(participantConnections.get(identity.sessionId) ?? new Map())].map(([id, item]) => ({
-      participantId: id, displayName: item.displayName, role: item.role, state: "active"
-    }));
-    safeSend(socket, {
-      type: "session.snapshot", protocolVersion: 1,
-      sessionId: identity.sessionId, participantId: participant.id, participants: online
-    });
+      let room = rooms.get(identity.sessionId);
+      if (!room) rooms.set(identity.sessionId, room = new Set());
+      room.add(socket);
+      socket.isAlive = true;
+      socket.sessionId = identity.sessionId;
+      socket.participantId = participant.id;
+      socket.accessTokenHash = accessTokenHash;
+      socket.presenceConnectionId = connectionId;
+      socket.messageQueue = Promise.resolve();
+      socket.pendingMessages = 0;
+      socket.documentIds = new Set();
+      socket.transferAssembler = new DocumentTransferAssembler();
 
-    if (firstConnection) {
-      broadcast(identity.sessionId, createEnvelope({
-        type: "session.join", sessionId: identity.sessionId, senderId: participant.id,
-        payload: { participantId: participant.id, displayName: participant.displayName }
-      }), socket);
+      applyPresenceSnapshot(identity.sessionId, online, socket);
+      safeSend(socket, {
+        type: "session.snapshot", protocolVersion: 1,
+        sessionId: identity.sessionId, participantId: participant.id, participants: online
+      });
+    } catch {
+      const failedRoom = rooms.get(identity.sessionId);
+      failedRoom?.delete(socket);
+      if (failedRoom?.size === 0) {
+        rooms.delete(identity.sessionId);
+        knownPresenceBySession.delete(identity.sessionId);
+      }
+      if (leaseCreated) {
+        await presenceRepository.leavePresence({ gatewayId, connectionId }).catch(() => {});
+      }
+      if (socket.readyState !== WebSocket.CLOSED) {
+        socket.close(1011, "Could not register realtime presence.");
+      }
+      return;
+    } finally {
+      const remaining = (pendingSessionConnections.get(identity.sessionId) ?? 1) - 1;
+      if (remaining > 0) pendingSessionConnections.set(identity.sessionId, remaining);
+      else pendingSessionConnections.delete(identity.sessionId);
     }
 
     socket.on("pong", () => { socket.isAlive = true; });
@@ -741,18 +829,22 @@ export function attachRealtime(server, {
       closeSocketDocuments(socket);
       const currentRoom = rooms.get(identity.sessionId);
       currentRoom?.delete(socket);
-      if (currentRoom?.size === 0) rooms.delete(identity.sessionId);
-      if (removePresence(identity.sessionId, participant.id)) {
-        broadcast(identity.sessionId, createEnvelope({
-          type: "session.leave", sessionId: identity.sessionId,
-          senderId: participant.id, payload: { reason: "disconnected" }
-        }));
+      if (currentRoom?.size === 0) {
+        rooms.delete(identity.sessionId);
+        knownPresenceBySession.delete(identity.sessionId);
+      }
+      if (socket.presenceConnectionId) {
+        void presenceRepository.leavePresence({
+          gatewayId, connectionId: socket.presenceConnectionId
+        }).catch(() => {
+          // Expiring leases recover presence if the database is unavailable during close.
+        });
       }
     });
   }
 
   server.on("upgrade", async (request, socket, head) => {
-    if (isClosing || !documentEventsHealthy) {
+    if (isClosing || !documentEventsHealthy || !presenceEventsHealthy) {
       socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
       socket.destroy();
       return;
@@ -793,7 +885,10 @@ export function attachRealtime(server, {
         socket.destroy();
         return;
       }
-      wss.handleUpgrade(request, socket, head, (client) => handleConnection(client, identity, session, accessTokenHash));
+      wss.handleUpgrade(request, socket, head, (client) => {
+        void handleConnection(client, identity, session, accessTokenHash)
+          .catch(() => client.close(1011, "Realtime connection initialization failed."));
+      });
     } catch {
       if (!socket.destroyed) {
         socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
@@ -838,28 +933,91 @@ export function attachRealtime(server, {
     }).finally(() => { heartbeatRunning = false; });
   }, HEARTBEAT_INTERVAL_MS);
 
+  let presenceHeartbeatRunning = false;
+  const presenceHeartbeatIntervalMs = Math.min(
+    HEARTBEAT_INTERVAL_MS,
+    Math.max(1_000, Math.floor(presenceLeaseMs / 3))
+  );
+  const presenceHeartbeat = setInterval(() => {
+    if (presenceHeartbeatRunning) return;
+    presenceHeartbeatRunning = true;
+    void (async () => {
+      const socketsWithPresence = [...wss.clients].filter((socket) => socket.presenceConnectionId);
+      const renewedConnections = new Set(await presenceRepository.heartbeat({
+        gatewayId,
+        connectionIds: socketsWithPresence.map((socket) => socket.presenceConnectionId),
+        leaseMs: presenceLeaseMs
+      }));
+      for (const socket of socketsWithPresence) {
+        if (!renewedConnections.has(socket.presenceConnectionId)) socket.terminate();
+      }
+      await presenceRepository.expireLeases();
+    })().catch(() => {
+      closeRealtimeClientsForEventLoss();
+    }).finally(() => { presenceHeartbeatRunning = false; });
+  }, presenceHeartbeatIntervalMs);
+
   let unsubscribeDocumentEvents;
-  const ready = typeof documentRepository.subscribe === "function"
+  let unsubscribePresenceEvents;
+  let documentListenerLost = false;
+  let presenceListenerLost = false;
+  const documentSubscription = typeof documentRepository.subscribe === "function"
     ? documentRepository.subscribe(handleCommittedDocumentEvent, {
       onDisconnect: () => {
+        documentListenerLost = true;
         documentEventsHealthy = false;
-        // A gateway that may have missed committed notifications must stop
-        // serving cached replicas. Existing clients reconnect after recovery.
-        for (const socket of wss.clients) socket.terminate();
-        for (const entry of documents.values()) entry.shared.destroy();
-        documents.clear();
-        documentLoads.clear();
+        closeRealtimeClientsForEventLoss();
       },
       onReconnect: () => {
-        // All sockets and cached replicas were discarded on disconnect;
-        // subsequent clients will restore state from PostgreSQL.
+        documentListenerLost = false;
         if (!isClosing) documentEventsHealthy = true;
       }
     }).then((unsubscribe) => {
       unsubscribeDocumentEvents = unsubscribe;
-      documentEventsHealthy = true;
+      if (!isClosing && !documentListenerLost) documentEventsHealthy = true;
     })
     : Promise.resolve();
+  const presenceSubscription = typeof presenceRepository.subscribe === "function"
+    ? presenceRepository.subscribe(handlePresenceEvent, {
+      onDisconnect: () => {
+        presenceListenerLost = true;
+        presenceEventsHealthy = false;
+        closeRealtimeClientsForEventLoss();
+      },
+      onReconnect: async () => {
+        await presenceRepository.expireLeases();
+        presenceListenerLost = false;
+        if (!isClosing) presenceEventsHealthy = true;
+      }
+    }).then((unsubscribe) => {
+      unsubscribePresenceEvents = unsubscribe;
+      if (!isClosing && !presenceListenerLost) presenceEventsHealthy = true;
+    })
+    : Promise.resolve();
+
+  const ready = Promise.allSettled([documentSubscription, presenceSubscription]).then(async (results) => {
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure) {
+      documentEventsHealthy = false;
+      presenceEventsHealthy = false;
+      await Promise.allSettled([
+        unsubscribeDocumentEvents?.(),
+        unsubscribePresenceEvents?.()
+      ]);
+      throw failure.reason;
+    }
+    try {
+      await presenceRepository.expireLeases();
+    } catch (error) {
+      documentEventsHealthy = false;
+      presenceEventsHealthy = false;
+      await Promise.allSettled([
+        unsubscribeDocumentEvents?.(),
+        unsubscribePresenceEvents?.()
+      ]);
+      throw error;
+    }
+  });
 
   return {
     ready,
@@ -867,15 +1025,24 @@ export function attachRealtime(server, {
       if (closePromise) return closePromise;
       isClosing = true;
       documentEventsHealthy = false;
+      presenceEventsHealthy = false;
       closePromise = (async () => {
+        await ready.catch(() => {});
+        documentEventsHealthy = false;
+        presenceEventsHealthy = false;
         clearInterval(heartbeat);
+        clearInterval(presenceHeartbeat);
         for (const socket of pendingUpgradeSockets) socket.destroy();
         pendingUpgradeSockets.clear();
         for (const socket of wss.clients) socket.terminate();
+        try { await presenceRepository.removeGateway({ gatewayId }); } catch { /* leases expire if storage is unavailable */ }
         try { await unsubscribeDocumentEvents?.(); } catch { /* shutdown continues */ }
+        try { await unsubscribePresenceEvents?.(); } catch { /* shutdown continues */ }
         for (const entry of documents.values()) entry.shared.destroy();
         documents.clear();
         documentLoads.clear();
+        knownPresenceBySession.clear();
+        rooms.clear();
         wss.close();
       })();
       return closePromise;

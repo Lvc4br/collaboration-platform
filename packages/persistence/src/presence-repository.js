@@ -92,24 +92,24 @@ export class PostgresPresenceRepository {
       );
       const row = deleted.rows[0];
       if (!row) return { removed: false };
-      await client.query(
-        "SELECT pg_notify('collaboration_presence_events', $1)",
-        [presenceEvent(row.session_id, row.participant_id)]
-      );
       return { removed: true, sessionId: row.session_id, participantId: row.participant_id };
     });
   }
 
-  async heartbeat({ gatewayId, leaseMs = DEFAULT_LEASE_MS }) {
+  async heartbeat({ gatewayId, connectionIds, leaseMs = DEFAULT_LEASE_MS }) {
     validateUuid(gatewayId, "gatewayId");
     validateLeaseMs(leaseMs);
+    if (!Array.isArray(connectionIds)) throw new TypeError("connectionIds must be an array.");
+    for (const connectionId of connectionIds) validateUuid(connectionId, "connectionId");
+    if (connectionIds.length === 0) return [];
     const result = await this.pool.query(
       `UPDATE collaboration_presence_leases
-       SET lease_expires_at = NOW() + ($2 * INTERVAL '1 millisecond'), updated_at = NOW()
-       WHERE gateway_id = $1 AND lease_expires_at > NOW()`,
-      [gatewayId, leaseMs]
+       SET lease_expires_at = NOW() + ($3 * INTERVAL '1 millisecond'), updated_at = NOW()
+       WHERE gateway_id = $1 AND connection_id = ANY($2::uuid[]) AND lease_expires_at > NOW()
+       RETURNING connection_id`,
+      [gatewayId, connectionIds, leaseMs]
     );
-    return result.rowCount ?? 0;
+    return result.rows.map((row) => row.connection_id);
   }
 
   async listActive({ sessionId }) {
@@ -141,16 +141,9 @@ export class PostgresPresenceRepository {
         `WITH expired AS (
            DELETE FROM collaboration_presence_leases
            WHERE lease_expires_at <= NOW()
-           RETURNING session_id, participant_id
-         ), changed AS (
-           SELECT DISTINCT session_id, participant_id FROM expired
-         ), notified AS (
-           SELECT pg_notify('collaboration_presence_events',
-             json_build_object('sessionId', session_id, 'participantId', participant_id)::text)
-           FROM changed
+           RETURNING connection_id
          )
-         SELECT (SELECT COUNT(*)::int FROM expired) AS expired_count,
-                (SELECT COUNT(*)::int FROM notified) AS events_published`
+         SELECT COUNT(*)::int AS expired_count FROM expired`
       );
       return Number(result.rows[0]?.expired_count ?? 0);
     });
@@ -173,28 +166,37 @@ export class PostgresPresenceRepository {
     validateUuid(gatewayId, "gatewayId");
     return this.#transaction(async (client) => {
       const result = await client.query(
-        `WITH removed AS (
-           DELETE FROM collaboration_presence_leases
-           WHERE gateway_id = $1
-           RETURNING session_id, participant_id
-         ), changed AS (
-           SELECT DISTINCT session_id, participant_id FROM removed
-         ), notified AS (
-           SELECT pg_notify('collaboration_presence_events',
-             json_build_object('sessionId', session_id, 'participantId', participant_id)::text)
-           FROM changed
-         )
-         SELECT (SELECT COUNT(*)::int FROM removed) AS removed_count,
-                (SELECT COUNT(*)::int FROM notified) AS events_published`,
+        `DELETE FROM collaboration_presence_leases
+         WHERE gateway_id = $1
+         RETURNING connection_id`,
         [gatewayId]
       );
-      return Number(result.rows[0]?.removed_count ?? 0);
+      return result.rowCount ?? result.rows.length;
     });
   }
 }
 
 export class InMemoryPresenceRepository {
   #leases = new Map();
+  #listeners = new Set();
+
+  #publish(sessionId, participantId) {
+    const event = { sessionId, participantId };
+    for (const listener of this.#listeners) {
+      try { Promise.resolve(listener(event)).catch(() => {}); } catch { /* isolate subscribers */ }
+    }
+  }
+
+  async subscribe(listener) {
+    if (typeof listener !== "function") throw new TypeError("A presence event listener is required.");
+    this.#listeners.add(listener);
+    let closed = false;
+    return async () => {
+      if (closed) return;
+      closed = true;
+      this.#listeners.delete(listener);
+    };
+  }
 
   async joinPresence(input) {
     const leaseMs = validateParticipant(input);
@@ -209,6 +211,7 @@ export class InMemoryPresenceRepository {
       role: input.role,
       expiresAt: Date.now() + leaseMs
     });
+    this.#publish(input.sessionId, input.participantId);
     return { joined: true, connectionId: input.connectionId };
   }
 
@@ -219,18 +222,22 @@ export class InMemoryPresenceRepository {
     const lease = this.#leases.get(key);
     if (!lease) return { removed: false };
     this.#leases.delete(key);
+    this.#publish(lease.sessionId, lease.participantId);
     return { removed: true, sessionId: lease.sessionId, participantId: lease.participantId };
   }
 
-  async heartbeat({ gatewayId, leaseMs = DEFAULT_LEASE_MS }) {
+  async heartbeat({ gatewayId, connectionIds, leaseMs = DEFAULT_LEASE_MS }) {
     validateUuid(gatewayId, "gatewayId");
     validateLeaseMs(leaseMs);
+    if (!Array.isArray(connectionIds)) throw new TypeError("connectionIds must be an array.");
+    for (const connectionId of connectionIds) validateUuid(connectionId, "connectionId");
+    const allowed = new Set(connectionIds);
     const now = Date.now();
-    let refreshed = 0;
+    const refreshed = [];
     for (const lease of this.#leases.values()) {
-      if (lease.gatewayId === gatewayId && lease.expiresAt > now) {
+      if (lease.gatewayId === gatewayId && allowed.has(lease.connectionId) && lease.expiresAt > now) {
         lease.expiresAt = now + leaseMs;
-        refreshed += 1;
+        refreshed.push(lease.connectionId);
       }
     }
     return refreshed;
@@ -241,10 +248,7 @@ export class InMemoryPresenceRepository {
     const now = Date.now();
     const participants = new Map();
     for (const [key, lease] of this.#leases) {
-      if (lease.expiresAt <= now) {
-        this.#leases.delete(key);
-        continue;
-      }
+      if (lease.expiresAt <= now) continue;
       if (lease.sessionId !== sessionId) continue;
       const current = participants.get(lease.participantId);
       participants.set(lease.participantId, {
@@ -261,24 +265,30 @@ export class InMemoryPresenceRepository {
   async expireLeases() {
     const now = Date.now();
     let expired = 0;
+    const changed = new Map();
     for (const [key, lease] of this.#leases) {
       if (lease.expiresAt <= now) {
         this.#leases.delete(key);
+        changed.set(JSON.stringify([lease.sessionId, lease.participantId]), lease);
         expired += 1;
       }
     }
+    for (const lease of changed.values()) this.#publish(lease.sessionId, lease.participantId);
     return expired;
   }
 
   async removeGateway({ gatewayId }) {
     validateUuid(gatewayId, "gatewayId");
     let removed = 0;
+    const changed = new Map();
     for (const [key, lease] of this.#leases) {
       if (lease.gatewayId === gatewayId) {
         this.#leases.delete(key);
+        changed.set(JSON.stringify([lease.sessionId, lease.participantId]), lease);
         removed += 1;
       }
     }
+    for (const lease of changed.values()) this.#publish(lease.sessionId, lease.participantId);
     return removed;
   }
 }

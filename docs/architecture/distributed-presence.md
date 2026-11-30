@@ -2,12 +2,11 @@
 
 ## Scope of this milestone
 
-This document defines the PostgreSQL persistence contract for distributed
-presence. The migration and repositories in this milestone provide durable
-per-connection leases. Realtime gateway integration, event subscription,
-heartbeat scheduling, and cross-gateway snapshots are separate follow-up work;
-the current gateway presence map remains process-local until that integration
-is complete.
+This document defines the PostgreSQL persistence and realtime
+integration contract for distributed presence. Each admitted WebSocket owns
+a durable per-connection lease. Gateways subscribe to presence notifications,
+build snapshots from the authoritative lease table, and broadcast participant
+join/leave transitions to their local session rooms.
 
 ## Lease identity
 
@@ -45,11 +44,16 @@ re-authenticate and establish a new lease.
 
 ## Authorization and data integrity
 
+Migration 005 adds a statement-level delete trigger for the presence lease table.
+
 The composite foreign key (session_id, participant_id) references the
 canonical session participant. Removing a participant or closing/deleting a
-session cascades its leases. Presence snapshots join against
-session_participants so current display names and roles are used instead of
-stale metadata from a previously connected socket.
+session cascades its leases. A statement-level delete trigger publishes one
+notification per affected session/participant pair, including cascaded
+deletions, so other gateways do not retain an online participant after an
+owner removes them. Presence snapshots join against session_participants so
+current display names and roles are used instead of stale metadata from a
+previously connected socket.
 
 The lease table is not an authorization source. Every WebSocket operation
 continues to revalidate the access token and participant membership against
@@ -67,3 +71,37 @@ notification as a complete presence snapshot.
 PostgreSQL NOTIFY is a wake-up signal, not a durable event log. Consumers
 must rebuild snapshots from the lease table after reconnecting. Lease expiry
 is the recovery mechanism for gateway crashes and missed leave events.
+
+
+## Realtime gateway integration
+
+In PostgreSQL mode, each gateway uses a unique UUID and registers a lease for
+every authenticated WebSocket. Session snapshots aggregate active leases from
+all gateways. A participant joining or leaving on another gateway causes the
+local gateway to re-read the active lease set and broadcast only an actual
+online/offline transition; opening a second connection for an already-online
+participant does not create a duplicate join event.
+
+The gateway refreshes only the exact connection IDs for its currently admitted
+sockets at min(30 seconds, one-third of the configured TTL). Abandoned leases are never renewed merely because
+they still belong to the same gateway. A socket whose lease is no longer
+renewable is terminated and must reconnect. Expired leases are cleaned during
+startup and heartbeat processing. Graceful shutdown removes every lease owned
+by the gateway before its listener and database pool are closed.
+
+The PostgreSQL presence event subscription shares the resilient notification
+listener implementation with document fan-out. If the presence event stream
+disconnects, the gateway rejects new upgrades with HTTP 503 and terminates
+existing sockets rather than serving stale online state. After reconnection,
+new clients rebuild their snapshots from PostgreSQL.
+
+The in-memory adapter implements the same lease and notification contract for
+multi-gateway tests, but it is not shared between separate production
+processes. Cross-gateway presence requires PostgreSQL mode.
+
+## Remaining scope
+
+Presence join/leave and active participant counts are distributed. Ephemeral
+presence.update payloads and Yjs awareness/cursor state remain gateway-local;
+they are not persisted or fanned out across instances yet. Global connection
+limits are also enforced per gateway, not as a cluster-wide admission budget.

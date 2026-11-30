@@ -7,6 +7,8 @@ import {
   InMemoryDocumentRepository,
   PostgresSessionRepository,
   PostgresDocumentRepository,
+  InMemoryPresenceRepository,
+  PostgresPresenceRepository,
   runMigrations
 } from "../../../packages/persistence/src/index.js";
 
@@ -30,8 +32,13 @@ if (!Number.isInteger(maxPendingUpgrades) || maxPendingUpgrades < 1 || maxPendin
 }
 
 const poolMax = Number.parseInt(process.env.DATABASE_POOL_MAX ?? "10", 10);
-if (!Number.isInteger(poolMax) || poolMax < 1 || poolMax > 100) {
-  throw new Error("DATABASE_POOL_MAX must be an integer between 1 and 100.");
+if (storageMode === "postgres" && (!Number.isInteger(poolMax) || poolMax < 3 || poolMax > 100)) {
+  throw new Error("DATABASE_POOL_MAX must be an integer between 3 and 100 (two dedicated event listeners plus application queries).");
+}
+
+const presenceLeaseMs = Number.parseInt(process.env.COLLABORATION_PRESENCE_LEASE_MS ?? "90000", 10);
+if (!Number.isInteger(presenceLeaseMs) || presenceLeaseMs < 10_000 || presenceLeaseMs > 600_000) {
+  throw new Error("COLLABORATION_PRESENCE_LEASE_MS must be an integer between 10000 and 600000.");
 }
 
 let pool;
@@ -42,6 +49,7 @@ let shuttingDown = false;
 async function start() {
   let repository;
   let documentRepository;
+  let presenceRepository;
 
   if (storageMode === "postgres") {
     const databaseUrl = process.env.DATABASE_URL_FILE
@@ -62,19 +70,24 @@ async function start() {
     });
     await pool.query("SELECT 1");
     await runMigrations(pool);
-    // Both repositories share the same pool and database because document rows reference sessions.
+    // Session, document, and presence repositories share one database and pool.
     repository = new PostgresSessionRepository(pool);
     documentRepository = new PostgresDocumentRepository(pool);
+    presenceRepository = new PostgresPresenceRepository(pool);
   } else {
     repository = new InMemorySessionRepository();
     documentRepository = new InMemoryDocumentRepository();
+    presenceRepository = new InMemoryPresenceRepository();
   }
 
   server = createCollaborationServer({ repository });
   const allowedOrigins = (process.env.COLLABORATION_ALLOWED_ORIGINS ?? "")
     .split(",").map((origin) => origin.trim()).filter(Boolean);
-  realtime = attachRealtime(server, { repository, documentRepository, allowedOrigins, maxPendingUpgrades });
-  // Establish the dedicated PostgreSQL LISTEN connection before accepting traffic.
+  realtime = attachRealtime(server, {
+    repository, documentRepository, presenceRepository,
+    allowedOrigins, maxPendingUpgrades, presenceLeaseMs
+  });
+  // Establish document and presence event listeners before accepting traffic.
   await realtime.ready;
   const host = process.env.HOST ?? (process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1");
 
@@ -105,6 +118,7 @@ process.once("SIGTERM", () => void shutdown("SIGTERM").then(() => process.exit(0
 
 start().catch(async (error) => {
   process.stderr.write("Server startup failed: " + error.message + String.fromCharCode(10));
+  await realtime?.close().catch(() => {});
   await pool?.end().catch(() => {});
   process.exitCode = 1;
 });

@@ -1,10 +1,15 @@
 import test from "node:test";
+import { once } from "node:events";
+import { WebSocket } from "ws";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
+import { createCollaborationServer } from "../src/index.js";
+import { attachRealtime } from "../src/realtime.js";
 import {
   PostgresDocumentRepository,
   PostgresPresenceRepository,
+  PostgresSessionRepository,
   runMigrations
 } from "../../../packages/persistence/src/index.js";
 
@@ -22,12 +27,12 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     await adminPool.query("CREATE SCHEMA " + schema);
     scopedPool = new Pool({
       connectionString: databaseUrl,
-      max: 3,
+      max: 8,
       options: "-c search_path=" + schema
     });
 
     assert.deepEqual(await runMigrations(scopedPool), [
-      "001_initial.sql", "002_document_journal.sql", "003_document_snapshots.sql", "004_presence_leases.sql"
+      "001_initial.sql", "002_document_journal.sql", "003_document_snapshots.sql", "004_presence_leases.sql", "005_presence_delete_notifications.sql"
     ]);
     assert.deepEqual(await runMigrations(scopedPool), []);
 
@@ -60,7 +65,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     assert.deepEqual(await presence.listActive({ sessionId }), [{
       participantId, displayName: "Presence tester", role: "editor", connections: 2, state: "active"
     }]);
-    assert.equal(await presence.heartbeat({ gatewayId: gatewayA }), 1);
+    assert.deepEqual(await presence.heartbeat({ gatewayId: gatewayA, connectionIds: [connectionA] }), [connectionA]);
     assert.deepEqual(await presence.leavePresence({ gatewayId: gatewayA, connectionId: connectionA }), {
       removed: true, sessionId, participantId
     });
@@ -81,6 +86,52 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     );
     assert.equal(await presence.expireLeases(), 1);
     assert.deepEqual(await presence.listActive({ sessionId }), []);
+
+    const listenerA = new PostgresPresenceRepository(scopedPool);
+    const listenerB = new PostgresPresenceRepository(scopedPool);
+    let resolveEventA;
+    let resolveEventB;
+    const eventA = new Promise((resolve) => { resolveEventA = resolve; });
+    const eventB = new Promise((resolve) => { resolveEventB = resolve; });
+    const unsubscribeA = await listenerA.subscribe(resolveEventA);
+    const unsubscribeB = await listenerB.subscribe(resolveEventB);
+    const notifyGateway = randomUUID();
+    const notifyConnection = randomUUID();
+    await presence.joinPresence({
+      gatewayId: notifyGateway, connectionId: notifyConnection, sessionId, participantId,
+      displayName: "Presence tester", role: "editor"
+    });
+    const [receivedA, receivedB] = await Promise.all([
+      Promise.race([eventA, new Promise((_, reject) => setTimeout(() => reject(new Error("Presence event timed out on listener A.")), 5_000))]),
+      Promise.race([eventB, new Promise((_, reject) => setTimeout(() => reject(new Error("Presence event timed out on listener B.")), 5_000))])
+    ]);
+    assert.deepEqual(receivedA, { sessionId, participantId });
+    assert.deepEqual(receivedB, { sessionId, participantId });
+    await presence.removeGateway({ gatewayId: notifyGateway });
+    await unsubscribeA();
+    await unsubscribeB();
+
+    const cascadeGateway = randomUUID();
+    const cascadeConnection = randomUUID();
+    await presence.joinPresence({
+      gatewayId: cascadeGateway, connectionId: cascadeConnection, sessionId, participantId,
+      displayName: "Presence tester", role: "editor"
+    });
+    const cascadeListener = new PostgresPresenceRepository(scopedPool);
+    let resolveCascadeEvent;
+    const cascadeEvent = new Promise((resolve) => { resolveCascadeEvent = resolve; });
+    const unsubscribeCascade = await cascadeListener.subscribe(resolveCascadeEvent);
+    await scopedPool.query(
+      "DELETE FROM session_participants WHERE session_id = $1 AND id = $2",
+      [sessionId, participantId]
+    );
+    const cascadeNotification = await Promise.race([
+      cascadeEvent,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("Presence cascade notification timed out.")), 5_000))
+    ]);
+    assert.deepEqual(cascadeNotification, { sessionId, participantId });
+    assert.deepEqual(await presence.listActive({ sessionId }), []);
+    await unsubscribeCascade();
 
     const documents = new PostgresDocumentRepository(scopedPool);
     await documents.ensureDocument({ sessionId, documentId: "workspace-main" });
@@ -182,6 +233,107 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
 
     await scopedPool.query("DELETE FROM collaboration_sessions WHERE id = $1", [sessionId]);
     assert.deepEqual(await documents.getUpdates({ sessionId, documentId: "workspace-main" }), []);
+
+    const sessions = new PostgresSessionRepository(scopedPool);
+    const sharedDocuments = new PostgresDocumentRepository(scopedPool);
+    const sharedPresence = new PostgresPresenceRepository(scopedPool);
+    const createGateway = async () => {
+      const server = createCollaborationServer({ repository: sessions });
+      const realtime = attachRealtime(server, {
+        repository: sessions,
+        documentRepository: sharedDocuments,
+        presenceRepository: sharedPresence
+      });
+      await realtime.ready;
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      const address = server.address();
+      return {
+        server,
+        realtime,
+        baseUrl: `http://127.0.0.1:${address.port}`,
+        wsUrl: `ws://127.0.0.1:${address.port}/v1/realtime`,
+        async close() {
+          await realtime.close();
+          await new Promise((resolve) => {
+            server.close(resolve);
+            server.closeAllConnections();
+          });
+        }
+      };
+    };
+    const gatewayOne = await createGateway();
+    let gatewayTwo;
+    let ownerSocket;
+    let guestSocket;
+    let e2eSessionId;
+    try {
+      gatewayTwo = await createGateway();
+      const hostResponse = await fetch(`${gatewayOne.baseUrl}/v1/sessions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ displayName: "PostgreSQL host" })
+      });
+      assert.equal(hostResponse.status, 201);
+      const host = await hostResponse.json();
+      e2eSessionId = host.sessionId;
+      ownerSocket = new WebSocket(gatewayOne.wsUrl, {
+        headers: { authorization: `Bearer ${host.accessToken}` }
+      });
+      const ownerSnapshotPromise = new Promise((resolve, reject) => {
+        ownerSocket.once("message", (data) => resolve(JSON.parse(data.toString())));
+        ownerSocket.once("error", reject);
+      });
+      await once(ownerSocket, "open");
+      assert.equal((await ownerSnapshotPromise).type, "session.snapshot");
+
+      const guestResponse = await fetch(`${gatewayOne.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ displayName: "PostgreSQL guest", inviteToken: host.inviteToken })
+      });
+      assert.equal(guestResponse.status, 201);
+      const guest = await guestResponse.json();
+
+      const ownerJoinPromise = new Promise((resolve, reject) => {
+        ownerSocket.once("message", (data) => resolve(JSON.parse(data.toString())));
+        ownerSocket.once("error", reject);
+      });
+      guestSocket = new WebSocket(gatewayTwo.wsUrl, {
+        headers: { authorization: `Bearer ${guest.accessToken}` }
+      });
+      const guestSnapshotPromise = new Promise((resolve, reject) => {
+        guestSocket.once("message", (data) => resolve(JSON.parse(data.toString())));
+        guestSocket.once("error", reject);
+      });
+      await once(guestSocket, "open");
+      const guestSnapshot = await guestSnapshotPromise;
+      assert.equal(guestSnapshot.type, "session.snapshot");
+      assert.deepEqual(guestSnapshot.participants.map((item) => item.participantId).sort(), [
+        host.participantId, guest.participantId
+      ].sort());
+      const joinEvent = await ownerJoinPromise;
+      assert.equal(joinEvent.type, "session.join");
+      assert.equal(joinEvent.payload.participantId, guest.participantId);
+
+      const ownerLeavePromise = new Promise((resolve, reject) => {
+        ownerSocket.once("message", (data) => resolve(JSON.parse(data.toString())));
+        ownerSocket.once("error", reject);
+      });
+      guestSocket.close();
+      const leaveEvent = await ownerLeavePromise;
+      assert.equal(leaveEvent.type, "session.leave");
+      assert.equal(leaveEvent.senderId, guest.participantId);
+      ownerSocket.close();
+    } finally {
+      guestSocket?.terminate();
+      ownerSocket?.terminate();
+      await gatewayTwo?.close();
+      await gatewayOne.close();
+      if (e2eSessionId) {
+        await scopedPool.query("DELETE FROM collaboration_sessions WHERE id = $1", [e2eSessionId]);
+      }
+    }
   } finally {
     await scopedPool?.end();
     await adminPool.query("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
