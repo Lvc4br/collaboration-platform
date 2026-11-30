@@ -70,7 +70,7 @@ test("Postgres presence repository writes lease changes and publishes transactio
   const client = {
     async query(sql, values) {
       calls.push({ sql, values });
-      if (sql.includes("DELETE FROM collaboration_presence_leases") &&
+      if (sql.includes("WHERE gateway_id = $1 AND connection_id = $2") &&
           sql.includes("RETURNING session_id, participant_id")) {
         return { rows: [{ session_id: sessionId, participant_id: participantId }], rowCount: 1 };
       }
