@@ -474,6 +474,7 @@ test("stale durable replicas receive a resynchronization error and are not broad
   const documentRepository = {
     ensureDocument: (input) => backing.ensureDocument(input),
     getDocumentSnapshot: (input) => backing.getDocumentSnapshot(input),
+    getDocumentState: (input) => backing.getDocumentState(input),
     getUpdates: (input) => backing.getUpdates(input),
     compactDocument: (input) => backing.compactDocument(input),
     storeSnapshot: (input) => backing.storeSnapshot(input),

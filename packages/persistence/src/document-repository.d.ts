@@ -12,6 +12,7 @@ export interface DocumentSnapshotRecord {
 export interface DocumentRepository {
   ensureDocument(input: { sessionId: string; documentId: string }): Promise<void>;
   getDocumentSnapshot(input: { sessionId: string; documentId: string }): Promise<DocumentSnapshotRecord | null>;
+  getDocumentState(input: { sessionId: string; documentId: string }): Promise<(DocumentSnapshotRecord & { updates: DocumentUpdateRecord[] }) | null>;
   appendUpdate(input: {
     sessionId: string;
     documentId: string;

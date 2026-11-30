@@ -243,3 +243,43 @@ test("Postgres document event subscription releases its connection when LISTEN f
   assert.equal(released, true);
   assert.equal(client.listenerCount("notification"), 0);
 });
+
+
+test("in-memory getDocumentState returns a consistent snapshot and ordered journal", async () => {
+  const repository = new InMemoryDocumentRepository();
+  await repository.ensureDocument({ sessionId: "session-a", documentId: "doc" });
+  await repository.appendUpdate({ sessionId: "session-a", documentId: "doc", updateId: "u1", update: new Uint8Array([1]) });
+  await repository.compactDocument({ sessionId: "session-a", documentId: "doc", snapshot: new Uint8Array([9]), throughSequence: 1 });
+  await repository.appendUpdate({ sessionId: "session-a", documentId: "doc", updateId: "u2", update: new Uint8Array([2]) });
+  const state = await repository.getDocumentState({ sessionId: "session-a", documentId: "doc" });
+  assert.deepEqual([...state.snapshot], [9]);
+  assert.equal(state.sequence, 1);
+  assert.deepEqual(state.updates.map((item) => item.sequence), [2]);
+  assert.deepEqual([...state.updates[0].update], [2]);
+});
+
+test("Postgres getDocumentState reads snapshot and journal in one repeatable-read transaction", async () => {
+  const calls = [];
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql.includes("SELECT snapshot_data")) {
+        return { rows: [{ snapshot_data: Buffer.from([9]), snapshot_sequence: "4" }] };
+      }
+      if (sql.includes("SELECT update_id, update_data, sequence")) {
+        return { rows: [{ update_id: "u5", update_data: Buffer.from([5]), sequence: "5" }] };
+      }
+      return { rows: [] };
+    },
+    release() { calls.push("RELEASE"); }
+  };
+  const repository = new PostgresDocumentRepository({ async connect() { return client; } });
+  const state = await repository.getDocumentState({ sessionId: "session-a", documentId: "doc" });
+  assert.deepEqual([...state.snapshot], [9]);
+  assert.equal(state.sequence, 4);
+  assert.deepEqual(state.updates.map((item) => item.sequence), [5]);
+  assert.equal(calls[0], "BEGIN");
+  assert.ok(calls.includes("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"));
+  assert.equal(calls.at(-2), "COMMIT");
+  assert.equal(calls.at(-1), "RELEASE");
+});

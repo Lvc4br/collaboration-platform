@@ -106,6 +106,37 @@ export class PostgresDocumentRepository {
     };
   }
 
+  async getDocumentState({ sessionId, documentId }) {
+    validateDocumentKey(sessionId, documentId);
+    return this.#transaction(async (client) => {
+      await client.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      const document = await client.query(
+        `SELECT snapshot_data, snapshot_sequence
+         FROM collaboration_documents WHERE session_id = $1 AND document_id = $2`,
+        [sessionId, documentId]
+      );
+      const row = document.rows[0];
+      if (!row) return null;
+      const updates = await client.query(
+        `SELECT update_id, update_data, sequence
+         FROM collaboration_document_updates
+         WHERE session_id = $1 AND document_id = $2
+         ORDER BY sequence ASC`,
+        [sessionId, documentId]
+      );
+      return {
+        snapshot: row.snapshot_data ? asBytes(row.snapshot_data) : null,
+        sequence: Number(row.snapshot_sequence),
+        updates: updates.rows.map((item) => ({
+          updateId: item.update_id,
+          update: asBytes(item.update_data),
+          sequence: Number(item.sequence)
+        }))
+      };
+    });
+  }
+
+
   async appendUpdate({ sessionId, documentId, updateId, update, expectedSequence }) {
     validateDocumentKey(sessionId, documentId);
     validateUpdate(updateId, update);
@@ -350,6 +381,18 @@ export class InMemoryDocumentRepository {
     return {
       snapshot: document.snapshot ? new Uint8Array(document.snapshot) : null,
       sequence: document.snapshotSequence
+    };
+  }
+
+  async getDocumentState({ sessionId, documentId }) {
+    const document = this.#documents.get(this.#key(sessionId, documentId));
+    if (!document) return null;
+    return {
+      snapshot: document.snapshot ? new Uint8Array(document.snapshot) : null,
+      sequence: document.snapshotSequence,
+      updates: [...document.journal].map(([updateId, item]) => ({
+        updateId, update: new Uint8Array(item.update), sequence: item.sequence
+      }))
     };
   }
 
