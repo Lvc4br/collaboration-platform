@@ -24,6 +24,11 @@ if (process.env.NODE_ENV === "production" && storageMode !== "postgres") {
   throw new Error("Production deployments must use PostgreSQL persistence.");
 }
 
+const maxPendingUpgrades = Number.parseInt(process.env.COLLABORATION_MAX_PENDING_UPGRADES ?? "64", 10);
+if (!Number.isInteger(maxPendingUpgrades) || maxPendingUpgrades < 1 || maxPendingUpgrades > 1000) {
+  throw new Error("COLLABORATION_MAX_PENDING_UPGRADES must be an integer between 1 and 1000.");
+}
+
 const poolMax = Number.parseInt(process.env.DATABASE_POOL_MAX ?? "10", 10);
 if (!Number.isInteger(poolMax) || poolMax < 1 || poolMax > 100) {
   throw new Error("DATABASE_POOL_MAX must be an integer between 1 and 100.");
@@ -68,7 +73,7 @@ async function start() {
   server = createCollaborationServer({ repository });
   const allowedOrigins = (process.env.COLLABORATION_ALLOWED_ORIGINS ?? "")
     .split(",").map((origin) => origin.trim()).filter(Boolean);
-  realtime = attachRealtime(server, { repository, documentRepository, allowedOrigins });
+  realtime = attachRealtime(server, { repository, documentRepository, allowedOrigins, maxPendingUpgrades });
   const host = process.env.HOST ?? (process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1");
 
   await new Promise((resolve, reject) => {
