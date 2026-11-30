@@ -13,10 +13,11 @@ import {
 async function setup({
   repository = new InMemorySessionRepository(),
   documentRepository = new InMemoryDocumentRepository(),
-  eventRateLimits = {}
+  eventRateLimits = {},
+  maxConnectionsPerSession
 } = {}) {
   const server = createCollaborationServer({ repository });
-  const realtime = attachRealtime(server, { repository, documentRepository, eventRateLimits });
+  const realtime = attachRealtime(server, { repository, documentRepository, eventRateLimits, ...(maxConnectionsPerSession === undefined ? {} : { maxConnectionsPerSession }) });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
@@ -824,4 +825,23 @@ test("realtime document updates are rate limited per connection", { timeout: 150
     source.destroy();
     await env.close();
   }
+});
+
+
+test("realtime enforces a configurable per-session concurrent connection limit", { timeout: 10000 }, async () => {
+  const env = await setup({ maxConnectionsPerSession: 1 });
+  try {
+    const host = await createSession(env.baseUrl);
+    const first = connect(env.wsUrl, host.accessToken);
+    const firstSnapshot = nextMessage(first, "connection limit snapshot");
+    await once(first, "open");
+    await firstSnapshot;
+    const second = connect(env.wsUrl, host.accessToken);
+    second.on("error", () => {});
+    const closePromise = once(second, "close");
+    await once(second, "open");
+    const [code] = await closePromise;
+    assert.equal(code, 1013);
+    first.close();
+  } finally { await env.close(); }
 });
