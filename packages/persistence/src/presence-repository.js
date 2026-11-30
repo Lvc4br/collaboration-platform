@@ -173,14 +173,19 @@ export class PostgresPresenceRepository {
     if (!Array.isArray(connectionIds)) throw new TypeError("connectionIds must be an array.");
     for (const connectionId of connectionIds) validateUuid(connectionId, "connectionId");
     if (connectionIds.length === 0) return [];
-    const result = await this.pool.query(
-      `UPDATE collaboration_presence_leases
-       SET lease_expires_at = NOW() + ($3 * INTERVAL '1 millisecond'), updated_at = NOW()
-       WHERE gateway_id = $1 AND connection_id = ANY($2::uuid[]) AND lease_expires_at > NOW()
-       RETURNING connection_id`,
-      [gatewayId, connectionIds, leaseMs]
-    );
-    return result.rows.map((row) => row.connection_id);
+    return this.#transaction(async (client) => {
+      await client.query("SELECT pg_advisory_xact_lock_shared($1, 1)", [CONNECTION_ADMISSION_LOCK]);
+      const result = await client.query(
+        `UPDATE collaboration_presence_leases
+         SET lease_expires_at = clock_timestamp() + ($3 * INTERVAL '1 millisecond'),
+             updated_at = clock_timestamp()
+         WHERE gateway_id = $1 AND connection_id = ANY($2::uuid[])
+           AND lease_expires_at > clock_timestamp()
+         RETURNING connection_id`,
+        [gatewayId, connectionIds, leaseMs]
+      );
+      return result.rows.map((row) => row.connection_id);
+    });
   }
 
   async listActive({ sessionId }) {
@@ -211,7 +216,7 @@ export class PostgresPresenceRepository {
       const result = await client.query(
         `WITH expired AS (
            DELETE FROM collaboration_presence_leases
-           WHERE lease_expires_at <= NOW()
+           WHERE lease_expires_at <= clock_timestamp()
            RETURNING connection_id
          )
          SELECT COUNT(*)::int AS expired_count FROM expired`
@@ -230,7 +235,7 @@ export class PostgresPresenceRepository {
          WHERE EXISTS (
            SELECT 1 FROM collaboration_presence_leases
            WHERE gateway_id = $1 AND connection_id = $2 AND session_id = $3
-             AND participant_id = $4 AND lease_expires_at > NOW()
+             AND participant_id = $4 AND lease_expires_at > clock_timestamp()
          )
          ON CONFLICT (gateway_id, connection_id, document_id)
          DO UPDATE SET state = EXCLUDED.state, updated_at = clock_timestamp()
@@ -280,7 +285,7 @@ export class PostgresPresenceRepository {
         AND presence.session_id = awareness.session_id
         AND presence.participant_id = awareness.participant_id
        WHERE awareness.session_id = $1 AND awareness.document_id = $2
-         AND presence.lease_expires_at > NOW()
+         AND presence.lease_expires_at > clock_timestamp()
        ORDER BY awareness.participant_id, awareness.updated_at DESC, awareness.gateway_id DESC, awareness.connection_id DESC`,
       [sessionId, documentId]
     );
