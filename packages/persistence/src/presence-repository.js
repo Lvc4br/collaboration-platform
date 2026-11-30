@@ -92,10 +92,6 @@ export class PostgresPresenceRepository {
       );
       const row = deleted.rows[0];
       if (!row) return { removed: false };
-      await client.query(
-        "SELECT pg_notify('collaboration_presence_events', $1)",
-        [presenceEvent(row.session_id, row.participant_id)]
-      );
       return { removed: true, sessionId: row.session_id, participantId: row.participant_id };
     });
   }
@@ -145,16 +141,9 @@ export class PostgresPresenceRepository {
         `WITH expired AS (
            DELETE FROM collaboration_presence_leases
            WHERE lease_expires_at <= NOW()
-           RETURNING session_id, participant_id
-         ), changed AS (
-           SELECT DISTINCT session_id, participant_id FROM expired
-         ), notified AS (
-           SELECT pg_notify('collaboration_presence_events',
-             json_build_object('sessionId', session_id, 'participantId', participant_id)::text)
-           FROM changed
+           RETURNING connection_id
          )
-         SELECT (SELECT COUNT(*)::int FROM expired) AS expired_count,
-                (SELECT COUNT(*)::int FROM notified) AS events_published`
+         SELECT COUNT(*)::int AS expired_count FROM expired`
       );
       return Number(result.rows[0]?.expired_count ?? 0);
     });
@@ -177,22 +166,12 @@ export class PostgresPresenceRepository {
     validateUuid(gatewayId, "gatewayId");
     return this.#transaction(async (client) => {
       const result = await client.query(
-        `WITH removed AS (
-           DELETE FROM collaboration_presence_leases
-           WHERE gateway_id = $1
-           RETURNING session_id, participant_id
-         ), changed AS (
-           SELECT DISTINCT session_id, participant_id FROM removed
-         ), notified AS (
-           SELECT pg_notify('collaboration_presence_events',
-             json_build_object('sessionId', session_id, 'participantId', participant_id)::text)
-           FROM changed
-         )
-         SELECT (SELECT COUNT(*)::int FROM removed) AS removed_count,
-                (SELECT COUNT(*)::int FROM notified) AS events_published`,
+        `DELETE FROM collaboration_presence_leases
+         WHERE gateway_id = $1
+         RETURNING connection_id`,
         [gatewayId]
       );
-      return Number(result.rows[0]?.removed_count ?? 0);
+      return result.rowCount ?? result.rows.length;
     });
   }
 }
