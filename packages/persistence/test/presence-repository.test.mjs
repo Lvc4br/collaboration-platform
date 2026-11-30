@@ -189,3 +189,43 @@ test("Postgres presence subscription fails startup and cancels retry when LISTEN
   assert.equal(releases, 1, "the failed dedicated client must be released exactly once");
   assert.equal(disconnects, 1);
 });
+
+
+test("Postgres presence listener retries when reconnect reconciliation fails", async () => {
+  const clients = [];
+  const repository = new PostgresPresenceRepository({
+    async connect() {
+      const client = new EventEmitter();
+      client.query = async () => ({ rows: [] });
+      client.release = () => {};
+      clients.push(client);
+      return client;
+    }
+  });
+  let healthy = true;
+  let reconcileAttempts = 0;
+  let resolveHealthy;
+  const recovered = new Promise((resolve) => { resolveHealthy = resolve; });
+  const unsubscribe = await repository.subscribe(() => {}, {
+    reconnectDelayMs: 1,
+    maxReconnectDelayMs: 5,
+    onDisconnect: () => { healthy = false; },
+    onReconnect: async () => {
+      reconcileAttempts += 1;
+      if (reconcileAttempts === 1) {
+        healthy = true;
+        throw new Error("authoritative reconciliation failed");
+      }
+      healthy = true;
+      resolveHealthy();
+    }
+  });
+
+  clients[0].emit("error", new Error("listener lost"));
+  await recovered;
+  assert.equal(clients.length, 3);
+  assert.equal(reconcileAttempts, 2);
+  assert.equal(healthy, true);
+
+  await unsubscribe();
+});
