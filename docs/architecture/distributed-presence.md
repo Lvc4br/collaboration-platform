@@ -83,7 +83,7 @@ online/offline transition; opening a second connection for an already-online
 participant does not create a duplicate join event.
 
 The gateway refreshes only the exact connection IDs for its currently admitted
-sockets every 30 seconds. Abandoned leases are never renewed merely because
+sockets at min(30 seconds, one-third of the configured TTL). Abandoned leases are never renewed merely because
 they still belong to the same gateway. A socket whose lease is no longer
 renewable is terminated and must reconnect. Expired leases are cleaned during
 startup and heartbeat processing. Graceful shutdown removes every lease owned
