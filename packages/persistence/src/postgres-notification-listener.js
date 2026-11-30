@@ -75,11 +75,11 @@ export async function subscribePostgresNotifications(pool, {
         client.release();
         return;
       }
+      if (reconnecting) await onReconnect();
       activeClient = client;
       activeHandlers = handlers;
       reconnectAttempt = 0;
       disconnectNotified = false;
-      if (reconnecting) notify(onReconnect);
     } catch (error) {
       detach(client, handlers);
       client.release(error);
