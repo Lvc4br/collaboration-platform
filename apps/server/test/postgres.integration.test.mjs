@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import {
   PostgresDocumentRepository,
+  PostgresPresenceRepository,
   runMigrations
 } from "../../../packages/persistence/src/index.js";
 
@@ -25,7 +26,9 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       options: "-c search_path=" + schema
     });
 
-    assert.deepEqual(await runMigrations(scopedPool), ["001_initial.sql", "002_document_journal.sql", "003_document_snapshots.sql"]);
+    assert.deepEqual(await runMigrations(scopedPool), [
+      "001_initial.sql", "002_document_journal.sql", "003_document_snapshots.sql", "004_presence_leases.sql"
+    ]);
     assert.deepEqual(await runMigrations(scopedPool), []);
 
     const sessionId = randomUUID();
@@ -33,6 +36,51 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       "INSERT INTO collaboration_sessions (id, status, created_at) VALUES ($1, 'active', NOW())",
       [sessionId]
     );
+
+    const participantId = randomUUID();
+    await scopedPool.query(
+      `INSERT INTO session_participants (session_id, id, display_name, role, joined_at)
+       VALUES ($1, $2, 'Presence tester', 'editor', NOW())`,
+      [sessionId, participantId]
+    );
+
+    const presence = new PostgresPresenceRepository(scopedPool);
+    const gatewayA = randomUUID();
+    const gatewayB = randomUUID();
+    const connectionA = randomUUID();
+    const connectionB = randomUUID();
+    await presence.joinPresence({
+      gatewayId: gatewayA, connectionId: connectionA, sessionId, participantId,
+      displayName: "Presence tester", role: "editor"
+    });
+    await presence.joinPresence({
+      gatewayId: gatewayB, connectionId: connectionB, sessionId, participantId,
+      displayName: "Presence tester", role: "editor"
+    });
+    assert.deepEqual(await presence.listActive({ sessionId }), [{
+      participantId, displayName: "Presence tester", role: "editor", connections: 2, state: "active"
+    }]);
+    assert.equal(await presence.heartbeat({ gatewayId: gatewayA }), 1);
+    assert.deepEqual(await presence.leavePresence({ gatewayId: gatewayA, connectionId: connectionA }), {
+      removed: true, sessionId, participantId
+    });
+    assert.deepEqual((await presence.listActive({ sessionId })).map((item) => item.connections), [1]);
+    assert.equal(await presence.removeGateway({ gatewayId: gatewayB }), 1);
+    assert.deepEqual(await presence.listActive({ sessionId }), []);
+
+    const expiringGateway = randomUUID();
+    const expiringConnection = randomUUID();
+    await presence.joinPresence({
+      gatewayId: expiringGateway, connectionId: expiringConnection, sessionId, participantId,
+      displayName: "Presence tester", role: "editor"
+    });
+    await scopedPool.query(
+      `UPDATE collaboration_presence_leases SET lease_expires_at = NOW() - INTERVAL '1 second'
+       WHERE gateway_id = $1 AND connection_id = $2`,
+      [expiringGateway, expiringConnection]
+    );
+    assert.equal(await presence.expireLeases(), 1);
+    assert.deepEqual(await presence.listActive({ sessionId }), []);
 
     const documents = new PostgresDocumentRepository(scopedPool);
     await documents.ensureDocument({ sessionId, documentId: "workspace-main" });
