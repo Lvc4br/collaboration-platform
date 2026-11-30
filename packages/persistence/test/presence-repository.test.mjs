@@ -47,11 +47,11 @@ test("in-memory presence heartbeat refreshes only unexpired leases and expiry re
   Date.now = () => now;
   try {
     await repository.joinPresence(lease({ leaseMs: 10_000 }));
-    assert.equal(await repository.heartbeat({ gatewayId: gatewayA, leaseMs: 20_000 }), 1);
+    assert.deepEqual(await repository.heartbeat({ gatewayId: gatewayA, leaseMs: 20_000 }), [connectionA]);
     now += 15_000;
     assert.equal(await repository.heartbeat({ gatewayId: gatewayA, leaseMs: 20_000 }), 1);
     now += 21_000;
-    assert.equal(await repository.heartbeat({ gatewayId: gatewayA, leaseMs: 20_000 }), 0);
+    assert.deepEqual(await repository.heartbeat({ gatewayId: gatewayA, leaseMs: 20_000 }), []);
     assert.equal(await repository.expireLeases(), 1);
     assert.deepEqual(await repository.listActive({ sessionId }), []);
   } finally {
@@ -89,7 +89,7 @@ test("Postgres presence repository writes lease changes and publishes transactio
     async connect() { return client; },
     async query(sql, values) {
       calls.push({ sql, values });
-      if (sql.includes("UPDATE collaboration_presence_leases")) return { rowCount: 4, rows: [] };
+      if (sql.includes("UPDATE collaboration_presence_leases")) return { rowCount: 1, rows: [{ connection_id: connectionA }] };
       if (sql.includes("GROUP BY leases.participant_id")) {
         return { rows: [{
           participant_id: participantId, display_name: "Luca", role: "editor", connections: 2
@@ -104,7 +104,7 @@ test("Postgres presence repository writes lease changes and publishes transactio
   assert.deepEqual(await repository.leavePresence({ gatewayId: gatewayA, connectionId: connectionA }), {
     removed: true, sessionId, participantId
   });
-  assert.equal(await repository.heartbeat({ gatewayId: gatewayA }), 4);
+  assert.deepEqual(await repository.heartbeat({ gatewayId: gatewayA }), [connectionA]);
   assert.deepEqual(await repository.listActive({ sessionId }), [{
     participantId, displayName: "Luca", role: "editor", connections: 2, state: "active"
   }]);
