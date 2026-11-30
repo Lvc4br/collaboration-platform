@@ -31,6 +31,7 @@ export async function subscribePostgresNotifications(pool, {
   let closed = false;
   let activeClient = null;
   let activeHandlers = null;
+  let connectingClient = null;
   let reconnectTimer = null;
   let reconnectAttempt = 0;
   let disconnectNotified = false;
@@ -53,6 +54,8 @@ export async function subscribePostgresNotifications(pool, {
       client.release();
       return;
     }
+    connectingClient = client;
+    let connectionLost = false;
     const handlers = {
       notification: (message) => {
         if (!channels.includes(message.channel)) return;
@@ -61,28 +64,52 @@ export async function subscribePostgresNotifications(pool, {
         try { Promise.resolve(listener(message.channel, payload)).catch(() => {}); }
         catch { /* isolate notification consumers */ }
       },
-      error: (error) => handleConnectionLoss(client, handlers, error),
-      end: () => handleConnectionLoss(client, handlers, new Error("PostgreSQL LISTEN connection ended."))
+      error: (error) => {
+        connectionLost = true;
+        handleConnectionLoss(client, handlers, error);
+      },
+      end: () => {
+        connectionLost = true;
+        handleConnectionLoss(client, handlers, new Error("PostgreSQL LISTEN connection ended."));
+      }
     };
     client.on("notification", handlers.notification);
     client.on("error", handlers.error);
     client.on("end", handlers.end);
     try {
-      for (const channel of channels) await client.query(`LISTEN ${channel}`);
+      for (const channel of channels) {
+        await client.query(`LISTEN ${channel}`);
+        if (connectionLost) throw new Error("PostgreSQL LISTEN connection was lost during setup.");
+      }
       if (closed) {
         detach(client, handlers);
         for (const channel of channels) await client.query(`UNLISTEN ${channel}`);
         client.release();
         return;
       }
-      if (reconnecting) await onReconnect();
       activeClient = client;
       activeHandlers = handlers;
+      connectingClient = null;
+      if (reconnecting) {
+        await onReconnect();
+        if (closed || activeClient !== client) {
+          throw new Error("PostgreSQL LISTEN connection was lost during reconnect reconciliation.");
+        }
+      }
       reconnectAttempt = 0;
       disconnectNotified = false;
     } catch (error) {
       detach(client, handlers);
-      client.release(error);
+      if (activeClient === client) {
+        activeClient = null;
+        activeHandlers = null;
+      }
+      if (connectingClient === client) connectingClient = null;
+      if (!connectionLost) client.release(error);
+      if (reconnecting && !closed) {
+        disconnectNotified = true;
+        notify(onDisconnect, error);
+      }
       throw error;
     }
   };
@@ -107,9 +134,12 @@ export async function subscribePostgresNotifications(pool, {
   };
 
   function handleConnectionLoss(client, handlers, error) {
-    if (activeClient !== client || closed) return;
-    activeClient = null;
-    activeHandlers = null;
+    if ((activeClient !== client && connectingClient !== client) || closed) return;
+    if (activeClient === client) {
+      activeClient = null;
+      activeHandlers = null;
+    }
+    if (connectingClient === client) connectingClient = null;
     detach(client, handlers);
     client.release(error);
     if (!disconnectNotified) {
@@ -119,7 +149,14 @@ export async function subscribePostgresNotifications(pool, {
     scheduleReconnect();
   }
 
-  await connect(false);
+  try {
+    await connect(false);
+  } catch (error) {
+    closed = true;
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    throw error;
+  }
   return async () => {
     if (closed) return;
     closed = true;
