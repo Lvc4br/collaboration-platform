@@ -54,9 +54,9 @@ newer connection for the same participant.
 - `removeGateway({ gatewayId })`
 
 The default lease duration is 90 seconds and is bounded between 10 seconds and
-10 minutes. A gateway should refresh its active leases every 30 seconds, expire
-abandoned leases periodically, and remove its own leases during graceful
-shutdown. The database foreign keys cascade lease cleanup when a session or
+10 minutes. A gateway should refresh active leases at min(30 seconds, one-third
+of the TTL), expire abandoned leases periodically, and remove its own leases
+during graceful shutdown. The database foreign keys cascade lease cleanup when a session or
 participant is deleted. Join, leave, expiry, and gateway cleanup publish
 session/participant identifiers on `collaboration_presence_events` in the
 same transaction as the lease mutation; the next realtime integration step
