@@ -206,26 +206,31 @@ test("Postgres presence listener retries when reconnect reconciliation fails", a
   let reconcileAttempts = 0;
   let resolveHealthy;
   const recovered = new Promise((resolve) => { resolveHealthy = resolve; });
-  const unsubscribe = await repository.subscribe(() => {}, {
-    reconnectDelayMs: 1,
-    maxReconnectDelayMs: 5,
-    onDisconnect: () => { healthy = false; },
-    onReconnect: async () => {
-      reconcileAttempts += 1;
-      if (reconcileAttempts === 1) {
+  const keepAlive = setInterval(() => {}, 1_000);
+  try {
+    const unsubscribe = await repository.subscribe(() => {}, {
+      reconnectDelayMs: 1,
+      maxReconnectDelayMs: 5,
+      onDisconnect: () => { healthy = false; },
+      onReconnect: async () => {
+        reconcileAttempts += 1;
+        if (reconcileAttempts === 1) {
+          healthy = true;
+          throw new Error("authoritative reconciliation failed");
+        }
         healthy = true;
-        throw new Error("authoritative reconciliation failed");
+        resolveHealthy();
       }
-      healthy = true;
-      resolveHealthy();
-    }
-  });
+    });
 
-  clients[0].emit("error", new Error("listener lost"));
-  await recovered;
-  assert.equal(clients.length, 3);
-  assert.equal(reconcileAttempts, 2);
-  assert.equal(healthy, true);
+    clients[0].emit("error", new Error("listener lost"));
+    await recovered;
+    assert.equal(clients.length, 3);
+    assert.equal(reconcileAttempts, 2);
+    assert.equal(healthy, true);
 
-  await unsubscribe();
+    await unsubscribe();
+  } finally {
+    clearInterval(keepAlive);
+  }
 });
