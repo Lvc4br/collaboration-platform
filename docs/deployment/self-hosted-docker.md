@@ -2,7 +2,7 @@
 
 ## Status and security boundary
 
-This is a single-host deployment baseline for the pre-alpha collaboration server. It uses PostgreSQL and persistent Docker volumes. An optional Caddy overlay provides automatic public TLS certificates for a domain you control. It does not provide reverse-proxy authentication, distributed presence, multi-instance fan-out, automated backup scheduling, off-host backup replication, or production security certification.
+This is a single-host Compose deployment baseline for the pre-alpha collaboration server. It starts one gateway and uses PostgreSQL with persistent Docker volumes. The server supports multiple gateway instances when they share the same PostgreSQL database and sit behind a WebSocket-capable load balancer; this Compose file does not provision that load balancer or an orchestrator. An optional Caddy overlay provides automatic public TLS certificates for a domain you control. It does not provide reverse-proxy authentication, automated backup scheduling, off-host backup replication, or production security certification.
 
 Do not publish port 4317 directly to the internet. The Compose file binds it to host loopback only.
 
@@ -109,7 +109,7 @@ Schedule backup creation and pruning separately using a host scheduler (cron on 
 
 ### Realtime connection guard
 
-The realtime gateway limits each session to 32 simultaneous WebSocket connections and the gateway-wide total to 500 by default. When a session reaches this cap, additional connections are closed with a retryable overload code. The server integration can configure the per-session limit (1–1000) and gateway-wide limit (1–5000) through gateway attachment options; the self-hosted runtime currently uses the defaults. This is an operational guard, not a substitute for firewalling, authentication, or distributed capacity controls.
+The realtime gateway defaults to 32 simultaneous connections per session and 500 total connections. In PostgreSQL mode, these caps are enforced across all gateway instances using transaction-scoped advisory locks and active presence leases; per-gateway checks remain as an early rejection layer. Configure `COLLABORATION_MAX_CONNECTIONS_PER_SESSION` (1–1000) and `COLLABORATION_MAX_TOTAL_CONNECTIONS` (1–5000) in `.env`. Capacity rejections close the WebSocket with retryable code 1013. In memory mode, limits apply only within the process. These are operational safeguards, not substitutes for firewalling or authentication.
 
 ## Container hardening included
 
@@ -123,8 +123,8 @@ The realtime gateway limits each session to 32 simultaneous WebSocket connection
 
 ## Current limitations
 
-- One server instance only; the realtime room/presence model is in-process.
-- No horizontal scaling, distributed pub/sub, or P2P/relay connectivity.
+- The provided Compose stack starts one server instance and does not include a load balancer or orchestrator. Multiple gateway instances can share PostgreSQL-backed presence, awareness, and document fan-out when deployed behind external WebSocket-capable routing.
+- No P2P/relay connectivity, local agent, shared terminal, debugger, or port-forwarding capability.
 - The optional Caddy overlay handles TLS termination only; no SSO, account identity, organization management, or reverse-proxy authentication.
 - No automated backup schedule, off-host replication, backup encryption, retention management, or disaster-recovery service.
 - No local agent, shared terminal, debugger, or port-forwarding capability.
