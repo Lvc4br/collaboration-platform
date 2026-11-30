@@ -13,6 +13,9 @@ import {
 async function setup({
   repository = new InMemorySessionRepository(),
   documentRepository = new InMemoryDocumentRepository(),
+  presenceRepository,
+  gatewayId,
+  presenceLeaseMs,
   eventRateLimits = {},
   maxConnectionsPerSession,
   maxTotalConnections,
@@ -23,6 +26,9 @@ async function setup({
   const realtime = attachRealtime(server, {
     repository,
     documentRepository,
+    ...(presenceRepository === undefined ? {} : { presenceRepository }),
+    ...(gatewayId === undefined ? {} : { gatewayId }),
+    ...(presenceLeaseMs === undefined ? {} : { presenceLeaseMs }),
     eventRateLimits,
     ...(maxConnectionsPerSession === undefined ? {} : { maxConnectionsPerSession }),
     ...(maxTotalConnections === undefined ? {} : { maxTotalConnections }),
@@ -1012,5 +1018,58 @@ test("realtime gateway fails closed while PostgreSQL document notifications are 
     recovered.close();
   } finally {
     await env.close();
+  }
+});
+
+
+test("presence snapshots and participant transitions synchronize across gateways", { timeout: 15000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  const gatewayA = await setup({ repository, presenceRepository });
+  const gatewayB = await setup({ repository, presenceRepository });
+  try {
+    const host = await createSession(gatewayA.baseUrl);
+    const owner = connect(gatewayA.wsUrl, host.accessToken);
+    const ownerSnapshot = nextMessage(owner, "owner initial snapshot");
+    await once(owner, "open");
+    assert.equal((await ownerSnapshot).type, "session.snapshot");
+
+    const joinResponse = await fetch(`${gatewayA.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Remote guest", inviteToken: host.inviteToken })
+    });
+    assert.equal(joinResponse.status, 201);
+    const guest = await joinResponse.json();
+
+    const ownerJoin = nextMessage(owner, "cross-gateway participant join");
+    const guestOne = connect(gatewayB.wsUrl, guest.accessToken);
+    const guestOneSnapshot = nextMessage(guestOne, "remote guest snapshot");
+    await once(guestOne, "open");
+    const snapshotOne = await guestOneSnapshot;
+    assert.equal(snapshotOne.type, "session.snapshot");
+    assert.deepEqual(snapshotOne.participants.map((item) => item.participantId).sort(), [
+      host.participantId, guest.participantId
+    ].sort());
+    const joinEvent = await ownerJoin;
+    assert.equal(joinEvent.type, "session.join");
+    assert.equal(joinEvent.payload.participantId, guest.participantId);
+
+    const guestTwo = connect(gatewayB.wsUrl, guest.accessToken);
+    const guestTwoSnapshot = nextMessage(guestTwo, "second connection snapshot");
+    await once(guestTwo, "open");
+    const snapshotTwo = await guestTwoSnapshot;
+    const guestPresence = snapshotTwo.participants.find((item) => item.participantId === guest.participantId);
+    assert.equal(guestPresence.connections, 2);
+
+    guestOne.close();
+    guestTwo.close();
+    const leaveEvent = await nextMessage(owner, "cross-gateway participant leave");
+    assert.equal(leaveEvent.type, "session.leave");
+    assert.equal(leaveEvent.senderId, guest.participantId);
+    owner.close();
+  } finally {
+    await gatewayB.close();
+    await gatewayA.close();
   }
 });
