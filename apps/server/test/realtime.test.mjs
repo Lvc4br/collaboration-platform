@@ -1074,3 +1074,41 @@ test("presence snapshots and participant transitions synchronize across gateways
     await gatewayA.close();
   }
 });
+
+
+test("realtime gateway fails closed while PostgreSQL presence notifications are disconnected", { timeout: 10000 }, async () => {
+  const presenceRepository = new InMemoryPresenceRepository();
+  let lifecycle;
+  presenceRepository.subscribe = async (_listener, callbacks) => {
+    lifecycle = callbacks;
+    return async () => {};
+  };
+  const env = await setup({ presenceRepository });
+  try {
+    const host = await createSession(env.baseUrl);
+    const first = connect(env.wsUrl, host.accessToken);
+    const firstSnapshot = nextMessage(first, "initial snapshot before presence listener loss");
+    await once(first, "open");
+    assert.equal((await firstSnapshot).type, "session.snapshot");
+
+    lifecycle.onDisconnect(new Error("presence listener connection lost"));
+    await once(first, "close");
+
+    const rejected = connect(env.wsUrl, host.accessToken);
+    rejected.on("error", () => {});
+    const denied = new Promise((resolve) => {
+      rejected.once("unexpected-response", (_request, response) => resolve(response.statusCode));
+    });
+    assert.equal(await denied, 503);
+    rejected.terminate();
+
+    await lifecycle.onReconnect();
+    const recovered = connect(env.wsUrl, host.accessToken);
+    const recoveredSnapshot = nextMessage(recovered, "snapshot after presence listener recovery");
+    await once(recovered, "open");
+    assert.equal((await recoveredSnapshot).type, "session.snapshot");
+    recovered.close();
+  } finally {
+    await env.close();
+  }
+});
