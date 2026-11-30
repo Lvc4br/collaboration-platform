@@ -279,6 +279,7 @@ function activate(context) {
     const documentUri = workspaceFolder
       ? vscode.workspace.asRelativePath(editor.document.uri, false)
       : editor.document.uri.path.split("/").pop();
+    if (!documentUri) return { state };
     return {
       state,
       cursor: {
