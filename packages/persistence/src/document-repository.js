@@ -207,11 +207,13 @@ export class PostgresDocumentRepository {
 
   async subscribe(listener, {
     onReconnect = async () => {},
+    onDisconnect = () => {},
     retryMinMs = 250,
     retryMaxMs = 10_000
   } = {}) {
     if (typeof listener !== "function") throw new TypeError("A document event listener is required.");
     if (typeof onReconnect !== "function") throw new TypeError("onReconnect must be a function.");
+    if (typeof onDisconnect !== "function") throw new TypeError("onDisconnect must be a function.");
     if (!Number.isSafeInteger(retryMinMs) || retryMinMs < 1 ||
         !Number.isSafeInteger(retryMaxMs) || retryMaxMs < retryMinMs || retryMaxMs > 60_000) {
       throw new RangeError("Listener retry delays must be safe integers between 1 and 60000 ms.");
@@ -275,6 +277,7 @@ export class PostgresDocumentRepository {
           disconnected = true;
           detach();
           if (currentClient === client) currentClient = null;
+          try { onDisconnect(); } catch { /* isolate lifecycle observers */ }
           try { client.release(true); } catch { /* pool may already have removed it */ }
           if (!closed) scheduleReconnect();
         };
