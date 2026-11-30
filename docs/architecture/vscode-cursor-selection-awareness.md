@@ -4,7 +4,7 @@ The extension publishes the active editor selection through `document.awareness`
 
 The server stores awareness as ephemeral PostgreSQL leases scoped to a gateway connection, session, participant, and document. A new subscriber receives the authoritative awareness snapshot after its initial document synchronization. Awareness updates and removals are propagated through the shared PostgreSQL notification stream, and each gateway rebuilds the affected document state from active leases rather than trusting notification order. Closing one connection removes only that connection's lease; another active connection for the same participant can remain the selected awareness source. When no active lease remains, the server emits `document.awareness.remove`.
 
-The VS Code extension maps participant IDs to deterministic colors, renders selection ranges and cursor labels as editor decorations, clamps coordinates to the current document bounds, and clears decorations when participants leave or documents close.
+The VS Code extension maps participant IDs to deterministic colors, renders selection ranges and cursor labels as editor decorations, clamps coordinates to the current document bounds, and clears decorations when participants leave or documents close. A gateway that loses its PostgreSQL event stream disconnects its clients and rebuilds document awareness from active leases after recovery; notifications are wake-up signals, not the source of truth.
 
 ## Limits
 
