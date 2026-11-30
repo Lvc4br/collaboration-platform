@@ -5,13 +5,13 @@ Persistence boundary for collaboration sessions.
 ## Adapters
 
 - `InMemorySessionRepository`: deterministic development/test adapter.
-- `PostgresSessionRepository`: adapter for an injected node-postgres compatible pool.
+- `PostgresSessionRepository`, `PostgresDocumentRepository`, and `PostgresPresenceRepository`: adapters for an injected node-postgres compatible pool.
 
 The package intentionally does not install or construct a PostgreSQL driver. The application owns connection configuration, TLS, pool sizing, secrets, and lifecycle.
 
 ## PostgreSQL setup
 
-Apply `migrations/001_initial.sql` to a PostgreSQL database before using the adapter. Then inject a configured `pg.Pool`:
+The server migration runner applies all numbered SQL migrations (currently `001`–`006`) before opening the HTTP listener. Inject the same configured `pg.Pool` into the session, document, and presence repositories:
 
 ```js
 import pg from "pg";
@@ -34,7 +34,7 @@ Session creation, joining, role changes, and leaving use transactions. Operation
 - Use a least-privilege database role.
 - Apply migrations through a controlled deployment process.
 - Back up the database and test restoration.
-- This adapter is not yet wired into the default local server bootstrap; the next integration step will select it from deployment configuration.
+- The production server bootstrap selects PostgreSQL adapters when `COLLABORATION_STORAGE=postgres`; local development defaults to in-memory adapters.
 
 
 ## Realtime presence leases
