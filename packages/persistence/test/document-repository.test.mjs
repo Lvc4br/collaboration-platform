@@ -283,3 +283,57 @@ test("Postgres getDocumentState reads snapshot and journal in one repeatable-rea
   assert.equal(calls.at(-2), "COMMIT");
   assert.equal(calls.at(-1), "RELEASE");
 });
+
+
+test("Postgres document event subscription reconnects after listener connection loss", async () => {
+  const clients = [];
+  const calls = [];
+  const repository = new PostgresDocumentRepository({
+    async connect() {
+      const client = new EventEmitter();
+      client.query = async (sql) => { calls.push(sql); return { rows: [] }; };
+      client.release = (error) => calls.push(error ? "RELEASE_ERROR" : "RELEASE");
+      clients.push(client);
+      return client;
+    }
+  });
+  const disconnected = [];
+  let reconnected = 0;
+  const unsubscribe = await repository.subscribe(() => {}, {
+    reconnectDelayMs: 5,
+    maxReconnectDelayMs: 10,
+    onDisconnect: (error) => disconnected.push(error.message),
+    onReconnect: () => { reconnected += 1; }
+  });
+  assert.equal(clients.length, 1);
+  clients[0].emit("error", new Error("database connection lost"));
+
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(disconnected.length, 1);
+  assert.equal(disconnected[0], "database connection lost");
+  assert.equal(reconnected, 1);
+  assert.equal(clients.length, 2);
+  assert.ok(calls.filter((sql) => sql === "LISTEN collaboration_document_events").length >= 2);
+
+  await unsubscribe();
+  assert.ok(calls.includes("UNLISTEN collaboration_document_events"));
+  assert.equal(calls.filter((item) => item === "RELEASE").length, 1);
+});
+
+test("Postgres document event subscription stops reconnecting after unsubscribe", async () => {
+  let connects = 0;
+  const client = new EventEmitter();
+  client.query = async () => ({ rows: [] });
+  client.release = () => {};
+  const repository = new PostgresDocumentRepository({
+    async connect() { connects += 1; return client; }
+  });
+  const unsubscribe = await repository.subscribe(() => {}, {
+    reconnectDelayMs: 10,
+    maxReconnectDelayMs: 10
+  });
+  client.emit("error", new Error("database connection lost"));
+  await unsubscribe();
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(connects, 1);
+});
