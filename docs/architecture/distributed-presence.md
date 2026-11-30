@@ -107,3 +107,22 @@ shared through short-lived per-connection leases and notification events, not
 written to the durable document journal. PostgreSQL advisory locks serialize
 connection admissions against lease heartbeats, enforcing session and global
 caps across gateways; local pre-upgrade caps remain an early rejection layer.
+
+
+## Cluster-wide connection admission
+
+Each successful WebSocket admission creates one presence lease inside a PostgreSQL
+transaction. Before inserting, the repository acquires a transaction-scoped
+exclusive advisory lock and counts non-expired leases for both the requested
+session and the whole deployment. If either configured limit is reached, the
+transaction is rolled back and the gateway closes the socket with code 1013.
+
+Lease heartbeats acquire the corresponding shared advisory lock before renewal.
+This allows heartbeats from different gateways to proceed concurrently while
+preventing a renewal from racing an admission count. Expired leases are never
+revived; the query uses the wall clock rather than transaction-start time.
+
+The existing per-gateway upgrade checks remain in place as a fast rejection
+layer. PostgreSQL is authoritative for the cluster-wide session and deployment
+limits. The exclusive admission lock intentionally serializes new connections;
+it does not serialize document traffic or ordinary presence reads.
