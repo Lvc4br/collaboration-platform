@@ -306,15 +306,18 @@ test("Postgres document listener reconnects and reconciles after connection loss
     }
   });
   let reconciled;
+  let disconnected = 0;
   const reconnected = new Promise((resolve) => { reconciled = resolve; });
   const unsubscribe = await repository.subscribe(() => {}, {
     retryMinMs: 1,
     retryMaxMs: 5,
+    onDisconnect: () => { disconnected += 1; },
     onReconnect: reconciled
   });
 
   first.emit("error", new Error("database connection lost"));
   await reconnected;
+  assert.equal(disconnected, 1);
   assert.equal(connects, 2);
   assert.deepEqual(released, [{ index: 0, destroy: true }]);
 
