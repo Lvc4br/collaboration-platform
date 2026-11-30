@@ -204,7 +204,7 @@ export class PostgresPresenceRepository {
         "SELECT pg_notify('collaboration_awareness_events', $1)",
         [JSON.stringify({
           sessionId: input.sessionId, documentId: input.documentId,
-          participantId: input.participantId, gatewayId: input.gatewayId
+          participantId: input.participantId, gatewayId: input.gatewayId, operation: "set"
         })]
       );
       return true;
@@ -262,7 +262,8 @@ export class PostgresPresenceRepository {
         if (channel === "collaboration_presence_events") return listener(event);
         if (channel === "collaboration_awareness_events") {
           if (typeof event?.documentId !== "string" || !DOCUMENT_ID.test(event.documentId) ||
-              typeof event?.gatewayId !== "string" || !UUID.test(event.gatewayId)) return;
+              typeof event?.gatewayId !== "string" || !UUID.test(event.gatewayId) ||
+              !["set", "delete"].includes(event?.operation)) return;
           return listener({ ...event, type: "awareness" });
         }
       }
@@ -294,10 +295,10 @@ export class InMemoryPresenceRepository {
     }
   }
 
-  #publishAwareness(lease, documentId) {
+  #publishAwareness(lease, documentId, operation = "delete") {
     this.#publish({
       type: "awareness", sessionId: lease.sessionId, documentId,
-      participantId: lease.participantId, gatewayId: lease.gatewayId
+      participantId: lease.participantId, gatewayId: lease.gatewayId, operation
     });
   }
 
@@ -366,7 +367,7 @@ export class InMemoryPresenceRepository {
       documentId: input.documentId, state: JSON.parse(stateJson),
       updatedAt: Math.max(Date.now(), latestParticipantUpdate + 1)
     });
-    this.#publishAwareness(lease, input.documentId);
+    this.#publishAwareness(lease, input.documentId, "set");
     return true;
   }
 
