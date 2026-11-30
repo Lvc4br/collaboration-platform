@@ -83,7 +83,7 @@ export interface PresenceRepository {
   setAwareness(input: DocumentAwarenessLeaseInput): Promise<boolean>;
   removeAwareness(input: { gatewayId: string; connectionId: string; documentId: string }): Promise<boolean>;
   listAwareness(input: { sessionId: string; documentId: string }): Promise<ActiveDocumentAwareness[]>;
-  expireLeases(): Promise<number>;
+  expireLeases(input?: { limit?: number }): Promise<number>;
   removeGateway(input: { gatewayId: string }): Promise<number>;
   subscribe?(
     listener: (event: PresenceEvent) => void | Promise<void>,
