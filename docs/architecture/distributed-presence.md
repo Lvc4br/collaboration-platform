@@ -124,5 +124,6 @@ revived; the query uses the wall clock rather than transaction-start time.
 
 The existing per-gateway upgrade checks remain in place as a fast rejection
 layer. PostgreSQL is authoritative for the cluster-wide session and deployment
-limits. The exclusive admission lock intentionally serializes new connections;
+limits. All gateway instances sharing the same database/schema must use the same
+limit configuration. The exclusive admission lock intentionally serializes new connections;
 it does not serialize document traffic or ordinary presence reads.
