@@ -828,7 +828,7 @@ export function attachRealtime(server, {
   }
 
   server.on("upgrade", async (request, socket, head) => {
-    if (isClosing || !documentEventsHealthy) {
+    if (isClosing || !documentEventsHealthy || !presenceEventsHealthy) {
       socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
       socket.destroy();
       return;
