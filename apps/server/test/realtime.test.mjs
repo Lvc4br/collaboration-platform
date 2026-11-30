@@ -1112,3 +1112,19 @@ test("realtime gateway fails closed while PostgreSQL presence notifications are 
     await env.close();
   }
 });
+
+
+test("realtime startup releases a healthy document listener when presence listener setup fails", async () => {
+  const repository = new InMemorySessionRepository();
+  const documentRepository = new InMemoryDocumentRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  let documentListenerReleased = false;
+  documentRepository.subscribe = async () => async () => { documentListenerReleased = true; };
+  presenceRepository.subscribe = async () => { throw new Error("presence listener unavailable"); };
+  const server = createCollaborationServer({ repository });
+  const realtime = attachRealtime(server, { repository, documentRepository, presenceRepository });
+
+  await assert.rejects(realtime.ready, /presence listener unavailable/);
+  await realtime.close();
+  assert.equal(documentListenerReleased, true);
+});
