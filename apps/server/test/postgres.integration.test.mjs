@@ -266,6 +266,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     let gatewayTwo;
     let ownerSocket;
     let guestSocket;
+    let e2eSessionId;
     try {
       gatewayTwo = await createGateway();
       const hostResponse = await fetch(`${gatewayOne.baseUrl}/v1/sessions`, {
@@ -275,6 +276,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       });
       assert.equal(hostResponse.status, 201);
       const host = await hostResponse.json();
+      e2eSessionId = host.sessionId;
       ownerSocket = new WebSocket(gatewayOne.wsUrl, {
         headers: { authorization: `Bearer ${host.accessToken}` }
       });
@@ -328,6 +330,9 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       ownerSocket?.terminate();
       await gatewayTwo?.close();
       await gatewayOne.close();
+      if (e2eSessionId) {
+        await scopedPool.query("DELETE FROM collaboration_sessions WHERE id = $1", [e2eSessionId]);
+      }
     }
   } finally {
     await scopedPool?.end();
