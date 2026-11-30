@@ -1,6 +1,33 @@
 import { subscribePostgresNotifications } from "./postgres-notification-listener.js";
 
 const DEFAULT_LEASE_MS = 90_000;
+const DEFAULT_MAX_CONNECTIONS_PER_SESSION = 32;
+const DEFAULT_MAX_TOTAL_CONNECTIONS = 500;
+const CONNECTION_ADMISSION_LOCK = 741923612;
+
+export class PresenceCapacityError extends Error {
+  constructor(scope) {
+    super(scope === "session" ? "The collaboration session has reached its connection limit." :
+      "The collaboration service has reached its global connection limit.");
+    this.name = "PresenceCapacityError";
+    this.code = "PRESENCE_CAPACITY_REACHED";
+    this.scope = scope;
+  }
+}
+
+function validateConnectionCaps(input) {
+  const maxConnectionsPerSession = input.maxConnectionsPerSession ?? DEFAULT_MAX_CONNECTIONS_PER_SESSION;
+  const maxTotalConnections = input.maxTotalConnections ?? DEFAULT_MAX_TOTAL_CONNECTIONS;
+  if (!Number.isSafeInteger(maxConnectionsPerSession) ||
+      maxConnectionsPerSession < 1 || maxConnectionsPerSession > 1000) {
+    throw new RangeError("maxConnectionsPerSession must be an integer between 1 and 1000.");
+  }
+  if (!Number.isSafeInteger(maxTotalConnections) ||
+      maxTotalConnections < 1 || maxTotalConnections > 5000) {
+    throw new RangeError("maxTotalConnections must be an integer between 1 and 5000.");
+  }
+  return { maxConnectionsPerSession, maxTotalConnections };
+}
 const MIN_LEASE_MS = 10_000;
 const MAX_LEASE_MS = 10 * 60_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -95,11 +122,24 @@ export class PostgresPresenceRepository {
 
   async joinPresence(input) {
     const leaseMs = validateParticipant(input);
+    const caps = validateConnectionCaps(input);
     return this.#transaction(async (client) => {
+      await client.query("SELECT pg_advisory_xact_lock($1, 1)", [CONNECTION_ADMISSION_LOCK]);
+      const counts = await client.query(
+        `SELECT COUNT(*)::int AS total,
+                COUNT(*) FILTER (WHERE session_id = $1)::int AS session_total
+         FROM collaboration_presence_leases
+         WHERE lease_expires_at > clock_timestamp()`,
+        [input.sessionId]
+      );
+      const total = Number(counts.rows[0]?.total ?? 0);
+      const sessionTotal = Number(counts.rows[0]?.session_total ?? 0);
+      if (sessionTotal >= caps.maxConnectionsPerSession) throw new PresenceCapacityError("session");
+      if (total >= caps.maxTotalConnections) throw new PresenceCapacityError("global");
       await client.query(
         `INSERT INTO collaboration_presence_leases
           (gateway_id, connection_id, session_id, participant_id, display_name, role, lease_expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, NOW() + ($7 * INTERVAL '1 millisecond'))`,
+         VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp() + ($7 * INTERVAL '1 millisecond'))`,
         [input.gatewayId, input.connectionId, input.sessionId, input.participantId,
           input.displayName.trim(), input.role, leaseMs]
       );
@@ -322,6 +362,12 @@ export class InMemoryPresenceRepository {
 
   async joinPresence(input) {
     const leaseMs = validateParticipant(input);
+    const caps = validateConnectionCaps(input);
+    const now = Date.now();
+    const activeLeases = [...this.#leases.values()].filter((lease) => lease.expiresAt > now);
+    const sessionTotal = activeLeases.filter((lease) => lease.sessionId === input.sessionId).length;
+    if (sessionTotal >= caps.maxConnectionsPerSession) throw new PresenceCapacityError("session");
+    if (activeLeases.length >= caps.maxTotalConnections) throw new PresenceCapacityError("global");
     const key = JSON.stringify([input.gatewayId, input.connectionId]);
     if (this.#leases.has(key)) throw new Error("Presence connection lease already exists.");
     this.#leases.set(key, {
