@@ -10,5 +10,5 @@ The VS Code extension maps participant IDs to deterministic colors, renders sele
 
 - Only the first VS Code selection is shared.
 - Line/character coordinates are retained only as a fallback for older clients; Yjs relative anchors are authoritative when present.
-- Awareness remains ephemeral and is not written to the document journal. The persistence layer now provides per-connection PostgreSQL awareness leases and notification events; the realtime gateway integration is the next milestone.
+- Awareness remains ephemeral and is not written to the document journal. Per-connection PostgreSQL awareness leases and notifications provide cross-gateway cursor/selection snapshots and updates; deleting or expiring the parent presence lease removes its awareness state.
 - No remote scroll position, active editor focus, terminal state, or multi-cursor support is included.
