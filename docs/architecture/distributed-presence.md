@@ -102,6 +102,8 @@ processes. Cross-gateway presence requires PostgreSQL mode.
 ## Remaining scope
 
 Presence join/leave and active participant counts are distributed. Ephemeral
-presence.update payloads and Yjs awareness/cursor state remain gateway-local;
-they are not persisted or fanned out across instances yet. Global connection
-limits are also enforced per gateway, not as a cluster-wide admission budget.
+presence.update payloads remain gateway-local. Yjs cursor/selection awareness is
+shared through short-lived per-connection leases and notification events, not
+written to the durable document journal. PostgreSQL advisory locks serialize
+connection admissions against lease heartbeats, enforcing session and global
+caps across gateways; local pre-upgrade caps remain an early rejection layer.
