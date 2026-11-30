@@ -1162,7 +1162,7 @@ test("document awareness updates and removals synchronize across realtime gatewa
     sendEnvelope(remote, "document.open", { documentId: "shared-editor.ts" }, host.sessionId);
     assert.equal((await remoteQueue.next("document.sync.response")).type, "document.sync.response");
 
-    const firstState = { cursor: { line: 4, character: 9 }, selection: null };
+    const firstState = { cursor: { line: 4, character: 9 } };
     sendEnvelope(owner, "document.awareness", {
       documentId: "shared-editor.ts", state: firstState
     }, host.sessionId);
@@ -1170,7 +1170,10 @@ test("document awareness updates and removals synchronize across realtime gatewa
     assert.equal(firstUpdate.senderId, host.participantId);
     assert.deepEqual(firstUpdate.payload.state, firstState);
 
-    const secondState = { cursor: { line: 8, character: 2 }, selection: { anchor: 1, head: 3 } };
+    const secondState = {
+      cursor: { line: 8, character: 2 },
+      selection: { anchorLine: 7, anchorCharacter: 1, activeLine: 8, activeCharacter: 2 }
+    };
     sendEnvelope(owner, "document.awareness", {
       documentId: "shared-editor.ts", state: secondState
     }, host.sessionId);
