@@ -57,6 +57,37 @@ function validateAwarenessInput(input) {
   return stateJson;
 }
 
+function validatePresenceState(input) {
+  validateUuid(input.gatewayId, "gatewayId");
+  validateUuid(input.connectionId, "connectionId");
+  validateUuid(input.sessionId, "sessionId");
+  validateUuid(input.participantId, "participantId");
+  const state = input.state;
+  if (!state || typeof state !== "object" || Array.isArray(state) ||
+      !["active", "idle", "focused"].includes(state.state)) {
+    throw new TypeError("presence state must be an object with state active, idle, or focused.");
+  }
+  if (state.cursor !== undefined) {
+    const cursor = state.cursor;
+    if (!cursor || typeof cursor !== "object" || Array.isArray(cursor) ||
+        typeof cursor.documentUri !== "string" || !cursor.documentUri.trim() ||
+        cursor.documentUri.length > 2048 ||
+        !Number.isSafeInteger(cursor.line) || cursor.line < 0 ||
+        !Number.isSafeInteger(cursor.character) || cursor.character < 0) {
+      throw new TypeError("presence cursor must include a document URI and non-negative line/character positions.");
+    }
+  }
+  let stateJson;
+  try { stateJson = JSON.stringify(state); } catch {
+    throw new TypeError("presence state must be JSON serializable.");
+  }
+  if (typeof stateJson !== "string") throw new TypeError("presence state must serialize to a JSON object.");
+  if (Buffer.byteLength(stateJson, "utf8") > 4_096) {
+    throw new RangeError("presence state exceeds the 4096-byte limit.");
+  }
+  return stateJson;
+}
+
 function validateAwarenessReference({ sessionId, documentId }) {
   validateUuid(sessionId, "sessionId");
   if (typeof documentId !== "string" || !DOCUMENT_ID.test(documentId)) {
@@ -111,6 +142,40 @@ export class PostgresPresenceRepository {
     });
   }
 
+  async setPresenceState(input) {
+    const stateJson = validatePresenceState(input);
+    return this.#transaction(async (client) => {
+      const updated = await client.query(
+        `UPDATE collaboration_presence_leases
+         SET presence_state = $5::jsonb, presence_state_updated_at = clock_timestamp()
+         WHERE gateway_id = $1 AND connection_id = $2 AND session_id = $3
+           AND participant_id = $4 AND lease_expires_at > NOW()
+         RETURNING session_id, participant_id`,
+        [input.gatewayId, input.connectionId, input.sessionId, input.participantId, stateJson]
+      );
+      if (!updated.rows[0]) return false;
+      await client.query(
+        "SELECT pg_notify('collaboration_presence_events', $1)",
+        [presenceEvent(input.sessionId, input.participantId)]
+      );
+      return true;
+    });
+  }
+
+  async setPresenceState(input) {
+    const stateJson = validatePresenceState(input);
+    const lease = this.#leases.get(JSON.stringify([input.gatewayId, input.connectionId]));
+    if (!lease || lease.sessionId !== input.sessionId || lease.participantId !== input.participantId ||
+        lease.expiresAt <= Date.now()) return false;
+    const latestParticipantUpdate = Math.max(0, ...[...this.#leases.values()]
+      .filter((item) => item.sessionId === input.sessionId && item.participantId === input.participantId)
+      .map((item) => item.presenceStateUpdatedAt ?? 0));
+    lease.presenceState = JSON.parse(stateJson);
+    lease.presenceStateUpdatedAt = Math.max(Date.now(), latestParticipantUpdate + 1);
+    this.#publish({ sessionId: input.sessionId, participantId: input.participantId });
+    return true;
+  }
+
   async leavePresence({ gatewayId, connectionId }) {
     validateUuid(gatewayId, "gatewayId");
     validateUuid(connectionId, "connectionId");
@@ -146,24 +211,41 @@ export class PostgresPresenceRepository {
   async listActive({ sessionId }) {
     validateUuid(sessionId, "sessionId");
     const result = await this.pool.query(
-      `SELECT leases.participant_id, participant.display_name,
-              participant.role, COUNT(*)::int AS connections
-       FROM collaboration_presence_leases AS leases
-       JOIN session_participants AS participant
-         ON participant.session_id = leases.session_id
-        AND participant.id = leases.participant_id
-       WHERE leases.session_id = $1 AND leases.lease_expires_at > NOW()
-       GROUP BY leases.participant_id, participant.display_name, participant.role
-       ORDER BY leases.participant_id ASC`,
+      `WITH active_leases AS (
+         SELECT leases.participant_id, participant.display_name, participant.role,
+                leases.gateway_id, leases.connection_id, leases.presence_state,
+                leases.presence_state_updated_at
+         FROM collaboration_presence_leases AS leases
+         JOIN session_participants AS participant
+           ON participant.session_id = leases.session_id
+          AND participant.id = leases.participant_id
+         WHERE leases.session_id = $1 AND leases.lease_expires_at > NOW()
+       ), counts AS (
+         SELECT participant_id, display_name, role, COUNT(*)::int AS connections
+         FROM active_leases
+         GROUP BY participant_id, display_name, role
+       ), latest AS (
+         SELECT DISTINCT ON (participant_id) participant_id, presence_state
+         FROM active_leases
+         ORDER BY participant_id, presence_state_updated_at DESC, gateway_id ASC, connection_id ASC
+       )
+       SELECT counts.participant_id, counts.display_name, counts.role,
+              counts.connections, latest.presence_state
+       FROM counts JOIN latest USING (participant_id)
+       ORDER BY counts.participant_id ASC`,
       [sessionId]
     );
-    return result.rows.map((row) => ({
-      participantId: row.participant_id,
-      displayName: row.display_name,
-      role: row.role,
-      connections: Number(row.connections),
-      state: "active"
-    }));
+    return result.rows.map((row) => {
+      const presenceState = row.presence_state ?? { state: "active" };
+      return {
+        participantId: row.participant_id,
+        displayName: row.display_name,
+        role: row.role,
+        connections: Number(row.connections),
+        state: presenceState.state,
+        ...(presenceState.cursor ? { cursor: presenceState.cursor } : {})
+      };
+    });
   }
 
   async expireLeases() {
@@ -331,6 +413,8 @@ export class InMemoryPresenceRepository {
       participantId: input.participantId,
       displayName: input.displayName.trim(),
       role: input.role,
+      presenceState: { state: "active" },
+      presenceStateUpdatedAt: Date.now(),
       expiresAt: Date.now() + leaseMs
     });
     this.#publish({ sessionId: input.sessionId, participantId: input.participantId });
@@ -425,19 +509,32 @@ export class InMemoryPresenceRepository {
     validateUuid(sessionId, "sessionId");
     const now = Date.now();
     const participants = new Map();
-    for (const [key, lease] of this.#leases) {
-      if (lease.expiresAt <= now) continue;
-      if (lease.sessionId !== sessionId) continue;
+    for (const lease of this.#leases.values()) {
+      if (lease.expiresAt <= now || lease.sessionId !== sessionId) continue;
       const current = participants.get(lease.participantId);
-      participants.set(lease.participantId, {
-        participantId: lease.participantId,
-        displayName: lease.displayName,
-        role: lease.role,
-        connections: (current?.connections ?? 0) + 1,
-        state: "active"
-      });
+      if (!current) {
+        participants.set(lease.participantId, {
+          participantId: lease.participantId,
+          displayName: lease.displayName,
+          role: lease.role,
+          connections: 1,
+          state: lease.presenceState?.state ?? "active",
+          ...(lease.presenceState?.cursor ? { cursor: lease.presenceState.cursor } : {}),
+          presenceStateUpdatedAt: lease.presenceStateUpdatedAt ?? 0
+        });
+      } else {
+        current.connections += 1;
+        if ((lease.presenceStateUpdatedAt ?? 0) > current.presenceStateUpdatedAt) {
+          current.state = lease.presenceState?.state ?? "active";
+          if (lease.presenceState?.cursor) current.cursor = lease.presenceState.cursor;
+          else delete current.cursor;
+          current.presenceStateUpdatedAt = lease.presenceStateUpdatedAt ?? 0;
+        }
+      }
     }
-    return [...participants.values()].sort((a, b) => a.participantId.localeCompare(b.participantId));
+    return [...participants.values()]
+      .map(({ presenceStateUpdatedAt, ...participant }) => participant)
+      .sort((a, b) => a.participantId.localeCompare(b.participantId));
   }
 
   async expireLeases() {
