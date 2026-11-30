@@ -195,6 +195,25 @@ export class PostgresPresenceRepository {
 
 export class InMemoryPresenceRepository {
   #leases = new Map();
+  #listeners = new Set();
+
+  #publish(sessionId, participantId) {
+    const event = { sessionId, participantId };
+    for (const listener of this.#listeners) {
+      try { Promise.resolve(listener(event)).catch(() => {}); } catch { /* isolate subscribers */ }
+    }
+  }
+
+  async subscribe(listener) {
+    if (typeof listener !== "function") throw new TypeError("A presence event listener is required.");
+    this.#listeners.add(listener);
+    let closed = false;
+    return async () => {
+      if (closed) return;
+      closed = true;
+      this.#listeners.delete(listener);
+    };
+  }
 
   async joinPresence(input) {
     const leaseMs = validateParticipant(input);
@@ -209,6 +228,7 @@ export class InMemoryPresenceRepository {
       role: input.role,
       expiresAt: Date.now() + leaseMs
     });
+    this.#publish(input.sessionId, input.participantId);
     return { joined: true, connectionId: input.connectionId };
   }
 
@@ -219,6 +239,7 @@ export class InMemoryPresenceRepository {
     const lease = this.#leases.get(key);
     if (!lease) return { removed: false };
     this.#leases.delete(key);
+    this.#publish(lease.sessionId, lease.participantId);
     return { removed: true, sessionId: lease.sessionId, participantId: lease.participantId };
   }
 
@@ -261,24 +282,30 @@ export class InMemoryPresenceRepository {
   async expireLeases() {
     const now = Date.now();
     let expired = 0;
+    const changed = new Map();
     for (const [key, lease] of this.#leases) {
       if (lease.expiresAt <= now) {
         this.#leases.delete(key);
+        changed.set(JSON.stringify([lease.sessionId, lease.participantId]), lease);
         expired += 1;
       }
     }
+    for (const lease of changed.values()) this.#publish(lease.sessionId, lease.participantId);
     return expired;
   }
 
   async removeGateway({ gatewayId }) {
     validateUuid(gatewayId, "gatewayId");
     let removed = 0;
+    const changed = new Map();
     for (const [key, lease] of this.#leases) {
       if (lease.gatewayId === gatewayId) {
         this.#leases.delete(key);
+        changed.set(JSON.stringify([lease.sessionId, lease.participantId]), lease);
         removed += 1;
       }
     }
+    for (const lease of changed.values()) this.#publish(lease.sessionId, lease.participantId);
     return removed;
   }
 }
