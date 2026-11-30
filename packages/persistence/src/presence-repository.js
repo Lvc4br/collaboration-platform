@@ -169,9 +169,7 @@ export class PostgresPresenceRepository {
     const lease = this.#leases.get(JSON.stringify([input.gatewayId, input.connectionId]));
     if (!lease || lease.sessionId !== input.sessionId || lease.participantId !== input.participantId ||
         lease.expiresAt <= Date.now()) return false;
-    const latestParticipantUpdate = Math.max(0, ...[...this.#leases.values()]
-      .filter((item) => item.sessionId === input.sessionId && item.participantId === input.participantId)
-      .map((item) => item.presenceStateUpdatedAt ?? 0));
+    const latestParticipantUpdate = this.#latestPresenceUpdate(input.sessionId, input.participantId);
     lease.presenceState = JSON.parse(stateJson);
     lease.presenceStateUpdatedAt = Math.max(Date.now(), latestParticipantUpdate + 1);
     this.#publish({ sessionId: input.sessionId, participantId: input.participantId });
@@ -378,6 +376,16 @@ export class InMemoryPresenceRepository {
     }
   }
 
+  #latestPresenceUpdate(sessionId, participantId) {
+    let latest = 0;
+    for (const lease of this.#leases.values()) {
+      if (lease.sessionId === sessionId && lease.participantId === participantId) {
+        latest = Math.max(latest, lease.presenceStateUpdatedAt ?? 0);
+      }
+    }
+    return latest;
+  }
+
   #publishAwareness(lease, documentId) {
     this.#publish({
       type: "awareness", sessionId: lease.sessionId, documentId,
@@ -408,9 +416,7 @@ export class InMemoryPresenceRepository {
     const leaseMs = validateParticipant(input);
     const key = JSON.stringify([input.gatewayId, input.connectionId]);
     if (this.#leases.has(key)) throw new Error("Presence connection lease already exists.");
-    const latestPresenceUpdate = Math.max(0, ...[...this.#leases.values()]
-      .filter((item) => item.sessionId === input.sessionId && item.participantId === input.participantId)
-      .map((item) => item.presenceStateUpdatedAt ?? 0));
+    const latestPresenceUpdate = this.#latestPresenceUpdate(input.sessionId, input.participantId);
     this.#leases.set(key, {
       gatewayId: input.gatewayId,
       connectionId: input.connectionId,
