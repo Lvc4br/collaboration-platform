@@ -103,8 +103,12 @@ function decode(value) {
 export function attachRealtime(server, {
   repository,
   documentRepository = new InMemoryDocumentRepository(),
-  eventRateLimits = {}
+  eventRateLimits = {},
+  maxConnectionsPerSession = 32
 }) {
+  if (!Number.isSafeInteger(maxConnectionsPerSession) || maxConnectionsPerSession < 1 || maxConnectionsPerSession > 1000) {
+    throw new RangeError('maxConnectionsPerSession must be an integer between 1 and 1000.');
+  }
   if (!repository || typeof repository.getAccessIdentity !== "function") {
     throw new TypeError("A session repository with getAccessIdentity is required.");
   }
@@ -542,6 +546,10 @@ export function attachRealtime(server, {
     }
 
     let room = rooms.get(identity.sessionId);
+    if (room && room.size >= maxConnectionsPerSession) {
+      socket.close(1013, 'Session connection limit reached.');
+      return;
+    }
     if (!room) rooms.set(identity.sessionId, room = new Set());
     room.add(socket);
     socket.isAlive = true;
