@@ -30,7 +30,6 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] PostgreSQL presence leases, heartbeat/expiry, and reconnecting LISTEN/NOTIFY event subscription.
 - [ ] Cross-gateway participant presence and Yjs awareness fan-out (gateway integration and CI still in progress).
 - [ ] Cluster-wide session/global connection admission (PR #56; final CI pending).
-- [ ] Broader abuse, load, and distributed-rate-limit testing.
 
 ## M3 — Collaborative document editing
 - [x] Adopt Yjs for shared text documents.
@@ -42,7 +41,6 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] Remote cursors/selections with Yjs relative cursor anchors.
 - [x] PostgreSQL multi-instance durable document fan-out with consistent snapshot/journal reads.
 - [ ] Robust cross-reconnect transfer recovery, including interrupted chunked transfers.
-- [ ] Broader concurrency, fuzzing, and long-running session tests.
 - [ ] Broader concurrency, fuzzing, and long-running session tests.
 
 ## M4 — VS Code product experience
