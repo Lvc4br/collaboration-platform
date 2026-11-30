@@ -707,7 +707,7 @@ export function attachRealtime(server, {
       socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n"); socket.destroy(); return;
     }
     if (pendingUpgrades >= maxPendingUpgrades) {
-      socket.write("HTTP/1.1 503 Service Unavailable\r\\nRetry-After: 1\r\\nConnection: close\r\\n\r\\n");
+      socket.write("HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nConnection: close\r\n\r\n");
       socket.destroy();
       return;
     }
@@ -718,13 +718,13 @@ export function attachRealtime(server, {
       const session = identity ? await repository.getSession(identity.sessionId) : null;
       if (!identity || !session || session.status !== "active" ||
           !session.participants.some((item) => item.id === identity.participantId)) {
-        socket.write("HTTP/1.1 401 Unauthorized\r\\nConnection: close\r\\n\r\\n");
+        socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
         socket.destroy();
         return;
       }
       wss.handleUpgrade(request, socket, head, (client) => handleConnection(client, identity, session, accessTokenHash));
     } catch {
-      socket.write("HTTP/1.1 503 Service Unavailable\r\\nConnection: close\r\\n\r\\n");
+      socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
       socket.destroy();
     } finally {
       pendingUpgrades -= 1;
