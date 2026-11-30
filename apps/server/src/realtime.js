@@ -818,7 +818,7 @@ export function attachRealtime(server, {
       catch { socket.close(1007, "Invalid JSON message."); return; }
 
       if (!message || message.sessionId !== identity.sessionId ||
-          !validateEnvelope(message).valid) {
+          message.senderId !== identity.participantId || !validateEnvelope(message).valid) {
         socket.close(1008, "Unsupported or invalid realtime message.");
         return;
       }
