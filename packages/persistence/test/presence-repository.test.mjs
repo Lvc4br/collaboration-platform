@@ -89,7 +89,7 @@ test("Postgres presence repository writes lease changes and publishes transactio
     async query(sql, values) {
       calls.push({ sql, values });
       if (sql.includes("UPDATE collaboration_presence_leases")) return { rowCount: 4, rows: [] };
-      if (sql.includes("GROUP BY participant_id")) {
+      if (sql.includes("GROUP BY leases.participant_id")) {
         return { rows: [{
           participant_id: participantId, display_name: "Luca", role: "editor", connections: 2
         }] };
