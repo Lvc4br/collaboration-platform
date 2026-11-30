@@ -384,6 +384,7 @@ export function attachRealtime(server, {
   }
 
   async function refreshDocumentAwareness(entry, sessionId, documentId, participantId, except) {
+    await entry.writeQueue;
     const active = await presenceRepository.listAwareness({ sessionId, documentId });
     const current = active.find((item) => item.participantId === participantId);
     if (current) {
