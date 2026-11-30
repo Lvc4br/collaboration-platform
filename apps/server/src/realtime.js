@@ -408,6 +408,7 @@ export function attachRealtime(server, {
     if (event.gatewayId === gatewayId && event.operation === "set") return;
     const entry = documents.get(documentKey(event.sessionId, event.documentId));
     if (!entry) return;
+    await entry.writeQueue;
     await enqueueAwareness(entry, () =>
       refreshDocumentAwareness(entry, event.sessionId, event.documentId, event.participantId)
     );
