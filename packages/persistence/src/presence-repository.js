@@ -241,7 +241,7 @@ export class PostgresPresenceRepository {
         AND presence.participant_id = awareness.participant_id
        WHERE awareness.session_id = $1 AND awareness.document_id = $2
          AND presence.lease_expires_at > NOW()
-       ORDER BY awareness.participant_id, awareness.updated_at DESC`,
+       ORDER BY awareness.participant_id, awareness.updated_at DESC, awareness.gateway_id DESC, awareness.connection_id DESC`,
       [sessionId, documentId]
     );
     return result.rows.map((row) => ({
