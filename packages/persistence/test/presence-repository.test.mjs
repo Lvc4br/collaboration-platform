@@ -1,0 +1,117 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { InMemoryPresenceRepository, PostgresPresenceRepository } from "../src/presence-repository.js";
+
+const gatewayA = "11111111-1111-4111-8111-111111111111";
+const gatewayB = "22222222-2222-4222-8222-222222222222";
+const sessionId = "33333333-3333-4333-8333-333333333333";
+const participantId = "44444444-4444-4444-8444-444444444444";
+const connectionA = "55555555-5555-4555-8555-555555555555";
+const connectionB = "66666666-6666-4666-8666-666666666666";
+
+function lease(overrides = {}) {
+  return {
+    gatewayId: gatewayA,
+    connectionId: connectionA,
+    sessionId,
+    participantId,
+    displayName: "Luca",
+    role: "editor",
+    ...overrides
+  };
+}
+
+test("in-memory presence aggregates independent gateway connections per participant", async () => {
+  const repository = new InMemoryPresenceRepository();
+  await repository.joinPresence(lease());
+  await repository.joinPresence(lease({ gatewayId: gatewayB, connectionId: connectionB }));
+
+  assert.deepEqual(await repository.listActive({ sessionId }), [{
+    participantId, displayName: "Luca", role: "editor", connections: 2, state: "active"
+  }]);
+
+  assert.deepEqual(await repository.leavePresence({ gatewayId: gatewayA, connectionId: connectionA }), {
+    removed: true, sessionId, participantId
+  });
+  assert.deepEqual((await repository.listActive({ sessionId })).map((item) => item.connections), [1]);
+  assert.deepEqual(await repository.leavePresence({ gatewayId: gatewayA, connectionId: connectionA }), { removed: false });
+  assert.deepEqual(await repository.removeGateway({ gatewayId: gatewayB }), 1);
+  assert.deepEqual(await repository.listActive({ sessionId }), []);
+});
+
+test("in-memory presence heartbeat refreshes only unexpired leases and expiry removes abandoned connections", async () => {
+  const repository = new InMemoryPresenceRepository();
+  const originalNow = Date.now;
+  let now = 1_000_000;
+  Date.now = () => now;
+  try {
+    await repository.joinPresence(lease({ leaseMs: 10_000 }));
+    assert.equal(await repository.heartbeat({ gatewayId: gatewayA, leaseMs: 20_000 }), 1);
+    now += 15_000;
+    assert.equal(await repository.heartbeat({ gatewayId: gatewayA, leaseMs: 20_000 }), 1);
+    now += 21_000;
+    assert.equal(await repository.heartbeat({ gatewayId: gatewayA, leaseMs: 20_000 }), 0);
+    assert.equal(await repository.expireLeases(), 1);
+    assert.deepEqual(await repository.listActive({ sessionId }), []);
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+test("in-memory presence validates identifiers, roles, and bounded lease durations", async () => {
+  const repository = new InMemoryPresenceRepository();
+  await assert.rejects(repository.joinPresence(lease({ gatewayId: "not-a-uuid" })), /valid UUID/);
+  await assert.rejects(repository.joinPresence(lease({ role: "admin" })), /role must be/);
+  await assert.rejects(repository.joinPresence(lease({ leaseMs: 1_000 })), /between 10000 and 600000/);
+});
+
+test("Postgres presence repository writes lease changes and publishes transactional events", async () => {
+  const calls = [];
+  const client = {
+    async query(sql, values) {
+      calls.push({ sql, values });
+      if (sql.includes("DELETE FROM collaboration_presence_leases") &&
+          sql.includes("RETURNING session_id, participant_id")) {
+        return { rows: [{ session_id: sessionId, participant_id: participantId }], rowCount: 1 };
+      }
+      if (sql.includes("SELECT (SELECT COUNT(*)::int FROM expired)")) {
+        return { rows: [{ expired_count: 2, events_published: 1 }] };
+      }
+      if (sql.includes("SELECT (SELECT COUNT(*)::int FROM removed)")) {
+        return { rows: [{ removed_count: 3, events_published: 2 }] };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+    release() { calls.push({ sql: "RELEASE" }); }
+  };
+  const pool = {
+    async connect() { return client; },
+    async query(sql, values) {
+      calls.push({ sql, values });
+      if (sql.includes("UPDATE collaboration_presence_leases")) return { rowCount: 4, rows: [] };
+      if (sql.includes("GROUP BY participant_id")) {
+        return { rows: [{
+          participant_id: participantId, display_name: "Luca", role: "editor", connections: 2
+        }] };
+      }
+      return { rows: [], rowCount: 1 };
+    }
+  };
+  const repository = new PostgresPresenceRepository(pool);
+
+  assert.deepEqual(await repository.joinPresence(lease()), { joined: true, connectionId: connectionA });
+  assert.deepEqual(await repository.leavePresence({ gatewayId: gatewayA, connectionId: connectionA }), {
+    removed: true, sessionId, participantId
+  });
+  assert.equal(await repository.heartbeat({ gatewayId: gatewayA }), 4);
+  assert.deepEqual(await repository.listActive({ sessionId }), [{
+    participantId, displayName: "Luca", role: "editor", connections: 2, state: "active"
+  }]);
+  assert.equal(await repository.expireLeases(), 2);
+  assert.equal(await repository.removeGateway({ gatewayId: gatewayA }), 3);
+
+  assert.ok(calls.some((call) => call.sql.includes("INSERT INTO collaboration_presence_leases")));
+  assert.ok(calls.filter((call) => call.sql.includes("pg_notify('collaboration_presence_events'")).length >= 2);
+  assert.ok(calls.some((call) => call.sql === "COMMIT"));
+  assert.ok(calls.some((call) => call.sql === "RELEASE"));
+});
