@@ -836,6 +836,15 @@ export function attachRealtime(server, {
   let unsubscribeDocumentEvents;
   const ready = typeof documentRepository.subscribe === "function"
     ? documentRepository.subscribe(handleCommittedDocumentEvent, {
+      onDisconnect: () => {
+        // Without the LISTEN channel, cross-gateway commits can be missed.
+        // Disconnect clients rather than serve replicas with unknown freshness.
+        for (const socket of wss.clients) {
+          if (socket.readyState === WebSocket.OPEN) {
+            socket.close(1011, "Realtime synchronization temporarily unavailable.");
+          }
+        }
+      },
       onReconnect: async () => {
         const loadedEntries = [...documents.values()];
         for (const entry of loadedEntries) {
