@@ -60,7 +60,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     assert.deepEqual(await presence.listActive({ sessionId }), [{
       participantId, displayName: "Presence tester", role: "editor", connections: 2, state: "active"
     }]);
-    assert.deepEqual(await presence.heartbeat({ gatewayId: gatewayA }), [connectionA]);
+    assert.deepEqual(await presence.heartbeat({ gatewayId: gatewayA, connectionIds: [connectionA] }), [connectionA]);
     assert.deepEqual(await presence.leavePresence({ gatewayId: gatewayA, connectionId: connectionA }), {
       removed: true, sessionId, participantId
     });
