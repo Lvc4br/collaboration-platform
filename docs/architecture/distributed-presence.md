@@ -46,9 +46,12 @@ re-authenticate and establish a new lease.
 
 The composite foreign key (session_id, participant_id) references the
 canonical session participant. Removing a participant or closing/deleting a
-session cascades its leases. Presence snapshots join against
-session_participants so current display names and roles are used instead of
-stale metadata from a previously connected socket.
+session cascades its leases. A statement-level delete trigger publishes one
+notification per affected session/participant pair, including cascaded
+deletions, so other gateways do not retain an online participant after an
+owner removes them. Presence snapshots join against session_participants so
+current display names and roles are used instead of stale metadata from a
+previously connected socket.
 
 The lease table is not an authorization source. Every WebSocket operation
 continues to revalidate the access token and participant membership against
@@ -77,8 +80,9 @@ local gateway to re-read the active lease set and broadcast only an actual
 online/offline transition; opening a second connection for an already-online
 participant does not create a duplicate join event.
 
-The gateway refreshes leases every 30 seconds and compares the exact returned
-connection IDs with its local sockets. A socket whose lease is no longer
+The gateway refreshes only the exact connection IDs for its currently admitted
+sockets every 30 seconds. Abandoned leases are never renewed merely because
+they still belong to the same gateway. A socket whose lease is no longer
 renewable is terminated and must reconnect. Expired leases are cleaned during
 startup and heartbeat processing. Graceful shutdown removes every lease owned
 by the gateway before its listener and database pool are closed.
