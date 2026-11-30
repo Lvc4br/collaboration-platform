@@ -82,6 +82,30 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     assert.equal(await presence.expireLeases(), 1);
     assert.deepEqual(await presence.listActive({ sessionId }), []);
 
+    const listenerA = new PostgresPresenceRepository(scopedPool);
+    const listenerB = new PostgresPresenceRepository(scopedPool);
+    let resolveEventA;
+    let resolveEventB;
+    const eventA = new Promise((resolve) => { resolveEventA = resolve; });
+    const eventB = new Promise((resolve) => { resolveEventB = resolve; });
+    const unsubscribeA = await listenerA.subscribe(resolveEventA);
+    const unsubscribeB = await listenerB.subscribe(resolveEventB);
+    const notifyGateway = randomUUID();
+    const notifyConnection = randomUUID();
+    await presence.joinPresence({
+      gatewayId: notifyGateway, connectionId: notifyConnection, sessionId, participantId,
+      displayName: "Presence tester", role: "editor"
+    });
+    const [receivedA, receivedB] = await Promise.all([
+      Promise.race([eventA, new Promise((_, reject) => setTimeout(() => reject(new Error("Presence event timed out on listener A.")), 5_000))]),
+      Promise.race([eventB, new Promise((_, reject) => setTimeout(() => reject(new Error("Presence event timed out on listener B.")), 5_000))])
+    ]);
+    assert.deepEqual(receivedA, { sessionId, participantId });
+    assert.deepEqual(receivedB, { sessionId, participantId });
+    await presence.removeGateway({ gatewayId: notifyGateway });
+    await unsubscribeA();
+    await unsubscribeB();
+
     const documents = new PostgresDocumentRepository(scopedPool);
     await documents.ensureDocument({ sessionId, documentId: "workspace-main" });
 
