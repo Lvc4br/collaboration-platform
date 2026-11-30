@@ -667,8 +667,13 @@ export function attachRealtime(server, {
         socket.close(1008, "Message type is not accepted from clients.");
       }).catch((error) => {
         if (socket.readyState !== WebSocket.OPEN) return;
-        sendProtocolError(socket, identity.sessionId, "DOCUMENT_OPERATION_FAILED",
-          error instanceof RangeError ? error.message : "Document operation rejected.");
+        const staleReplica = error instanceof Error &&
+          error.message.startsWith("Document replica is stale;");
+        sendProtocolError(socket, identity.sessionId,
+          staleReplica ? "DOCUMENT_STALE" : "DOCUMENT_OPERATION_FAILED",
+          staleReplica
+            ? "A newer document version was committed by another gateway instance. Reopen the collaboration document and synchronize before retrying."
+            : error instanceof RangeError ? error.message : "Document operation rejected.");
       }).finally(() => {
         socket.pendingMessages = Math.max(0, socket.pendingMessages - 1);
       });

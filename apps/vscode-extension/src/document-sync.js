@@ -377,6 +377,11 @@ class DocumentSyncManager {
     const payload = message.payload ?? {};
     if (message.type === "protocol.error") {
       this.output?.appendLine("Server protocol error: " + payload.code + " — " + payload.message);
+      if (payload.code === "DOCUMENT_STALE") {
+        this.output?.appendLine(
+          "Your editor buffer was not discarded. Keep local edits, reopen the collaboration document to synchronize, then review and retry your changes."
+        );
+      }
       return;
     }
     const entry = this.entries.get(payload.documentId);

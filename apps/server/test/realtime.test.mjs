@@ -469,7 +469,7 @@ test("document updates are replayed after the realtime gateway restarts", { time
   }
 });
 
-test("failed durable append is not broadcast to document subscribers", { timeout: 15000 }, async () => {
+test("stale durable replicas receive a resynchronization error and are not broadcast", { timeout: 15000 }, async () => {
   const backing = new InMemoryDocumentRepository();
   const documentRepository = {
     ensureDocument: (input) => backing.ensureDocument(input),
@@ -477,7 +477,9 @@ test("failed durable append is not broadcast to document subscribers", { timeout
     getUpdates: (input) => backing.getUpdates(input),
     compactDocument: (input) => backing.compactDocument(input),
     storeSnapshot: (input) => backing.storeSnapshot(input),
-    appendUpdate: async () => { throw new Error("database unavailable"); }
+    appendUpdate: async () => {
+      throw new Error("Document replica is stale; reopen and synchronize before writing.");
+    }
   };
   const env = await setup({ documentRepository });
   const source = createSharedDocument();
@@ -504,9 +506,10 @@ test("failed durable append is not broadcast to document subscribers", { timeout
       clientSequence: 1
     }, host.sessionId);
 
-    const error = await nextMessage(owner, "failed append protocol error");
+    const error = await nextMessage(owner, "stale replica protocol error");
     assert.equal(error.type, "protocol.error");
-    assert.equal(error.payload.code, "DOCUMENT_OPERATION_FAILED");
+    assert.equal(error.payload.code, "DOCUMENT_STALE");
+    assert.match(error.payload.message, /newer document version/);
     await expectNoMessage(secondConnection);
     assert.equal((await backing.getUpdates({
       sessionId: host.sessionId,
