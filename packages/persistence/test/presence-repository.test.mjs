@@ -1,7 +1,7 @@
 import test from "node:test";
 import { EventEmitter } from "node:events";
 import assert from "node:assert/strict";
-import { InMemoryPresenceRepository, PostgresPresenceRepository } from "../src/presence-repository.js";
+import { InMemoryPresenceRepository, PostgresPresenceRepository, PresenceCapacityError } from "../src/presence-repository.js";
 
 const gatewayA = "11111111-1111-4111-8111-111111111111";
 const gatewayB = "22222222-2222-4222-8222-222222222222";
@@ -109,6 +109,62 @@ test("in-memory document awareness validates and bounds state payloads", async (
   await assert.rejects(repository.setAwareness({
     ...lease(), documentId: "src-main.ts", state: { value: "x".repeat(5000) }
   }), /4096-byte limit/);
+});
+
+test("in-memory admission enforces session and global caps across gateways", async () => {
+  const repository = new InMemoryPresenceRepository();
+  await repository.joinPresence({
+    ...lease(), maxConnectionsPerSession: 1, maxTotalConnections: 10
+  });
+  await assert.rejects(
+    repository.joinPresence({
+      ...lease({ gatewayId: gatewayB, connectionId: connectionB }),
+      maxConnectionsPerSession: 1, maxTotalConnections: 10
+    }),
+    (error) => error instanceof PresenceCapacityError &&
+      error.code === "PRESENCE_CAPACITY_REACHED" && error.scope === "session"
+  );
+  await repository.leavePresence({ gatewayId: gatewayA, connectionId: connectionA });
+
+  await repository.joinPresence({
+    ...lease(), maxConnectionsPerSession: 10, maxTotalConnections: 1
+  });
+  await assert.rejects(
+    repository.joinPresence({
+      ...lease({
+        gatewayId: gatewayB, connectionId: connectionB,
+        sessionId: "77777777-7777-4777-8777-777777777777",
+        participantId: "88888888-8888-4888-8888-888888888888"
+      }),
+      maxConnectionsPerSession: 10, maxTotalConnections: 1
+    }),
+    (error) => error instanceof PresenceCapacityError && error.scope === "global"
+  );
+});
+
+test("PostgreSQL admission serializes capacity checks and reports the exceeded scope", async () => {
+  const queries = [];
+  const client = new EventEmitter();
+  client.query = async (sql) => {
+    queries.push(sql);
+    if (sql.includes("COUNT(*)::int AS total")) {
+      return { rows: [{ total: 12, session_total: 1 }] };
+    }
+    return { rows: [] };
+  };
+  client.release = () => {};
+  const repository = new PostgresPresenceRepository({
+    connect: async () => client,
+    query: async () => ({ rows: [] })
+  });
+  await assert.rejects(
+    repository.joinPresence({
+      ...lease(), maxConnectionsPerSession: 1, maxTotalConnections: 20
+    }),
+    (error) => error instanceof PresenceCapacityError && error.scope === "session"
+  );
+  assert.ok(queries.some((sql) => sql.includes("pg_advisory_xact_lock")));
+  assert.ok(queries.some((sql) => sql.includes("COUNT(*) FILTER")));
 });
 
 test("in-memory presence validates identifiers, roles, and bounded lease durations", async () => {
