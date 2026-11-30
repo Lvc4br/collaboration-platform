@@ -75,16 +75,23 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
 
     const expiringGateway = randomUUID();
     const expiringConnection = randomUUID();
+    const expiringConnectionTwo = randomUUID();
     await presence.joinPresence({
       gatewayId: expiringGateway, connectionId: expiringConnection, sessionId, participantId,
       displayName: "Presence tester", role: "editor"
     });
+    await presence.joinPresence({
+      gatewayId: expiringGateway, connectionId: expiringConnectionTwo, sessionId, participantId,
+      displayName: "Presence tester", role: "editor"
+    });
     await scopedPool.query(
       `UPDATE collaboration_presence_leases SET lease_expires_at = NOW() - INTERVAL '1 second'
-       WHERE gateway_id = $1 AND connection_id = $2`,
-      [expiringGateway, expiringConnection]
+       WHERE gateway_id = $1 AND connection_id = ANY($2::uuid[])`,
+      [expiringGateway, [expiringConnection, expiringConnectionTwo]]
     );
-    assert.equal(await presence.expireLeases(), 1);
+    assert.equal(await presence.expireLeases({ limit: 1 }), 1);
+    assert.deepEqual(await presence.listActive({ sessionId }), []);
+    assert.equal(await presence.expireLeases({ limit: 1 }), 1);
     assert.deepEqual(await presence.listActive({ sessionId }), []);
 
     const listenerA = new PostgresPresenceRepository(scopedPool);
