@@ -81,7 +81,7 @@ test("Postgres presence repository writes lease changes and publishes transactio
           sql.includes("RETURNING session_id, participant_id")) {
         return { rows: [{ session_id: sessionId, participant_id: participantId }], rowCount: 1 };
       }
-      if (sql.includes("SELECT COUNT(*)::int AS expired_count FROM expired")) {
+      if (sql.includes("expired_count")) {
         return { rows: [{ expired_count: 2 }] };
       }
       if (sql.includes("DELETE FROM collaboration_presence_leases") &&
