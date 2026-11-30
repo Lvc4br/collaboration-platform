@@ -48,12 +48,18 @@ export interface PresenceLeaseInput {
   leaseMs?: number;
 }
 
+export interface PresenceActivityState {
+  state: "active" | "idle" | "focused";
+  cursor?: { documentUri: string; line: number; character: number };
+}
+
 export interface ActivePresenceParticipant {
   participantId: string;
   displayName: string;
   role: "owner" | "editor" | "viewer";
   connections: number;
-  state: "active";
+  state: "active" | "idle" | "focused";
+  cursor?: { documentUri: string; line: number; character: number };
 }
 
 export interface DocumentAwarenessLeaseInput {
@@ -80,10 +86,17 @@ export interface PresenceRepository {
   leavePresence(input: { gatewayId: string; connectionId: string }): Promise<{ removed: boolean; sessionId?: string; participantId?: string }>;
   heartbeat(input: { gatewayId: string; connectionIds: string[]; leaseMs?: number }): Promise<string[]>;
   listActive(input: { sessionId: string }): Promise<ActivePresenceParticipant[]>;
+  setPresenceState(input: {
+    gatewayId: string;
+    connectionId: string;
+    sessionId: string;
+    participantId: string;
+    state: PresenceActivityState;
+  }): Promise<boolean>;
   setAwareness(input: DocumentAwarenessLeaseInput): Promise<boolean>;
   removeAwareness(input: { gatewayId: string; connectionId: string; documentId: string }): Promise<boolean>;
   listAwareness(input: { sessionId: string; documentId: string }): Promise<ActiveDocumentAwareness[]>;
-  expireLeases(): Promise<number>;
+  expireLeases(input?: { limit?: number }): Promise<number>;
   removeGateway(input: { gatewayId: string }): Promise<number>;
   subscribe?(
     listener: (event: PresenceEvent) => void | Promise<void>,
