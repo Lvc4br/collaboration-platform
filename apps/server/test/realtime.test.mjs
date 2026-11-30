@@ -17,7 +17,7 @@ async function setup({
   maxConnectionsPerSession
 } = {}) {
   const server = createCollaborationServer({ repository });
-  const realtime = attachRealtime(server, { repository, documentRepository, eventRateLimits, ...(maxConnectionsPerSession === undefined ? {} : { maxConnectionsPerSession }) });
+  const realtime = attachRealtime(server, { repository, documentRepository, eventRateLimits, ...(maxConnectionsPerSession === undefined ? {} : { maxConnectionsPerSession }), ...(maxTotalConnections === undefined ? {} : { maxTotalConnections }) });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
@@ -845,3 +845,4 @@ test("realtime enforces a configurable per-session concurrent connection limit",
     first.close();
   } finally { await env.close(); }
 });
+\n\ntest("realtime enforces a configurable gateway-wide connection limit", { timeout: 10000 }, async () => {\n  const env = await setup({ maxTotalConnections: 1 });\n  try {\n    const host = await createSession(env.baseUrl);\n    const first = connect(env.wsUrl, host.accessToken);\n    const firstSnapshot = nextMessage(first, "gateway limit snapshot");\n    await once(first, "open");\n    await firstSnapshot;\n    const second = connect(env.wsUrl, host.accessToken);\n    second.on("error", () => {});\n    const closePromise = once(second, "close");\n    await once(second, "open");\n    const [code] = await closePromise;\n    assert.equal(code, 1013);\n    first.close();\n  } finally { await env.close(); }\n});\n
