@@ -375,6 +375,19 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       assert.equal(joinEvent.type, "session.join");
       assert.equal(joinEvent.payload.participantId, guest.participantId);
 
+      const activityState = {
+        state: "idle",
+        cursor: { documentUri: "file:///workspace/main.ts", line: 12, character: 5 }
+      };
+      const remotePresenceUpdate = nextSocketMessage(guestSocket, "presence.update");
+      ownerSocket.send(JSON.stringify(createEnvelope({
+        type: "presence.update", sessionId: host.sessionId, senderId: host.participantId,
+        payload: activityState
+      })));
+      const presenceUpdate = await remotePresenceUpdate;
+      assert.equal(presenceUpdate.senderId, host.participantId);
+      assert.deepEqual(presenceUpdate.payload, activityState);
+
       const ownerDocumentSync = nextSocketMessage(ownerSocket, "document.sync.response");
       ownerSocket.send(JSON.stringify(createEnvelope({
         type: "document.open", sessionId: host.sessionId, senderId: host.participantId,
