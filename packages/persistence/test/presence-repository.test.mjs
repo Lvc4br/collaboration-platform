@@ -339,3 +339,74 @@ test("Postgres presence lease expiry passes a validated batch limit", async () =
   assert.deepEqual(calls.find((call) => call.sql.includes("expired_count")).values, [7]);
   await assert.rejects(repository.expireLeases({ limit: 5_001 }), /between 1 and 5000/);
 });
+
+test("Postgres presence subscription fails startup and cancels retry when LISTEN disconnects during setup", async () => {
+  const client = new EventEmitter();
+  let connects = 0;
+  let releases = 0;
+  let disconnects = 0;
+  client.query = async (sql) => {
+    if (sql.startsWith("LISTEN ")) client.emit("error", new Error("connection lost during LISTEN"));
+    return { rows: [] };
+  };
+  client.release = () => { releases += 1; };
+  const repository = new PostgresPresenceRepository({
+    async connect() { connects += 1; return client; }
+  });
+
+  await assert.rejects(repository.subscribe(() => {}, {
+    reconnectDelayMs: 1,
+    maxReconnectDelayMs: 2,
+    onDisconnect: () => { disconnects += 1; }
+  }), /lost during setup/);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  assert.equal(connects, 1, "failed initial subscription must not leave an orphan reconnect timer");
+  assert.equal(releases, 1, "the failed dedicated client must be released exactly once");
+  assert.equal(disconnects, 1);
+});
+
+
+test("Postgres presence listener retries when reconnect reconciliation fails", async () => {
+  const clients = [];
+  const repository = new PostgresPresenceRepository({
+    async connect() {
+      const client = new EventEmitter();
+      client.query = async () => ({ rows: [] });
+      client.release = () => {};
+      clients.push(client);
+      return client;
+    }
+  });
+  let healthy = true;
+  let reconcileAttempts = 0;
+  let resolveHealthy;
+  const recovered = new Promise((resolve) => { resolveHealthy = resolve; });
+  const keepAlive = setInterval(() => {}, 1_000);
+  try {
+    const unsubscribe = await repository.subscribe(() => {}, {
+      reconnectDelayMs: 1,
+      maxReconnectDelayMs: 5,
+      onDisconnect: () => { healthy = false; },
+      onReconnect: async () => {
+        reconcileAttempts += 1;
+        if (reconcileAttempts === 1) {
+          healthy = true;
+          throw new Error("authoritative reconciliation failed");
+        }
+        healthy = true;
+        resolveHealthy();
+      }
+    });
+
+    clients[0].emit("error", new Error("listener lost"));
+    await recovered;
+    assert.equal(clients.length, 3);
+    assert.equal(reconcileAttempts, 2);
+    assert.equal(healthy, true);
+
+    await unsubscribe();
+  } finally {
+    clearInterval(keepAlive);
+  }
+});
