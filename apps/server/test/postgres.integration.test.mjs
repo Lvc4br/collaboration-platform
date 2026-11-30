@@ -6,12 +6,43 @@ import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { createCollaborationServer } from "../src/index.js";
 import { attachRealtime } from "../src/realtime.js";
+import { createEnvelope } from "../../../packages/protocol/src/index.js";
 import {
   PostgresDocumentRepository,
   PostgresPresenceRepository,
   PostgresSessionRepository,
   runMigrations
 } from "../../../packages/persistence/src/index.js";
+
+function nextMessageOfType(socket, type, label) {
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      clearTimeout(timer);
+      socket.off("message", onMessage);
+      socket.off("error", onError);
+    };
+    const onMessage = (data) => {
+      const message = JSON.parse(data.toString());
+      if (message.type !== type) return;
+      cleanup();
+      resolve(message);
+    };
+    const onError = (error) => {
+      cleanup();
+      reject(error);
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error(`Timed out waiting for ${label}.`));
+    }, 8_000);
+    socket.on("message", onMessage);
+    socket.once("error", onError);
+  });
+}
+
+function sendEnvelope(socket, type, payload, sessionId, senderId) {
+  socket.send(JSON.stringify(createEnvelope({ type, payload, sessionId, senderId })));
+}
 
 const databaseUrl = process.env.COLLABORATION_TEST_DATABASE_URL;
 
@@ -313,6 +344,11 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       await once(ownerSocket, "open");
       assert.equal((await ownerSnapshotPromise).type, "session.snapshot");
 
+      const documentId = "src/postgres-awareness.ts";
+      const ownerDocumentSync = nextMessageOfType(ownerSocket, "document.sync.response", "owner document sync");
+      sendEnvelope(ownerSocket, "document.open", { documentId }, host.sessionId, host.participantId);
+      assert.equal((await ownerDocumentSync).type, "document.sync.response");
+
       const guestResponse = await fetch(`${gatewayOne.baseUrl}/v1/sessions/${host.sessionId}/join`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -342,13 +378,24 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       assert.equal(joinEvent.type, "session.join");
       assert.equal(joinEvent.payload.participantId, guest.participantId);
 
-      const ownerLeavePromise = new Promise((resolve, reject) => {
-        ownerSocket.once("message", (data) => resolve(JSON.parse(data.toString())));
-        ownerSocket.once("error", reject);
-      });
+      const guestDocumentSync = nextMessageOfType(guestSocket, "document.sync.response", "guest document sync");
+      sendEnvelope(guestSocket, "document.open", { documentId }, host.sessionId, guest.participantId);
+      assert.equal((await guestDocumentSync).type, "document.sync.response");
+
+      const awarenessState = { cursor: { line: 6, character: 11 } };
+      const ownerAwareness = nextMessageOfType(ownerSocket, "document.awareness", "cross-gateway PostgreSQL awareness update");
+      sendEnvelope(guestSocket, "document.awareness", {
+        documentId, state: awarenessState
+      }, host.sessionId, guest.participantId);
+      const awarenessEvent = await ownerAwareness;
+      assert.equal(awarenessEvent.senderId, guest.participantId);
+      assert.deepEqual(awarenessEvent.payload.state, awarenessState);
+
+      const ownerAwarenessRemove = nextMessageOfType(ownerSocket, "document.awareness.remove", "awareness lease removal");
+      const ownerLeavePromise = nextMessageOfType(ownerSocket, "session.leave", "participant leave");
       guestSocket.close();
-      const leaveEvent = await ownerLeavePromise;
-      assert.equal(leaveEvent.type, "session.leave");
+      const [awarenessRemoval, leaveEvent] = await Promise.all([ownerAwarenessRemove, ownerLeavePromise]);
+      assert.equal(awarenessRemoval.payload.participantId, guest.participantId);
       assert.equal(leaveEvent.senderId, guest.participantId);
       ownerSocket.close();
     } finally {
