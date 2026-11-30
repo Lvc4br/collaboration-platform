@@ -205,32 +205,130 @@ export class PostgresDocumentRepository {
     });
   }
 
-  async subscribe(listener) {
+  async subscribe(listener, {
+    onReconnect = async () => {},
+    retryMinMs = 250,
+    retryMaxMs = 10_000
+  } = {}) {
     if (typeof listener !== "function") throw new TypeError("A document event listener is required.");
-    const client = await this.pool.connect();
+    if (typeof onReconnect !== "function") throw new TypeError("onReconnect must be a function.");
+    if (!Number.isSafeInteger(retryMinMs) || retryMinMs < 1 ||
+        !Number.isSafeInteger(retryMaxMs) || retryMaxMs < retryMinMs || retryMaxMs > 60_000) {
+      throw new RangeError("Listener retry delays must be safe integers between 1 and 60000 ms.");
+    }
+
     let closed = false;
-    const onNotification = (message) => {
-      if (message.channel !== "collaboration_document_events") return;
-      let event;
-      try { event = JSON.parse(message.payload); } catch { return; }
-      if (typeof event?.sessionId !== "string" || typeof event?.documentId !== "string" ||
-          !Number.isSafeInteger(event?.sequence) || event.sequence < 0) return;
+    let currentClient = null;
+    let reconnectTimer = null;
+    let reconnectDelay = retryMinMs;
+    let reconnecting = false;
+    let initialResolve;
+    let initialReject;
+    const initialConnection = new Promise((resolve, reject) => {
+      initialResolve = resolve;
+      initialReject = reject;
+    });
+    let firstConnection = true;
+
+    const notifyListener = (event) => {
+      if (closed) return;
       try { Promise.resolve(listener(event)).catch(() => {}); } catch { /* isolate subscribers */ }
     };
-    client.on("notification", onNotification);
-    try {
-      await client.query("LISTEN collaboration_document_events");
-    } catch (error) {
-      client.off("notification", onNotification);
-      client.release();
-      throw error;
-    }
-    return async () => {
+
+    const scheduleReconnect = () => {
+      if (closed || reconnectTimer || reconnecting) return;
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        void connect(true).catch(() => {
+          reconnectDelay = Math.min(reconnectMaxMs, Math.max(retryMinMs, reconnectDelay * 2));
+          scheduleReconnect();
+        });
+      }, reconnectDelay);
+    };
+
+    const connect = async (reconnectingAttempt = false) => {
+      if (closed || reconnecting) return;
+      reconnecting = true;
+      let client;
+      try {
+        client = await this.pool.connect();
+        if (closed) {
+          client.release(true);
+          return;
+        }
+        const onNotification = (message) => {
+          if (message.channel !== "collaboration_document_events") return;
+          let event;
+          try { event = JSON.parse(message.payload); } catch { return; }
+          if (typeof event?.sessionId !== "string" || typeof event?.documentId !== "string" ||
+              !Number.isSafeInteger(event?.sequence) || event.sequence < 0) return;
+          notifyListener(event);
+        };
+        let disconnected = false;
+        const detach = () => {
+          client.off("notification", onNotification);
+          client.off("error", onError);
+          client.off("end", onEnd);
+        };
+        const loseConnection = () => {
+          if (disconnected) return;
+          disconnected = true;
+          detach();
+          if (currentClient === client) currentClient = null;
+          try { client.release(true); } catch { /* pool may already have removed it */ }
+          if (!closed) scheduleReconnect();
+        };
+        const onError = () => loseConnection();
+        const onEnd = () => loseConnection();
+        client.on("notification", onNotification);
+        client.once("error", onError);
+        client.once("end", onEnd);
+        await client.query("LISTEN collaboration_document_events");
+        if (closed) {
+          detach();
+          client.release();
+          return;
+        }
+        currentClient = client;
+        reconnectDelay = retryMinMs;
+        if (!reconnectingAttempt) {
+          firstConnection = false;
+          initialResolve();
+        } else {
+          await onReconnect();
+        }
+        // The initial connection is ready only after LISTEN has succeeded.
+      } catch (error) {
+        if (client) {
+          client.removeAllListeners?.("notification");
+          client.removeAllListeners?.("error");
+          client.removeAllListeners?.("end");
+          try { client.release(true); } catch { /* preserve connection error */ }
+        }
+        if (!reconnectingAttempt && firstConnection) initialReject(error);
+        throw error;
+      } finally {
+        reconnecting = false;
+      }
+    };
+
+    await connect(false);
+    // Keep the promise explicit so startup callers receive a rejection when LISTEN fails.
+    await initialConnection;
+    const unsubscribe = async () => {
       if (closed) return;
       closed = true;
-      client.off("notification", onNotification);
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+      const client = currentClient;
+      currentClient = null;
+      if (!client) return;
+      client.removeAllListeners("notification");
+      client.removeAllListeners("error");
+      client.removeAllListeners("end");
       try { await client.query("UNLISTEN collaboration_document_events"); } finally { client.release(); }
     };
+    return unsubscribe;
   }
 
   async getUpdates({ sessionId, documentId }) {
