@@ -405,7 +405,7 @@ export function attachRealtime(server, {
   }
 
   async function syncDocumentAwareness(event) {
-    if (event.gatewayId === gatewayId) return;
+    if (event.gatewayId === gatewayId && event.operation === "set") return;
     const entry = documents.get(documentKey(event.sessionId, event.documentId));
     if (!entry) return;
     await enqueueAwareness(entry, () =>
