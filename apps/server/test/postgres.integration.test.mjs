@@ -106,6 +106,28 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     await unsubscribeA();
     await unsubscribeB();
 
+    const cascadeGateway = randomUUID();
+    const cascadeConnection = randomUUID();
+    await presence.joinPresence({
+      gatewayId: cascadeGateway, connectionId: cascadeConnection, sessionId, participantId,
+      displayName: "Presence tester", role: "editor"
+    });
+    const cascadeListener = new PostgresPresenceRepository(scopedPool);
+    let resolveCascadeEvent;
+    const cascadeEvent = new Promise((resolve) => { resolveCascadeEvent = resolve; });
+    const unsubscribeCascade = await cascadeListener.subscribe(resolveCascadeEvent);
+    await scopedPool.query(
+      "DELETE FROM session_participants WHERE session_id = $1 AND id = $2",
+      [sessionId, participantId]
+    );
+    const cascadeNotification = await Promise.race([
+      cascadeEvent,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("Presence cascade notification timed out.")), 5_000))
+    ]);
+    assert.deepEqual(cascadeNotification, { sessionId, participantId });
+    assert.deepEqual(await presence.listActive({ sessionId }), []);
+    await unsubscribeCascade();
+
     const documents = new PostgresDocumentRepository(scopedPool);
     await documents.ensureDocument({ sessionId, documentId: "workspace-main" });
 
