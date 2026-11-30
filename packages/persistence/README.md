@@ -48,7 +48,7 @@ newer connection for the same participant.
 
 - `joinPresence({ gatewayId, connectionId, sessionId, participantId, displayName, role, leaseMs })`
 - `leavePresence({ gatewayId, connectionId })`
-- `heartbeat({ gatewayId, leaseMs })`
+- `heartbeat({ gatewayId, connectionIds, leaseMs })`
 - `listActive({ sessionId })`
 - `expireLeases()`
 - `removeGateway({ gatewayId })`
