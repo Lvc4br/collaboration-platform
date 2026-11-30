@@ -3,6 +3,8 @@ import { subscribePostgresNotifications } from "./postgres-notification-listener
 const DEFAULT_LEASE_MS = 90_000;
 const MIN_LEASE_MS = 10_000;
 const MAX_LEASE_MS = 10 * 60_000;
+const DEFAULT_EXPIRY_BATCH_SIZE = 500;
+const MAX_EXPIRY_BATCH_SIZE = 5_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DOCUMENT_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
@@ -17,6 +19,13 @@ function validateLeaseMs(value = DEFAULT_LEASE_MS) {
     throw new RangeError(`leaseMs must be between ${MIN_LEASE_MS} and ${MAX_LEASE_MS} milliseconds.`);
   }
   return value;
+}
+
+function validateExpiryBatchSize(limit = DEFAULT_EXPIRY_BATCH_SIZE) {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_EXPIRY_BATCH_SIZE) {
+    throw new RangeError(`limit must be between 1 and ${MAX_EXPIRY_BATCH_SIZE}.`);
+  }
+  return limit;
 }
 
 function validateParticipant(input) {
@@ -236,15 +245,26 @@ export class PostgresPresenceRepository {
     });
   }
 
-  async expireLeases() {
+  async expireLeases({ limit = DEFAULT_EXPIRY_BATCH_SIZE } = {}) {
+    validateExpiryBatchSize(limit);
     return this.#transaction(async (client) => {
       const result = await client.query(
-        `WITH expired AS (
-           DELETE FROM collaboration_presence_leases
+        `WITH candidates AS (
+           SELECT gateway_id, connection_id
+           FROM collaboration_presence_leases
            WHERE lease_expires_at <= NOW()
-           RETURNING connection_id
+           ORDER BY lease_expires_at ASC, gateway_id ASC, connection_id ASC
+           LIMIT $1
+           FOR UPDATE SKIP LOCKED
+         ), expired AS (
+           DELETE FROM collaboration_presence_leases AS leases
+           USING candidates
+           WHERE leases.gateway_id = candidates.gateway_id
+             AND leases.connection_id = candidates.connection_id
+           RETURNING leases.connection_id
          )
-         SELECT COUNT(*)::int AS expired_count FROM expired`
+         SELECT COUNT(*)::int AS expired_count FROM expired`,
+        [limit]
       );
       return Number(result.rows[0]?.expired_count ?? 0);
     });
@@ -548,11 +568,13 @@ export class InMemoryPresenceRepository {
       .sort((a, b) => a.participantId.localeCompare(b.participantId));
   }
 
-  async expireLeases() {
+  async expireLeases({ limit = DEFAULT_EXPIRY_BATCH_SIZE } = {}) {
+    validateExpiryBatchSize(limit);
     const now = Date.now();
     let expired = 0;
     const changed = new Map();
     for (const [key, lease] of this.#leases) {
+      if (expired >= limit) break;
       if (lease.expiresAt <= now) {
         this.#removeAwarenessForConnection(lease.gatewayId, lease.connectionId);
         this.#leases.delete(key);
