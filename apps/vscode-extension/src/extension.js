@@ -97,7 +97,10 @@ class RealtimeConnection {
       } else if (event.type === "presence.update") {
         const participant = this.participants.get(event.senderId);
         if (participant) {
-          this.participants.set(event.senderId, { ...participant, state: event.payload.state });
+          const updated = { ...participant, state: event.payload.state };
+          if (event.payload.cursor) updated.cursor = event.payload.cursor;
+          else delete updated.cursor;
+          this.participants.set(event.senderId, updated);
           this.publishParticipants();
         }
       } else if (event.type === "document.transfer.start") {
