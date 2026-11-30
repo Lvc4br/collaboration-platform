@@ -38,7 +38,7 @@ Important configuration:
 
 - COLLABORATION_STORAGE=postgres in production
 - DATABASE_URL or DATABASE_URL_FILE for the PostgreSQL connection
-- DATABASE_POOL_MAX (1–100; default 10)
+- DATABASE_POOL_MAX (3–100; default 10; reserves two dedicated notification clients)
 - COLLABORATION_ALLOWED_ORIGINS for exact browser origins
 - COLLABORATION_MAX_PENDING_UPGRADES (1–1000; default 64)
 - COLLABORATION_PRESENCE_LEASE_MS (10,000–600,000; default 90,000)
