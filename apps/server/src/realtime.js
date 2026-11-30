@@ -135,7 +135,7 @@ export function attachRealtime(server, {
   if (!repository || typeof repository.getAccessIdentity !== "function") {
     throw new TypeError("A session repository with getAccessIdentity is required.");
   }
-  for (const method of ["ensureDocument", "getDocumentSnapshot", "appendUpdate", "getUpdates", "compactDocument", "storeSnapshot"]) {
+  for (const method of ["ensureDocument", "getDocumentSnapshot", "getDocumentState", "appendUpdate", "getUpdates", "compactDocument", "storeSnapshot"]) {
     if (typeof documentRepository?.[method] !== "function") {
       throw new TypeError(`A document repository with ${method} is required.`);
     }
@@ -217,13 +217,13 @@ export function attachRealtime(server, {
         const shared = createSharedDocument({ guid: key });
         try {
           await documentRepository.ensureDocument({ sessionId, documentId });
-          const snapshot = await documentRepository.getDocumentSnapshot({ sessionId, documentId });
-          if (snapshot?.snapshot) shared.applySnapshot(snapshot.snapshot);
-          const updates = await documentRepository.getUpdates({ sessionId, documentId });
+          const state = await documentRepository.getDocumentState({ sessionId, documentId });
+          if (state?.snapshot) shared.applySnapshot(state.snapshot);
+          const updates = state?.updates ?? [];
           for (const record of updates) shared.applyUpdate(record.update);
           if (isClosing) throw new Error("Realtime gateway is shutting down.");
 
-          const latestSequence = updates.at(-1)?.sequence ?? snapshot?.sequence ?? 0;
+          const latestSequence = updates.at(-1)?.sequence ?? state?.sequence ?? 0;
           const replayBytes = updates.reduce((total, record) => total + record.update.byteLength, 0);
           if (updates.length >= SNAPSHOT_COMPACT_UPDATE_THRESHOLD ||
               replayBytes >= SNAPSHOT_COMPACT_BYTES_THRESHOLD) {
@@ -264,15 +264,13 @@ export function attachRealtime(server, {
     entry.writeQueue = entry.writeQueue.then(async () => {
       if (isClosing || event.sequence < entry.lastSequence) return;
       const stateVector = entry.shared.encodeStateVector();
-      const snapshot = await documentRepository.getDocumentSnapshot({
+      const state = await documentRepository.getDocumentState({
         sessionId: event.sessionId, documentId: event.documentId
       });
-      if (snapshot?.snapshot) entry.shared.applySnapshot(snapshot.snapshot);
-      const updates = await documentRepository.getUpdates({
-        sessionId: event.sessionId, documentId: event.documentId
-      });
-      for (const record of updates) entry.shared.applyUpdate(record.update);
-      const latestSequence = updates.at(-1)?.sequence ?? snapshot?.sequence ?? 0;
+      if (!state) throw new Error("Committed document state is missing.");
+      if (state.snapshot) entry.shared.applySnapshot(state.snapshot);
+      for (const record of state.updates) entry.shared.applyUpdate(record.update);
+      const latestSequence = state.updates.at(-1)?.sequence ?? state.sequence ?? 0;
       if (latestSequence < event.sequence) {
         throw new Error("Committed document event is ahead of the durable journal.");
       }
