@@ -302,3 +302,39 @@ test("in-memory presence activity state converges across gateways and falls back
   assert.equal(events.filter((event) => event.sessionId === sessionId).length >= 4, true);
   await unsubscribe();
 });
+
+
+test("presence lease expiry processes bounded batches", async () => {
+  const originalNow = Date.now;
+  let now = 1_000;
+  Date.now = () => now;
+  try {
+    const repository = new InMemoryPresenceRepository();
+    await repository.joinPresence(lease({ connectionId: connectionA, leaseMs: 10_000 }));
+    await repository.joinPresence(lease({ gatewayId: gatewayB, connectionId: connectionB, leaseMs: 10_000 }));
+    await repository.joinPresence(lease({ gatewayId: gatewayC, connectionId: connectionC, leaseMs: 10_000 }));
+    now += 11_000;
+    assert.equal(await repository.expireLeases({ limit: 1 }), 1);
+    assert.equal(await repository.expireLeases({ limit: 1 }), 1);
+    assert.equal(await repository.expireLeases({ limit: 1 }), 1);
+    assert.equal(await repository.expireLeases({ limit: 1 }), 0);
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+test("Postgres presence lease expiry passes a validated batch limit", async () => {
+  const calls = [];
+  const client = {
+    async query(sql, values) {
+      calls.push({ sql, values });
+      if (sql.includes("expired_count")) return { rows: [{ expired_count: 1 }] };
+      return { rows: [] };
+    },
+    release() {}
+  };
+  const repository = new PostgresPresenceRepository({ async connect() { return client; } });
+  assert.equal(await repository.expireLeases({ limit: 7 }), 1);
+  assert.deepEqual(calls.find((call) => call.sql.includes("expired_count")).values, [7]);
+  await assert.rejects(repository.expireLeases({ limit: 5_001 }), /between 1 and 5000/);
+});
