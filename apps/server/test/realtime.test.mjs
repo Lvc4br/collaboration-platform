@@ -1192,9 +1192,9 @@ test("document awareness is synchronized and snapshotted across gateways", { tim
     assert.equal((await ownerObserverJoin).type, "session.join");
 
     const observerDocumentSync = nextMessage(observer, "observer document sync");
-    const observerAwarenessSnapshot = nextMessage(observer, "observer awareness snapshot");
     sendEnvelope(observer, "document.open", { documentId }, host.sessionId, observerIdentity.participantId);
     assert.equal((await observerDocumentSync).type, "document.sync.response");
+    const observerAwarenessSnapshot = nextMessage(observer, "observer awareness snapshot");
     const awarenessSnapshot = await observerAwarenessSnapshot;
     assert.equal(awarenessSnapshot.type, "document.awareness");
     assert.equal(awarenessSnapshot.senderId, guest.participantId);
