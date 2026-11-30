@@ -23,7 +23,7 @@ async function api(path, options = {}) {
 }
 
 class RealtimeConnection {
-  constructor({ session, token, onState, onParticipants, onDocumentMessage, onDocumentTransfer, onTransferError }) {
+  constructor({ session, token, onState, onParticipants, onDocumentMessage, onDocumentTransfer, onTransferError, getPresenceState }) {
     this.session = session;
     this.token = token;
     this.onState = onState;
@@ -31,6 +31,7 @@ class RealtimeConnection {
     this.onDocumentMessage = onDocumentMessage;
     this.onDocumentTransfer = onDocumentTransfer;
     this.onTransferError = onTransferError;
+    this.getPresenceState = getPresenceState;
     this.transferReceiver = new DocumentTransferReceiver();
     this.sendQueue = Promise.resolve();
     this.socket = null;
@@ -82,6 +83,8 @@ class RealtimeConnection {
           });
         }
         this.publishParticipants();
+        const initialPresence = this.getPresenceState?.();
+        if (initialPresence) this.sendMessage("presence.update", initialPresence);
       } else if (event.type === "session.join") {
         this.participants.set(event.payload.participantId, {
           participantId: event.payload.participantId,
@@ -264,6 +267,42 @@ function activate(context) {
   let realtime = null;
   let documentSync = null;
   let connectionState = "offline";
+  let presenceUpdateTimer = null;
+
+  const getPresenceState = () => {
+    const editor = vscode.window.activeTextEditor;
+    const focused = vscode.window.state.focused;
+    const state = focused ? (editor ? "focused" : "active") : "idle";
+    if (!editor) return { state };
+    const position = editor.selection.active;
+    return {
+      state,
+      cursor: {
+        documentUri: editor.document.uri.toString(),
+        line: position.line,
+        character: position.character
+      }
+    };
+  };
+
+  const schedulePresenceUpdate = () => {
+    if (presenceUpdateTimer) clearTimeout(presenceUpdateTimer);
+    presenceUpdateTimer = setTimeout(() => {
+      presenceUpdateTimer = null;
+      const state = getPresenceState();
+      realtime?.sendMessage("presence.update", state);
+    }, 750);
+  };
+
+  context.subscriptions.push(
+    vscode.window.onDidChangeWindowState(schedulePresenceUpdate),
+    vscode.window.onDidChangeActiveTextEditor(schedulePresenceUpdate),
+    vscode.window.onDidChangeTextEditorSelection(schedulePresenceUpdate),
+    new vscode.Disposable(() => {
+      if (presenceUpdateTimer) clearTimeout(presenceUpdateTimer);
+      presenceUpdateTimer = null;
+    })
+  );
 
   const refresh = () => {
     const active = Boolean(context.globalState.get(SESSION_KEY));
@@ -284,6 +323,8 @@ function activate(context) {
   }
 
   function stopRealtime() {
+    if (presenceUpdateTimer) clearTimeout(presenceUpdateTimer);
+    presenceUpdateTimer = null;
     if (documentSync) documentSync.stop();
     documentSync = null;
     if (realtime) realtime.stop();
@@ -329,7 +370,8 @@ function activate(context) {
       },
       onDocumentMessage: (event) => documentSync?.handleMessage(event),
       onDocumentTransfer: (transfer) => documentSync?.handleTransfer(transfer),
-      onTransferError: (error) => output.appendLine("Realtime document error: " + error.message)
+      onTransferError: (error) => output.appendLine("Realtime document error: " + error.message),
+      getPresenceState
     });
     if (consent.enabled) enableDocumentSync(session);
     realtime.start();
