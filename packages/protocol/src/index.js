@@ -85,7 +85,8 @@ const payloadValidators = {
   "document.update": (p) =>
     isDocumentRef(p) &&
     isBase64WithinLimit(p.updateBase64, MAX_DOCUMENT_UPDATE_BYTES) &&
-    Number.isSafeInteger(p.clientSequence) && p.clientSequence >= 0,
+    ((Number.isSafeInteger(p.clientSequence) && p.clientSequence >= 0 && p.serverSequence === undefined) ||
+      (p.clientSequence === undefined && Number.isSafeInteger(p.serverSequence) && p.serverSequence >= 0)),
   "document.awareness": (p) =>
     isDocumentRef(p) &&
     isRecord(p.state) &&
