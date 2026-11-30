@@ -733,6 +733,12 @@ export function attachRealtime(server, {
         sessionId: identity.sessionId, participantId: participant.id, participants: online
       });
     } catch {
+      const failedRoom = rooms.get(identity.sessionId);
+      failedRoom?.delete(socket);
+      if (failedRoom?.size === 0) {
+        rooms.delete(identity.sessionId);
+        knownPresenceBySession.delete(identity.sessionId);
+      }
       if (leaseCreated) {
         await presenceRepository.leavePresence({ gatewayId, connectionId }).catch(() => {});
       }
