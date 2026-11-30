@@ -33,4 +33,13 @@ export interface DocumentRepository {
 export class InMemoryDocumentRepository implements DocumentRepository {}
 export class PostgresDocumentRepository implements DocumentRepository {
   constructor(pool: { connect(): Promise<unknown>; query(text: string, values?: unknown[]): Promise<unknown> });
+  subscribe(
+    listener: (event: { sessionId: string; documentId: string; sequence: number }) => void | Promise<void>,
+    options?: {
+      onReconnect?: () => void | Promise<void>;
+      onDisconnect?: () => void;
+      retryMinMs?: number;
+      retryMaxMs?: number;
+    }
+  ): Promise<() => Promise<void>>;
 }
