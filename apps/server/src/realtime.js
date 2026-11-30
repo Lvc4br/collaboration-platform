@@ -106,7 +106,8 @@ export function attachRealtime(server, {
   eventRateLimits = {},
   maxConnectionsPerSession = 32,
   maxTotalConnections = 500,
-  allowedOrigins = []
+  allowedOrigins = [],
+  maxPendingUpgrades = 64
 }) {
   if (!Number.isSafeInteger(maxConnectionsPerSession) || maxConnectionsPerSession < 1 || maxConnectionsPerSession > 1000) {
     throw new RangeError('maxConnectionsPerSession must be an integer between 1 and 1000.');
@@ -126,6 +127,10 @@ export function attachRealtime(server, {
     throw new TypeError("allowedOrigins must contain exact HTTP(S) origins.");
   }
   const allowedOriginSet = new Set(allowedOrigins);
+  if (!Number.isSafeInteger(maxPendingUpgrades) || maxPendingUpgrades < 1 || maxPendingUpgrades > 1000) {
+    throw new RangeError("maxPendingUpgrades must be an integer between 1 and 1000.");
+  }
+  let pendingUpgrades = 0;
   if (!repository || typeof repository.getAccessIdentity !== "function") {
     throw new TypeError("A session repository with getAccessIdentity is required.");
   }
@@ -701,16 +706,28 @@ export function attachRealtime(server, {
     if (!token) {
       socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n"); socket.destroy(); return;
     }
+    if (pendingUpgrades >= maxPendingUpgrades) {
+      socket.write("HTTP/1.1 503 Service Unavailable\\r\\nRetry-After: 1\\r\\nConnection: close\\r\\n\\r\\n");
+      socket.destroy();
+      return;
+    }
+    pendingUpgrades += 1;
     try {
-      const identity = await repository.getAccessIdentity(hashToken(token));
+      const accessTokenHash = hashToken(token);
+      const identity = await repository.getAccessIdentity(accessTokenHash);
       const session = identity ? await repository.getSession(identity.sessionId) : null;
       if (!identity || !session || session.status !== "active" ||
           !session.participants.some((item) => item.id === identity.participantId)) {
-        socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n"); socket.destroy(); return;
+        socket.write("HTTP/1.1 401 Unauthorized\\r\\nConnection: close\\r\\n\\r\\n");
+        socket.destroy();
+        return;
       }
-      wss.handleUpgrade(request, socket, head, (client) => handleConnection(client, identity, session, hashToken(token)));
+      wss.handleUpgrade(request, socket, head, (client) => handleConnection(client, identity, session, accessTokenHash));
     } catch {
-      socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n"); socket.destroy();
+      socket.write("HTTP/1.1 503 Service Unavailable\\r\\nConnection: close\\r\\n\\r\\n");
+      socket.destroy();
+    } finally {
+      pendingUpgrades -= 1;
     }
   });
 
