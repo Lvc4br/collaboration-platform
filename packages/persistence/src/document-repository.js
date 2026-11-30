@@ -222,6 +222,7 @@ export class PostgresDocumentRepository {
 
     let closed = false;
     let activeClient = null;
+    let activeHandlers = null;
     let reconnectTimer = null;
     let reconnectAttempt = 0;
     let disconnectNotified = false;
@@ -267,6 +268,7 @@ export class PostgresDocumentRepository {
           return;
         }
         activeClient = client;
+        activeHandlers = handlers;
         reconnectAttempt = 0;
         disconnectNotified = false;
         if (reconnecting) notify(onReconnect);
@@ -299,6 +301,7 @@ export class PostgresDocumentRepository {
     function handleConnectionLoss(client, handlers, error) {
       if (activeClient !== client || closed) return;
       activeClient = null;
+      activeHandlers = null;
       detach(client, handlers);
       client.release(error);
       if (!disconnectNotified) {
@@ -316,17 +319,11 @@ export class PostgresDocumentRepository {
       reconnectTimer = null;
       if (connectPromise) await connectPromise.catch(() => {});
       const client = activeClient;
+      const handlers = activeHandlers;
       activeClient = null;
+      activeHandlers = null;
       if (!client) return;
-      const handlers = {
-        notification: () => {},
-        error: () => {},
-        end: () => {}
-      };
-      // Remove every listener installed by this subscription before releasing.
-      client.removeAllListeners("notification");
-      client.removeAllListeners("error");
-      client.removeAllListeners("end");
+      if (handlers) detach(client, handlers);
       try { await client.query("UNLISTEN collaboration_document_events"); } finally { client.release(); }
     };
   }
