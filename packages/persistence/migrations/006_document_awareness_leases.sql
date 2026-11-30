@@ -36,7 +36,8 @@ BEGIN
         'sessionId', changed.session_id,
         'documentId', changed.document_id,
         'participantId', changed.participant_id,
-        'gatewayId', changed.gateway_id
+        'gatewayId', changed.gateway_id,
+        'operation', 'delete'
       )::text
     );
   END LOOP;
