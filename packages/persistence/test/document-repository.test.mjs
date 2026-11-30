@@ -283,3 +283,41 @@ test("Postgres getDocumentState reads snapshot and journal in one repeatable-rea
   assert.equal(calls.at(-2), "COMMIT");
   assert.equal(calls.at(-1), "RELEASE");
 });
+
+
+test("Postgres document listener reconnects and reconciles after connection loss", async () => {
+  const first = new EventEmitter();
+  const second = new EventEmitter();
+  const clients = [first, second];
+  const released = [];
+  for (const [index, client] of clients.entries()) {
+    client.query = async (sql) => {
+      assert.equal(sql, "LISTEN collaboration_document_events");
+      return { rows: [] };
+    };
+    client.release = (destroy) => released.push({ index, destroy });
+  }
+  let connects = 0;
+  const repository = new PostgresDocumentRepository({
+    async connect() {
+      const client = clients[connects++];
+      if (!client) throw new Error("No test client available.");
+      return client;
+    }
+  });
+  let reconciled;
+  const reconnected = new Promise((resolve) => { reconciled = resolve; });
+  const unsubscribe = await repository.subscribe(() => {}, {
+    retryMinMs: 1,
+    retryMaxMs: 5,
+    onReconnect: reconciled
+  });
+
+  first.emit("error", new Error("database connection lost"));
+  await reconnected;
+  assert.equal(connects, 2);
+  assert.deepEqual(released, [{ index: 0, destroy: true }]);
+
+  await unsubscribe();
+  assert.deepEqual(released.at(-1), { index: 1, destroy: undefined });
+});
