@@ -149,9 +149,13 @@ test("Postgres presence repository writes lease changes and publishes transactio
     async query(sql, values) {
       calls.push({ sql, values });
       if (sql.includes("UPDATE collaboration_presence_leases")) return { rowCount: 1, rows: [{ connection_id: connectionA }] };
-      if (sql.includes("GROUP BY leases.participant_id")) {
+      if (sql.includes("FROM counts JOIN latest")) {
         return { rows: [{
-          participant_id: participantId, display_name: "Luca", role: "editor", connections: 2
+          participant_id: participantId, display_name: "Luca", role: "editor", connections: 2,
+          presence_state: {
+            state: "focused",
+            cursor: { documentUri: "file:///src-main.ts", line: 3, character: 7 }
+          }
         }] };
       }
       if (sql.includes("DISTINCT ON (awareness.participant_id)")) {
@@ -171,8 +175,14 @@ test("Postgres presence repository writes lease changes and publishes transactio
     removed: true, sessionId, participantId
   });
   assert.deepEqual(await repository.heartbeat({ gatewayId: gatewayA, connectionIds: [connectionA] }), [connectionA]);
+  const activityState = {
+    state: "focused",
+    cursor: { documentUri: "file:///src-main.ts", line: 3, character: 7 }
+  };
+  assert.equal(await repository.setPresenceState({ ...lease(), state: activityState }), true);
   assert.deepEqual(await repository.listActive({ sessionId }), [{
-    participantId, displayName: "Luca", role: "editor", connections: 2, state: "active"
+    participantId, displayName: "Luca", role: "editor", connections: 2,
+    state: "focused", cursor: activityState.cursor
   }]);
   assert.equal(await repository.expireLeases(), 2);
   assert.equal(await repository.removeGateway({ gatewayId: gatewayA }), 3);
@@ -248,4 +258,37 @@ test("Postgres presence subscription validates events and reconnects its dedicat
   assert.ok(calls.includes("UNLISTEN collaboration_presence_events"));
   assert.ok(calls.includes("UNLISTEN collaboration_awareness_events"));
   assert.equal(calls.filter((item) => item === "RELEASE").length, 1);
+});
+
+
+test("in-memory presence activity state converges across gateways and falls back on disconnect", async () => {
+  const repository = new InMemoryPresenceRepository();
+  const events = [];
+  const unsubscribe = await repository.subscribe((event) => events.push(event));
+  await repository.joinPresence(lease());
+  await repository.joinPresence(lease({ gatewayId: gatewayB, connectionId: connectionB }));
+
+  const idleState = { state: "idle" };
+  const focusedState = {
+    state: "focused",
+    cursor: { documentUri: "file:///src-main.ts", line: 9, character: 4 }
+  };
+  assert.equal(await repository.setPresenceState({ ...lease(), state: idleState }), true);
+  assert.equal((await repository.listActive({ sessionId }))[0].state, "idle");
+
+  assert.equal(await repository.setPresenceState({
+    ...lease({ gatewayId: gatewayB, connectionId: connectionB }), state: focusedState
+  }), true);
+  assert.deepEqual((await repository.listActive({ sessionId }))[0], {
+    participantId, displayName: "Luca", role: "editor", connections: 2,
+    state: "focused", cursor: focusedState.cursor
+  });
+
+  await repository.leavePresence({ gatewayId: gatewayB, connectionId: connectionB });
+  assert.deepEqual((await repository.listActive({ sessionId }))[0], {
+    participantId, displayName: "Luca", role: "editor", connections: 1,
+    state: "idle"
+  });
+  assert.equal(events.filter((event) => event.sessionId === sessionId).length >= 4, true);
+  await unsubscribe();
 });
