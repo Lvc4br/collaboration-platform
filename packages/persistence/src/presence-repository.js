@@ -106,10 +106,11 @@ export class PostgresPresenceRepository {
     const result = await this.pool.query(
       `UPDATE collaboration_presence_leases
        SET lease_expires_at = NOW() + ($2 * INTERVAL '1 millisecond'), updated_at = NOW()
-       WHERE gateway_id = $1 AND lease_expires_at > NOW()`,
+       WHERE gateway_id = $1 AND lease_expires_at > NOW()
+       RETURNING connection_id`,
       [gatewayId, leaseMs]
     );
-    return result.rowCount ?? 0;
+    return result.rows.map((row) => row.connection_id);
   }
 
   async listActive({ sessionId }) {
@@ -247,11 +248,11 @@ export class InMemoryPresenceRepository {
     validateUuid(gatewayId, "gatewayId");
     validateLeaseMs(leaseMs);
     const now = Date.now();
-    let refreshed = 0;
+    const refreshed = [];
     for (const lease of this.#leases.values()) {
       if (lease.gatewayId === gatewayId && lease.expiresAt > now) {
         lease.expiresAt = now + leaseMs;
-        refreshed += 1;
+        refreshed.push(lease.connectionId);
       }
     }
     return refreshed;
