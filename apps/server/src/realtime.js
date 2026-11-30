@@ -741,11 +741,22 @@ export function attachRealtime(server, {
     const connectionId = randomUUID();
     let leaseCreated = false;
     try {
-      await presenceRepository.joinPresence({
-        gatewayId, connectionId, sessionId: identity.sessionId,
-        participantId: participant.id, displayName: participant.displayName,
-        role: participant.role, leaseMs: presenceLeaseMs
-      });
+      try {
+        await presenceRepository.joinPresence({
+          gatewayId, connectionId, sessionId: identity.sessionId,
+          participantId: participant.id, displayName: participant.displayName,
+          role: participant.role, leaseMs: presenceLeaseMs,
+          maxConnectionsPerSession, maxTotalConnections
+        });
+      } catch (error) {
+        if (error?.code === "PRESENCE_CAPACITY_REACHED") {
+          socket.close(1013, error.scope === "session"
+            ? "Session connection limit reached."
+            : "Global connection limit reached.");
+          return;
+        }
+        throw error;
+      }
       leaseCreated = true;
       if (socket.readyState !== WebSocket.OPEN) {
         await presenceRepository.leavePresence({ gatewayId, connectionId });
