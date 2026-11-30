@@ -1128,3 +1128,46 @@ test("realtime startup releases a healthy document listener when presence listen
   await realtime.close();
   assert.equal(documentListenerReleased, true);
 });
+
+
+test("realtime startup preserves unhealthy document listener state after an immediate disconnect", { timeout: 10000 }, async () => {
+  const documentRepository = new InMemoryDocumentRepository();
+  documentRepository.subscribe = async (_listener, lifecycle) => {
+    lifecycle.onDisconnect(new Error("document listener disconnected during startup"));
+    return async () => {};
+  };
+  const env = await setup({ documentRepository });
+  try {
+    const host = await createSession(env.baseUrl);
+    const socket = connect(env.wsUrl, host.accessToken);
+    socket.on("error", () => {});
+    const status = new Promise((resolve) => {
+      socket.once("unexpected-response", (_request, response) => resolve(response.statusCode));
+    });
+    assert.equal(await status, 503);
+    socket.terminate();
+  } finally {
+    await env.close();
+  }
+});
+
+test("realtime startup preserves unhealthy presence listener state after an immediate disconnect", { timeout: 10000 }, async () => {
+  const presenceRepository = new InMemoryPresenceRepository();
+  presenceRepository.subscribe = async (_listener, lifecycle) => {
+    lifecycle.onDisconnect(new Error("presence listener disconnected during startup"));
+    return async () => {};
+  };
+  const env = await setup({ presenceRepository });
+  try {
+    const host = await createSession(env.baseUrl);
+    const socket = connect(env.wsUrl, host.accessToken);
+    socket.on("error", () => {});
+    const status = new Promise((resolve) => {
+      socket.once("unexpected-response", (_request, response) => resolve(response.statusCode));
+    });
+    assert.equal(await status, 503);
+    socket.terminate();
+  } finally {
+    await env.close();
+  }
+});
