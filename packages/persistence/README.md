@@ -35,3 +35,29 @@ Session creation, joining, role changes, and leaving use transactions. Operation
 - Apply migrations through a controlled deployment process.
 - Back up the database and test restoration.
 - This adapter is not yet wired into the default local server bootstrap; the next integration step will select it from deployment configuration.
+
+
+## Realtime presence leases
+
+Migration `004_presence_leases.sql` creates per-connection leases scoped by
+gateway, session, and participant. Each WebSocket connection receives its own
+UUID lease; this prevents a delayed close event from accidentally removing a
+newer connection for the same participant.
+
+`PostgresPresenceRepository` and `InMemoryPresenceRepository` implement:
+
+- `joinPresence({ gatewayId, connectionId, sessionId, participantId, displayName, role, leaseMs })`
+- `leavePresence({ gatewayId, connectionId })`
+- `heartbeat({ gatewayId, leaseMs })`
+- `listActive({ sessionId })`
+- `expireLeases()`
+- `removeGateway({ gatewayId })`
+
+The default lease duration is 90 seconds and is bounded between 10 seconds and
+10 minutes. A gateway should refresh its active leases every 30 seconds, expire
+abandoned leases periodically, and remove its own leases during graceful
+shutdown. The database foreign keys cascade lease cleanup when a session or
+participant is deleted. Join, leave, expiry, and gateway cleanup publish
+session/participant identifiers on `collaboration_presence_events` in the
+same transaction as the lease mutation; the next realtime integration step
+will consume these events and synchronize gateway-local room snapshots.

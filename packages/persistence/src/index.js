@@ -1,4 +1,5 @@
 export { InMemorySessionRepository } from "./in-memory-session-repository.js";
 export { PostgresSessionRepository } from "./postgres-session-repository.js";
 export { InMemoryDocumentRepository, PostgresDocumentRepository } from "./document-repository.js";
+export { InMemoryPresenceRepository, PostgresPresenceRepository } from "./presence-repository.js";
 export { runMigrations } from "./migrate.js";
