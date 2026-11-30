@@ -269,10 +269,7 @@ export class InMemoryPresenceRepository {
     const now = Date.now();
     const participants = new Map();
     for (const [key, lease] of this.#leases) {
-      if (lease.expiresAt <= now) {
-        this.#leases.delete(key);
-        continue;
-      }
+      if (lease.expiresAt <= now) continue;
       if (lease.sessionId !== sessionId) continue;
       const current = participants.get(lease.participantId);
       participants.set(lease.participantId, {
