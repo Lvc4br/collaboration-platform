@@ -90,14 +90,14 @@ export async function subscribePostgresNotifications(pool, {
       activeClient = client;
       activeHandlers = handlers;
       connectingClient = null;
-      reconnectAttempt = 0;
-      disconnectNotified = false;
       if (reconnecting) {
         await onReconnect();
         if (closed || activeClient !== client) {
           throw new Error("PostgreSQL LISTEN connection was lost during reconnect reconciliation.");
         }
       }
+      reconnectAttempt = 0;
+      disconnectNotified = false;
     } catch (error) {
       detach(client, handlers);
       if (activeClient === client) {
