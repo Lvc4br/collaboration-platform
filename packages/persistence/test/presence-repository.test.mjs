@@ -230,7 +230,7 @@ test("Postgres presence subscription validates events and reconnects its dedicat
   });
   clients[0].emit("notification", {
     channel: "collaboration_awareness_events",
-    payload: JSON.stringify({ sessionId, participantId, documentId: "src-main.ts", gatewayId: gatewayB })
+    payload: JSON.stringify({ sessionId, participantId, documentId: "src-main.ts", gatewayId: gatewayB, operation: "set" })
   });
   assert.deepEqual(events, [
     { sessionId, participantId },
