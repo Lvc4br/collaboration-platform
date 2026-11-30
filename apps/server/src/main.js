@@ -66,7 +66,9 @@ async function start() {
   }
 
   server = createCollaborationServer({ repository });
-  realtime = attachRealtime(server, { repository, documentRepository });
+  const allowedOrigins = (process.env.COLLABORATION_ALLOWED_ORIGINS ?? "")
+    .split(",").map((origin) => origin.trim()).filter(Boolean);
+  realtime = attachRealtime(server, { repository, documentRepository, allowedOrigins });
   const host = process.env.HOST ?? (process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1");
 
   await new Promise((resolve, reject) => {

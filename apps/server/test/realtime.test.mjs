@@ -14,10 +14,19 @@ async function setup({
   repository = new InMemorySessionRepository(),
   documentRepository = new InMemoryDocumentRepository(),
   eventRateLimits = {},
-  maxConnectionsPerSession
+  maxConnectionsPerSession,
+  maxTotalConnections,
+  allowedOrigins
 } = {}) {
   const server = createCollaborationServer({ repository });
-  const realtime = attachRealtime(server, { repository, documentRepository, eventRateLimits, ...(maxConnectionsPerSession === undefined ? {} : { maxConnectionsPerSession }) });
+  const realtime = attachRealtime(server, {
+    repository,
+    documentRepository,
+    eventRateLimits,
+    ...(maxConnectionsPerSession === undefined ? {} : { maxConnectionsPerSession }),
+    ...(maxTotalConnections === undefined ? {} : { maxTotalConnections }),
+    ...(allowedOrigins === undefined ? {} : { allowedOrigins })
+  });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
@@ -37,8 +46,10 @@ async function setup({
 }
 const realtimeClients = new Set();
 
-function connect(url, token) {
-  const socket = new WebSocket(url, { headers: { authorization: `Bearer ${token}` } });
+function connect(url, token, extraHeaders = {}) {
+  const socket = new WebSocket(url, {
+    headers: { authorization: `Bearer ${token}`, ...extraHeaders }
+  });
   realtimeClients.add(socket);
   socket.once("close", () => realtimeClients.delete(socket));
   return socket;
@@ -53,6 +64,28 @@ async function createSession(baseUrl) {
   assert.equal(response.status, 201);
   return response.json();
 }
+
+test("realtime rejects untrusted websocket origins and accepts configured origins", { timeout: 10000 }, async () => {
+  const env = await setup({ allowedOrigins: ["https://editor.example"] });
+  try {
+    const host = await createSession(env.baseUrl);
+    const rejected = connect(env.wsUrl, host.accessToken, { origin: "https://attacker.example" });
+    rejected.on("error", () => {});
+    const denied = new Promise((resolve) => {
+      rejected.once("unexpected-response", (_request, response) => resolve(response.statusCode));
+    });
+    assert.equal(await denied, 403);
+    rejected.terminate();
+
+    const trusted = connect(env.wsUrl, host.accessToken, { origin: "https://editor.example" });
+    const snapshot = nextMessage(trusted, "trusted-origin snapshot");
+    await once(trusted, "open");
+    assert.equal((await snapshot).type, "session.snapshot");
+    trusted.close();
+  } finally {
+    await env.close();
+  }
+});
 
 test("authenticated websocket receives snapshot and presence join is session scoped", { timeout: 15000 }, async () => {
   const env = await setup();
@@ -837,6 +870,26 @@ test("realtime enforces a configurable per-session concurrent connection limit",
     await once(first, "open");
     await firstSnapshot;
     const second = connect(env.wsUrl, host.accessToken);
+    second.on("error", () => {});
+    const closePromise = once(second, "close");
+    await once(second, "open");
+    const [code] = await closePromise;
+    assert.equal(code, 1013);
+    first.close();
+  } finally { await env.close(); }
+});
+
+
+test("realtime enforces a configurable gateway-wide connection limit", { timeout: 10000 }, async () => {
+  const env = await setup({ maxTotalConnections: 1 });
+  try {
+    const host = await createSession(env.baseUrl);
+    const first = connect(env.wsUrl, host.accessToken);
+    const firstSnapshot = nextMessage(first, "gateway limit snapshot");
+    await once(first, "open");
+    await firstSnapshot;
+    const otherSession = await createSession(env.baseUrl);
+    const second = connect(env.wsUrl, otherSession.accessToken);
     second.on("error", () => {});
     const closePromise = once(second, "close");
     await once(second, "open");
