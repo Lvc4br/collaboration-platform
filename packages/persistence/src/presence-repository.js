@@ -185,14 +185,14 @@ export class PostgresPresenceRepository {
       const stored = await client.query(
         `INSERT INTO collaboration_document_awareness_leases
           (gateway_id, connection_id, session_id, participant_id, document_id, state, updated_at)
-         SELECT $1, $2, $3, $4, $5, $6::jsonb, NOW()
+         SELECT $1, $2, $3, $4, $5, $6::jsonb, clock_timestamp()
          WHERE EXISTS (
            SELECT 1 FROM collaboration_presence_leases
            WHERE gateway_id = $1 AND connection_id = $2 AND session_id = $3
              AND participant_id = $4 AND lease_expires_at > NOW()
          )
          ON CONFLICT (gateway_id, connection_id, document_id)
-         DO UPDATE SET state = EXCLUDED.state, updated_at = NOW()
+         DO UPDATE SET state = EXCLUDED.state, updated_at = clock_timestamp()
          WHERE collaboration_document_awareness_leases.session_id = EXCLUDED.session_id
            AND collaboration_document_awareness_leases.participant_id = EXCLUDED.participant_id
          RETURNING connection_id`,
@@ -353,10 +353,15 @@ export class InMemoryPresenceRepository {
     if (!lease || lease.sessionId !== input.sessionId || lease.participantId !== input.participantId ||
         lease.expiresAt <= Date.now()) return false;
     const key = JSON.stringify([input.gatewayId, input.connectionId, input.documentId]);
+    const latestParticipantUpdate = Math.max(0, ...[...this.#awareness.values()]
+      .filter((item) => item.sessionId === input.sessionId && item.documentId === input.documentId &&
+        item.participantId === input.participantId)
+      .map((item) => item.updatedAt));
     this.#awareness.set(key, {
       gatewayId: input.gatewayId, connectionId: input.connectionId,
       sessionId: input.sessionId, participantId: input.participantId,
-      documentId: input.documentId, state: JSON.parse(stateJson), updatedAt: Date.now()
+      documentId: input.documentId, state: JSON.parse(stateJson),
+      updatedAt: Math.max(Date.now(), latestParticipantUpdate + 1)
     });
     this.#publishAwareness(lease, input.documentId);
     return true;
