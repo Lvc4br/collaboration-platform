@@ -104,6 +104,11 @@ npm run selfhost:backup-prune -- ./backups --days=30 --apply
 
 Schedule backup creation and pruning separately using a host scheduler (cron on Linux or Task Scheduler on Windows), with the backup job first and pruning only after successful backup checks. Keep an off-host encrypted copy; pruning is not a substitute for tested recovery. The pruner intentionally does not delete arbitrary dumps or CI roundtrip files.
 
+
+### Realtime connection guard
+
+The realtime gateway limits each session to 32 simultaneous WebSocket connections by default. When a session reaches this cap, additional connections are closed with a retryable overload code. The server integration can configure this limit (1–1000) through the gateway attachment options; the self-hosted runtime currently uses the default. This is an operational guard, not a substitute for firewalling, authentication, or distributed capacity controls.
+
 ## Container hardening included
 
 - Server runs as the unprivileged `node` user.
