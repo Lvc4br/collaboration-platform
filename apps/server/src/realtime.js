@@ -251,6 +251,9 @@ export function attachRealtime(server, {
     documents.clear();
     documentLoads.clear();
     knownPresenceBySession.clear();
+    void presenceRepository.removeGateway({ gatewayId }).catch(() => {
+      // Lease expiry is the fallback when storage is unavailable during recovery.
+    });
   }
 
   async function getDocument(sessionId, documentId, create = false) {
