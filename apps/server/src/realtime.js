@@ -110,7 +110,10 @@ export function attachRealtime(server, {
   if (!Number.isSafeInteger(maxConnectionsPerSession) || maxConnectionsPerSession < 1 || maxConnectionsPerSession > 1000) {
     throw new RangeError('maxConnectionsPerSession must be an integer between 1 and 1000.');
   }
-  if (!Number.isSafeInteger(maxTotalConnections) || maxTotalConnections < 1 || maxTotalConnections > 5000) {\n    throw new RangeError('maxTotalConnections must be an integer between 1 and 5000.');\n  }\n  if (!repository || typeof repository.getAccessIdentity !== "function") {
+  if (!Number.isSafeInteger(maxTotalConnections) || maxTotalConnections < 1 || maxTotalConnections > 5000) {
+    throw new RangeError('maxTotalConnections must be an integer between 1 and 5000.');
+  }
+  if (!repository || typeof repository.getAccessIdentity !== "function") {
     throw new TypeError("A session repository with getAccessIdentity is required.");
   }
   for (const method of ["ensureDocument", "getDocumentSnapshot", "appendUpdate", "getUpdates", "compactDocument", "storeSnapshot"]) {
