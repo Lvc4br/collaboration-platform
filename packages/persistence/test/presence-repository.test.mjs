@@ -175,6 +175,9 @@ test("Postgres presence repository writes lease changes and publishes transactio
     participantId, displayName: "Luca", role: "editor", connections: 2, state: "active"
   }]);
   assert.equal(await repository.expireLeases(), 2);
+  const expiryCall = calls.find((call) => call.sql.includes("WITH candidates AS"));
+  assert.deepEqual(expiryCall.values, [500]);
+  await assert.rejects(repository.expireLeases({ limit: 0 }), /between 1 and 5000/);
   assert.equal(await repository.removeGateway({ gatewayId: gatewayA }), 3);
   const awarenessInput = {
     ...lease(), documentId: "src-main.ts",
@@ -248,4 +251,24 @@ test("Postgres presence subscription validates events and reconnects its dedicat
   assert.ok(calls.includes("UNLISTEN collaboration_presence_events"));
   assert.ok(calls.includes("UNLISTEN collaboration_awareness_events"));
   assert.equal(calls.filter((item) => item === "RELEASE").length, 1);
+});
+
+
+test("in-memory presence expiry removes only the requested bounded batch", async () => {
+  const repository = new InMemoryPresenceRepository();
+  const originalNow = Date.now;
+  let now = 10_000;
+  Date.now = () => now;
+  try {
+    await repository.joinPresence(lease({ leaseMs: 10_000 }));
+    await repository.joinPresence(lease({ connectionId: connectionB, leaseMs: 10_000 }));
+    now += 11_000;
+    assert.equal(await repository.expireLeases({ limit: 1 }), 1);
+    assert.equal((await repository.listActive({ sessionId }))[0].connections, 1);
+    assert.equal(await repository.expireLeases({ limit: 1 }), 1);
+    assert.deepEqual(await repository.listActive({ sessionId }), []);
+    await assert.rejects(repository.expireLeases({ limit: 5_001 }), /between 1 and 5000/);
+  } finally {
+    Date.now = originalNow;
+  }
 });
