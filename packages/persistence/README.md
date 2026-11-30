@@ -39,8 +39,7 @@ Session creation, joining, role changes, and leaving use transactions. Operation
 
 ## Realtime presence leases
 
-Migration `004_presence_leases.sql` creates per-connection presence leases. Migration `005_presence_delete_notifications.sql` notifies gateways about cascaded presence removals. Migration `006_document_awareness_leases.sql` adds ephemeral per-connection document cursor/selection state and cascade notifications.
-gateway, session, and participant. Each WebSocket connection receives its own
+Migration `004_presence_leases.sql` creates per-connection presence leases scoped by gateway, session, and participant. Migration `005_presence_delete_notifications.sql` notifies gateways about cascaded presence removals. Migration `006_document_awareness_leases.sql` adds ephemeral per-connection document cursor/selection state and cascade notifications. Each WebSocket connection receives its own
 UUID lease; this prevents a delayed close event from accidentally removing a
 newer connection for the same participant.
 
@@ -59,8 +58,7 @@ of the TTL), expire abandoned leases periodically, and remove its own leases
 during graceful shutdown. The database foreign keys cascade lease cleanup when a session or
 participant is deleted. Join, leave, expiry, and gateway cleanup publish
 session/participant identifiers on `collaboration_presence_events` in the
-same transaction as the lease mutation; the next realtime integration step
-will consume these events and synchronize gateway-local room snapshots.
+same transaction as the lease mutation; the realtime gateway consumes these events to synchronize room snapshots across instances.
 
 
 Document awareness persistence is ephemeral and tied to a live presence lease:
