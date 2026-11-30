@@ -247,6 +247,7 @@ export function attachRealtime(server, {
 
   function closeRealtimeClientsForEventLoss() {
     for (const socket of wss.clients) socket.terminate();
+    rooms.clear();
     for (const entry of documents.values()) entry.shared.destroy();
     documents.clear();
     documentLoads.clear();
@@ -1029,6 +1030,7 @@ export function attachRealtime(server, {
         documents.clear();
         documentLoads.clear();
         knownPresenceBySession.clear();
+        rooms.clear();
         wss.close();
       })();
       return closePromise;
