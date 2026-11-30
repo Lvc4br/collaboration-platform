@@ -209,8 +209,8 @@ export class PostgresDocumentRepository {
   async subscribe(listener, options = {}) {
     if (typeof listener !== "function") throw new TypeError("A document event listener is required.");
     return subscribePostgresNotifications(this.pool, {
-      channels: ["collaboration_document_events"],
       ...options,
+      channels: ["collaboration_document_events"],
       listener: (_channel, event) => {
         if (typeof event?.sessionId !== "string" || typeof event?.documentId !== "string" ||
             !Number.isSafeInteger(event?.sequence) || event.sequence < 0) return;
