@@ -131,6 +131,7 @@ export function attachRealtime(server, {
     throw new RangeError("maxPendingUpgrades must be an integer between 1 and 1000.");
   }
   let pendingUpgrades = 0;
+  const pendingUpgradeSockets = new Set();
   if (!repository || typeof repository.getAccessIdentity !== "function") {
     throw new TypeError("A session repository with getAccessIdentity is required.");
   }
@@ -688,6 +689,11 @@ export function attachRealtime(server, {
   }
 
   server.on("upgrade", async (request, socket, head) => {
+    if (isClosing) {
+      socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
     let url;
     try { url = new URL(request.url ?? "/", "http://127.0.0.1"); }
     catch { socket.write("HTTP/1.1 400 Bad Request\r\n\r\n"); socket.destroy(); return; }
@@ -712,10 +718,12 @@ export function attachRealtime(server, {
       return;
     }
     pendingUpgrades += 1;
+    pendingUpgradeSockets.add(socket);
     try {
       const accessTokenHash = hashToken(token);
       const identity = await repository.getAccessIdentity(accessTokenHash);
       const session = identity ? await repository.getSession(identity.sessionId) : null;
+      if (isClosing || socket.destroyed) return;
       if (!identity || !session || session.status !== "active" ||
           !session.participants.some((item) => item.id === identity.participantId)) {
         socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
@@ -724,10 +732,13 @@ export function attachRealtime(server, {
       }
       wss.handleUpgrade(request, socket, head, (client) => handleConnection(client, identity, session, accessTokenHash));
     } catch {
-      socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
-      socket.destroy();
+      if (!socket.destroyed) {
+        socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
+        socket.destroy();
+      }
     } finally {
       pendingUpgrades -= 1;
+      pendingUpgradeSockets.delete(socket);
     }
   });
 
@@ -766,8 +777,11 @@ export function attachRealtime(server, {
 
   return {
     close() {
+      if (isClosing) return;
       isClosing = true;
       clearInterval(heartbeat);
+      for (const socket of pendingUpgradeSockets) socket.destroy();
+      pendingUpgradeSockets.clear();
       for (const entry of documents.values()) entry.shared.destroy();
       documents.clear();
       for (const socket of wss.clients) socket.terminate();
