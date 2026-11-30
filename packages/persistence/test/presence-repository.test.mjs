@@ -264,7 +264,8 @@ test("in-memory presence expiry removes only the requested bounded batch", async
     await repository.joinPresence(lease({ connectionId: connectionB, leaseMs: 10_000 }));
     now += 11_000;
     assert.equal(await repository.expireLeases({ limit: 1 }), 1);
-    assert.equal((await repository.listActive({ sessionId }))[0].connections, 1);
+    assert.deepEqual(await repository.listActive({ sessionId }), [],
+      "expired leases are excluded from active snapshots even while awaiting the next cleanup batch");
     assert.equal(await repository.expireLeases({ limit: 1 }), 1);
     assert.deepEqual(await repository.listActive({ sessionId }), []);
     await assert.rejects(repository.expireLeases({ limit: 5_001 }), /between 1 and 5000/);
