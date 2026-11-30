@@ -49,7 +49,7 @@ test("in-memory presence heartbeat refreshes only unexpired leases and expiry re
     await repository.joinPresence(lease({ leaseMs: 10_000 }));
     await repository.joinPresence(lease({ connectionId: connectionB, leaseMs: 10_000 }));
     await repository.setAwareness({
-      ...lease({ connectionId: connectionB }), documentId: "src/main.ts",
+      ...lease({ connectionId: connectionB }), documentId: "src-main.ts",
       state: { cursor: { line: 2, character: 1 } }
     });
     assert.deepEqual(await repository.heartbeat({ gatewayId: gatewayA, connectionIds: [connectionA], leaseMs: 20_000 }), [connectionA]);
@@ -59,7 +59,7 @@ test("in-memory presence heartbeat refreshes only unexpired leases and expiry re
     assert.deepEqual(await repository.heartbeat({ gatewayId: gatewayA, connectionIds: [connectionA], leaseMs: 20_000 }), []);
     assert.equal(await repository.expireLeases(), 2);
     assert.deepEqual(await repository.listActive({ sessionId }), []);
-    assert.deepEqual(await repository.listAwareness({ sessionId, documentId: "src/main.ts" }), []);
+    assert.deepEqual(await repository.listAwareness({ sessionId, documentId: "src-main.ts" }), []);
   } finally {
     Date.now = originalNow;
   }
@@ -73,30 +73,30 @@ test("in-memory document awareness is shared across gateways and falls back to a
   await repository.joinPresence(lease({ gatewayId: gatewayB, connectionId: connectionB }));
 
   const awarenessA = {
-    ...lease(), documentId: "src/main.ts",
+    ...lease(), documentId: "src-main.ts",
     state: { cursor: { line: 1, character: 2 } }
   };
   const awarenessB = {
     ...lease({ gatewayId: gatewayB, connectionId: connectionB }),
-    documentId: "src/main.ts",
+    documentId: "src-main.ts",
     state: { cursor: { line: 8, character: 4 } }
   };
   assert.equal(await repository.setAwareness(awarenessA), true);
   assert.equal(await repository.setAwareness(awarenessB), true);
-  assert.deepEqual((await repository.listAwareness({ sessionId, documentId: "src/main.ts" })).map((item) => item.state), [
+  assert.deepEqual((await repository.listAwareness({ sessionId, documentId: "src-main.ts" })).map((item) => item.state), [
     awarenessB.state
   ]);
 
   assert.equal(await repository.removeAwareness({
-    gatewayId: gatewayB, connectionId: connectionB, documentId: "src/main.ts"
+    gatewayId: gatewayB, connectionId: connectionB, documentId: "src-main.ts"
   }), true);
-  assert.deepEqual((await repository.listAwareness({ sessionId, documentId: "src/main.ts" })).map((item) => item.state), [
+  assert.deepEqual((await repository.listAwareness({ sessionId, documentId: "src-main.ts" })).map((item) => item.state), [
     awarenessA.state
   ]);
 
   await repository.leavePresence({ gatewayId: gatewayA, connectionId: connectionA });
-  assert.deepEqual(await repository.listAwareness({ sessionId, documentId: "src/main.ts" }), []);
-  assert.ok(events.some((event) => event.type === "awareness" && event.documentId === "src/main.ts"));
+  assert.deepEqual(await repository.listAwareness({ sessionId, documentId: "src-main.ts" }), []);
+  assert.ok(events.some((event) => event.type === "awareness" && event.documentId === "src-main.ts"));
   await unsubscribe();
 });
 
@@ -107,7 +107,7 @@ test("in-memory document awareness validates and bounds state payloads", async (
     ...lease(), documentId: "bad document", state: {}
   }), /safe identifier/);
   await assert.rejects(repository.setAwareness({
-    ...lease(), documentId: "src/main.ts", state: { value: "x".repeat(5000) }
+    ...lease(), documentId: "src-main.ts", state: { value: "x".repeat(5000) }
   }), /4096-byte limit/);
 });
 
@@ -177,14 +177,14 @@ test("Postgres presence repository writes lease changes and publishes transactio
   assert.equal(await repository.expireLeases(), 2);
   assert.equal(await repository.removeGateway({ gatewayId: gatewayA }), 3);
   const awarenessInput = {
-    ...lease(), documentId: "src/main.ts",
+    ...lease(), documentId: "src-main.ts",
     state: { cursor: { line: 3, character: 7 } }
   };
   assert.equal(await repository.setAwareness(awarenessInput), true);
   assert.equal(await repository.removeAwareness({
-    gatewayId: gatewayA, connectionId: connectionA, documentId: "src/main.ts"
+    gatewayId: gatewayA, connectionId: connectionA, documentId: "src-main.ts"
   }), true);
-  assert.deepEqual(await repository.listAwareness({ sessionId, documentId: "src/main.ts" }), [{
+  assert.deepEqual(await repository.listAwareness({ sessionId, documentId: "src-main.ts" }), [{
     participantId, state: awarenessInput.state, updatedAt: new Date("2026-11-29T00:00:00.000Z")
   }]);
 
@@ -230,11 +230,11 @@ test("Postgres presence subscription validates events and reconnects its dedicat
   });
   clients[0].emit("notification", {
     channel: "collaboration_awareness_events",
-    payload: JSON.stringify({ sessionId, participantId, documentId: "src/main.ts", gatewayId: gatewayB })
+    payload: JSON.stringify({ sessionId, participantId, documentId: "src-main.ts", gatewayId: gatewayB, operation: "set" })
   });
   assert.deepEqual(events, [
     { sessionId, participantId },
-    { type: "awareness", sessionId, participantId, documentId: "src/main.ts", gatewayId: gatewayB }
+    { type: "awareness", sessionId, participantId, documentId: "src-main.ts", gatewayId: gatewayB }
   ]);
 
   clients[0].emit("error", new Error("listener lost"));
