@@ -908,7 +908,9 @@ export function attachRealtime(server, {
       }
       const socketsWithPresence = [...wss.clients].filter((socket) => socket.presenceConnectionId);
       const renewedConnections = new Set(await presenceRepository.heartbeat({
-        gatewayId, leaseMs: presenceLeaseMs
+        gatewayId,
+        connectionIds: socketsWithPresence.map((socket) => socket.presenceConnectionId),
+        leaseMs: presenceLeaseMs
       }));
       for (const socket of socketsWithPresence) {
         if (!renewedConnections.has(socket.presenceConnectionId)) socket.terminate();
