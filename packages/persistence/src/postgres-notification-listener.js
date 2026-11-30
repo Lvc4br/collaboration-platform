@@ -92,7 +92,12 @@ export async function subscribePostgresNotifications(pool, {
       connectingClient = null;
       reconnectAttempt = 0;
       disconnectNotified = false;
-      if (reconnecting) notify(onReconnect);
+      if (reconnecting) {
+        await onReconnect();
+        if (closed || activeClient !== client) {
+          throw new Error("PostgreSQL LISTEN connection was lost during reconnect reconciliation.");
+        }
+      }
     } catch (error) {
       detach(client, handlers);
       if (activeClient === client) {
@@ -101,6 +106,10 @@ export async function subscribePostgresNotifications(pool, {
       }
       if (connectingClient === client) connectingClient = null;
       if (!connectionLost) client.release(error);
+      if (reconnecting && !closed) {
+        disconnectNotified = true;
+        notify(onDisconnect, error);
+      }
       throw error;
     }
   };
