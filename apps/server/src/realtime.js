@@ -700,19 +700,38 @@ export function attachRealtime(server, {
     }
 
     if (type === "document.awareness") {
-      entry.awareness.set(participant.id, payload.state);
-      broadcastDocument(entry, createEnvelope({
-        type: "document.awareness",
-        sessionId: socket.sessionId,
-        senderId: participant.id,
-        payload
-      }), socket);
+      await enqueueAwareness(entry, async () => {
+        const stored = await presenceRepository.setAwareness({
+          gatewayId,
+          connectionId: socket.presenceConnectionId,
+          sessionId: socket.sessionId,
+          participantId: participant.id,
+          documentId,
+          state: payload.state
+        });
+        if (!stored) {
+          socket.close(1008, "The realtime presence lease is no longer active.");
+          return;
+        }
+        entry.awareness.set(participant.id, payload.state);
+        broadcastDocument(entry, createEnvelope({
+          type: "document.awareness",
+          sessionId: socket.sessionId,
+          senderId: participant.id,
+          payload
+        }), socket);
+      });
       return;
     }
 
     if (type === "document.close") {
       entry.subscribers.delete(socket);
-      removeDocumentAwareness(entry, socket.sessionId, documentId, participant.id);
+      await enqueueAwareness(entry, async () => {
+        await presenceRepository.removeAwareness({
+          gatewayId, connectionId: socket.presenceConnectionId, documentId
+        });
+        await refreshDocumentAwareness(entry, socket.sessionId, documentId, participant.id);
+      });
       socket.transferAssembler.abortDocument(documentId);
       socket.documentIds.delete(documentId);
     }
