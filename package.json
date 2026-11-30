@@ -19,6 +19,7 @@
     "lint:extension": "npm run lint --workspace collaboration-platform-vscode",
     "selfhost:init": "node scripts/init-selfhost-secrets.mjs",
     "selfhost:backup": "node scripts/selfhost-backup.mjs",
-    "selfhost:restore": "node scripts/selfhost-restore.mjs"
+    "selfhost:restore": "node scripts/selfhost-restore.mjs",
+    "selfhost:backup-prune": "node scripts/selfhost-backup-prune.mjs"
   }
 }
