@@ -164,18 +164,6 @@ export class PostgresPresenceRepository {
     });
   }
 
-  async setPresenceState(input) {
-    const stateJson = validatePresenceState(input);
-    const lease = this.#leases.get(JSON.stringify([input.gatewayId, input.connectionId]));
-    if (!lease || lease.sessionId !== input.sessionId || lease.participantId !== input.participantId ||
-        lease.expiresAt <= Date.now()) return false;
-    const latestParticipantUpdate = this.#latestPresenceUpdate(input.sessionId, input.participantId);
-    lease.presenceState = JSON.parse(stateJson);
-    lease.presenceStateUpdatedAt = Math.max(Date.now(), latestParticipantUpdate + 1);
-    this.#publish({ sessionId: input.sessionId, participantId: input.participantId });
-    return true;
-  }
-
   async leavePresence({ gatewayId, connectionId }) {
     validateUuid(gatewayId, "gatewayId");
     validateUuid(connectionId, "connectionId");
@@ -430,6 +418,18 @@ export class InMemoryPresenceRepository {
     });
     this.#publish({ sessionId: input.sessionId, participantId: input.participantId });
     return { joined: true, connectionId: input.connectionId };
+  }
+
+  async setPresenceState(input) {
+    const stateJson = validatePresenceState(input);
+    const lease = this.#leases.get(JSON.stringify([input.gatewayId, input.connectionId]));
+    if (!lease || lease.sessionId !== input.sessionId || lease.participantId !== input.participantId ||
+        lease.expiresAt <= Date.now()) return false;
+    const latestParticipantUpdate = this.#latestPresenceUpdate(input.sessionId, input.participantId);
+    lease.presenceState = JSON.parse(stateJson);
+    lease.presenceStateUpdatedAt = Math.max(Date.now(), latestParticipantUpdate + 1);
+    this.#publish({ sessionId: input.sessionId, participantId: input.participantId });
+    return true;
   }
 
   async leavePresence({ gatewayId, connectionId }) {
