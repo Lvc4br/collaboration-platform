@@ -129,8 +129,10 @@ export class PostgresPresenceRepository {
     return this.#transaction(async (client) => {
       await client.query(
         `INSERT INTO collaboration_presence_leases
-          (gateway_id, connection_id, session_id, participant_id, display_name, role, lease_expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, NOW() + ($7 * INTERVAL '1 millisecond'))`,
+          (gateway_id, connection_id, session_id, participant_id, display_name, role,
+           lease_expires_at, presence_state, presence_state_updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6,
+           NOW() + ($7 * INTERVAL '1 millisecond'), '{"state":"active"}'::jsonb, clock_timestamp())`,
         [input.gatewayId, input.connectionId, input.sessionId, input.participantId,
           input.displayName.trim(), input.role, leaseMs]
       );
