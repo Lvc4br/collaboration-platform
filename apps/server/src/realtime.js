@@ -234,10 +234,44 @@ export function attachRealtime(server, {
     applyPresenceSnapshot(sessionId, online);
   }
 
+  async function syncDocumentAwareness(sessionId, documentId) {
+    const entry = documents.get(documentKey(sessionId, documentId));
+    if (!entry) return;
+    const online = await presenceRepository.listAwareness({ sessionId, documentId });
+    const active = new Map(online.map((item) => [item.participantId, item.state]));
+
+    for (const [participantId] of entry.awareness) {
+      if (active.has(participantId)) continue;
+      entry.awareness.delete(participantId);
+      broadcastDocument(entry, createEnvelope({
+        type: "document.awareness.remove",
+        sessionId,
+        senderId: "server",
+        payload: { documentId, participantId }
+      }));
+    }
+
+    for (const item of online) {
+      const previous = entry.awareness.get(item.participantId);
+      if (previous && JSON.stringify(previous) === JSON.stringify(item.state)) continue;
+      entry.awareness.set(item.participantId, item.state);
+      broadcastDocument(entry, createEnvelope({
+        type: "document.awareness",
+        sessionId,
+        senderId: item.participantId,
+        payload: { documentId, state: item.state }
+      }));
+    }
+  }
+
   async function handlePresenceEvent(event) {
     if (isClosing || !presenceEventsHealthy) return;
     try {
-      await syncPresence(event.sessionId);
+      if (event.type === "awareness") {
+        await syncDocumentAwareness(event.sessionId, event.documentId);
+      } else {
+        await syncPresence(event.sessionId);
+      }
     } catch {
       // A failed authoritative read means the gateway cannot safely publish
       // participant state; force clients to reconnect and rebuild snapshots.
@@ -372,17 +406,10 @@ export function attachRealtime(server, {
     await entry.writeQueue;
   }
 
-  function removeDocumentAwareness(entry, sessionId, documentId, participantId) {
-    const stillSubscribed = [...entry.subscribers].some(
-      (peer) => peer.participantId === participantId && peer.readyState === WebSocket.OPEN
-    );
-    if (stillSubscribed || !entry.awareness.delete(participantId)) return;
-    broadcastDocument(entry, createEnvelope({
-      type: "document.awareness.remove",
-      sessionId,
-      senderId: "server",
-      payload: { documentId, participantId }
-    }));
+  async function removeDocumentAwareness(entry, sessionId, documentId, connectionId) {
+    if (!connectionId) return;
+    await presenceRepository.removeAwareness({ gatewayId, connectionId, documentId });
+    await syncDocumentAwareness(sessionId, documentId);
   }
 
   function closeSocketDocuments(socket) {
@@ -391,7 +418,8 @@ export function attachRealtime(server, {
       const entry = documents.get(documentKey(socket.sessionId, documentId));
       if (!entry) continue;
       entry.subscribers.delete(socket);
-      removeDocumentAwareness(entry, socket.sessionId, documentId, socket.participantId);
+      void removeDocumentAwareness(entry, socket.sessionId, documentId, socket.presenceConnectionId)
+        .catch(() => closeRealtimeClientsForEventLoss());
     }
     socket.documentIds?.clear();
   }
@@ -449,6 +477,8 @@ export function attachRealtime(server, {
       }
       entry.subscribers.add(socket);
       socket.documentIds.add(documentId);
+      await syncDocumentAwareness(socket.sessionId, documentId);
+      if (socket.readyState !== WebSocket.OPEN) return;
       const state = entry.shared.encodeState();
       const vector = entry.shared.encodeStateVector();
       if (vector.byteLength > 64 * 1024 || state.byteLength > 16 * 1024 * 1024) {
@@ -658,6 +688,19 @@ export function attachRealtime(server, {
     }
 
     if (type === "document.awareness") {
+      const stored = await presenceRepository.setAwareness({
+        gatewayId,
+        connectionId: socket.presenceConnectionId,
+        sessionId: socket.sessionId,
+        participantId: participant.id,
+        documentId,
+        state: payload.state
+      });
+      if (!stored) {
+        sendProtocolError(socket, socket.sessionId, "PRESENCE_EXPIRED", "Realtime presence expired; reconnect before publishing awareness.");
+        socket.close(1008, "Realtime presence lease expired.");
+        return;
+      }
       entry.awareness.set(participant.id, payload.state);
       broadcastDocument(entry, createEnvelope({
         type: "document.awareness",
@@ -670,7 +713,7 @@ export function attachRealtime(server, {
 
     if (type === "document.close") {
       entry.subscribers.delete(socket);
-      removeDocumentAwareness(entry, socket.sessionId, documentId, participant.id);
+      await removeDocumentAwareness(entry, socket.sessionId, documentId, socket.presenceConnectionId);
       socket.transferAssembler.abortDocument(documentId);
       socket.documentIds.delete(documentId);
     }
