@@ -396,9 +396,12 @@ export function attachRealtime(server, {
           }));
         }
       }
-    }).catch(() => {
-      // A replica that cannot apply a committed event must not continue serving
-      // potentially divergent state. Clients reconnect and reload from storage.
+    }).catch((error) => {
+      // Keep the failure reason in server logs without exposing storage details
+      // to clients. A replica that cannot apply a committed event must stop
+      // serving potentially divergent state.
+      process.stderr.write("Realtime document fan-out failed: " +
+        (error instanceof Error ? error.message : "unknown error") + String.fromCharCode(10));
       for (const peer of entry.subscribers) {
         if (peer.readyState === WebSocket.OPEN) peer.close(1011, "Document replica synchronization failed.");
       }
