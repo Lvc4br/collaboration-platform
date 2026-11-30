@@ -40,6 +40,7 @@ services:
       PORT: 4317
       DATABASE_POOL_MAX: 10
       DATABASE_URL_FILE: /run/secrets/database_url
+      COLLABORATION_ALLOWED_ORIGINS: ${COLLABORATION_ALLOWED_ORIGINS:-}
       NPM_CONFIG_CACHE: /tmp/npm-cache
     secrets:
       - database_url
