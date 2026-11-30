@@ -206,10 +206,22 @@ export function attachRealtime(server, {
     }
     const active = new Map(online.map((item) => [item.participantId, item]));
     for (const [participantId, participant] of active) {
-      if (!known.has(participantId)) {
+      const previous = known.get(participantId);
+      if (!previous) {
         broadcast(sessionId, createEnvelope({
           type: "session.join", sessionId, senderId: participantId,
           payload: { participantId, displayName: participant.displayName }
+        }), except);
+      } else if (
+        previous.state !== participant.state ||
+        JSON.stringify(previous.cursor ?? null) !== JSON.stringify(participant.cursor ?? null)
+      ) {
+        broadcast(sessionId, createEnvelope({
+          type: "presence.update", sessionId, senderId: participantId,
+          payload: {
+            state: participant.state,
+            ...(participant.cursor ? { cursor: participant.cursor } : {})
+          }
         }), except);
       }
       known.set(participantId, participant);
@@ -855,10 +867,16 @@ export function attachRealtime(server, {
         }
 
         if (message.type === "presence.update") {
-          broadcast(identity.sessionId, createEnvelope({
-            type: "presence.update", sessionId: identity.sessionId, senderId: currentParticipant.id,
-            payload: message.payload
-          }), socket);
+          const stored = await presenceRepository.setPresenceState({
+            gatewayId,
+            connectionId: socket.presenceConnectionId,
+            sessionId: identity.sessionId,
+            participantId: currentParticipant.id,
+            state: message.payload
+          });
+          if (!stored) {
+            socket.close(1008, "Realtime presence lease expired.");
+          }
           return;
         }
         if (message.type.startsWith("document.")) {
