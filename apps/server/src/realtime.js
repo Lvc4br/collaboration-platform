@@ -546,7 +546,7 @@ export function attachRealtime(server, {
       return;
     }
 
-    let room = rooms.get(identity.sessionId);
+    if (wss.clients.size > maxTotalConnections) {\n      socket.close(1013, 'Realtime gateway connection limit reached.');\n      return;\n    }\n    let room = rooms.get(identity.sessionId);
     if (room && room.size >= maxConnectionsPerSession) {
       socket.close(1013, 'Session connection limit reached.');
       return;
