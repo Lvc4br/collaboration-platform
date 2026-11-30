@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { createCollaborationServer } from "../src/index.js";
 import { attachRealtime } from "../src/realtime.js";
+import { createEnvelope } from "../../../packages/protocol/src/index.js";
 import {
   PostgresDocumentRepository,
   PostgresPresenceRepository,
@@ -14,6 +15,36 @@ import {
 } from "../../../packages/persistence/src/index.js";
 
 const databaseUrl = process.env.COLLABORATION_TEST_DATABASE_URL;
+
+
+function nextSocketMessage(socket, type, timeoutMs = 5_000) {
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      clearTimeout(timer);
+      socket.off("message", onMessage);
+      socket.off("error", onError);
+      socket.off("close", onClose);
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error(`Timed out waiting for PostgreSQL realtime message: ${type}.`));
+    }, timeoutMs);
+    const onMessage = (data) => {
+      const message = JSON.parse(data.toString());
+      if (message.type !== type) return;
+      cleanup();
+      resolve(message);
+    };
+    const onError = (error) => { cleanup(); reject(error); };
+    const onClose = (code, reason) => {
+      cleanup();
+      reject(new Error(`WebSocket closed before ${type} (code ${code}): ${reason.toString()}`));
+    };
+    socket.on("message", onMessage);
+    socket.once("error", onError);
+    socket.once("close", onClose);
+  });
+}
 
 test("PostgreSQL migrations and document journal preserve durable session-scoped updates", {
   skip: !databaseUrl,
@@ -341,6 +372,41 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       const joinEvent = await ownerJoinPromise;
       assert.equal(joinEvent.type, "session.join");
       assert.equal(joinEvent.payload.participantId, guest.participantId);
+
+      const ownerDocumentSync = nextSocketMessage(ownerSocket, "document.sync.response");
+      ownerSocket.send(JSON.stringify(createEnvelope({
+        type: "document.open", sessionId: host.sessionId, senderId: host.participantId,
+        payload: { documentId: "cross-gateway-awareness.ts" }
+      })));
+      assert.equal((await ownerDocumentSync).type, "document.sync.response");
+
+      const guestDocumentSync = nextSocketMessage(guestSocket, "document.sync.response");
+      guestSocket.send(JSON.stringify(createEnvelope({
+        type: "document.open", sessionId: host.sessionId, senderId: guest.participantId,
+        payload: { documentId: "cross-gateway-awareness.ts" }
+      })));
+      assert.equal((await guestDocumentSync).type, "document.sync.response");
+
+      const awarenessState = {
+        cursor: { line: 6, character: 12 },
+        selection: { anchorLine: 5, anchorCharacter: 2, activeLine: 6, activeCharacter: 12 }
+      };
+      const remoteAwareness = nextSocketMessage(guestSocket, "document.awareness");
+      ownerSocket.send(JSON.stringify(createEnvelope({
+        type: "document.awareness", sessionId: host.sessionId, senderId: host.participantId,
+        payload: { documentId: "cross-gateway-awareness.ts", state: awarenessState }
+      })));
+      const awarenessMessage = await remoteAwareness;
+      assert.equal(awarenessMessage.senderId, host.participantId);
+      assert.deepEqual(awarenessMessage.payload.state, awarenessState);
+
+      const awarenessRemoval = nextSocketMessage(guestSocket, "document.awareness.remove");
+      ownerSocket.send(JSON.stringify(createEnvelope({
+        type: "document.close", sessionId: host.sessionId, senderId: host.participantId,
+        payload: { documentId: "cross-gateway-awareness.ts" }
+      })));
+      const removedAwareness = await awarenessRemoval;
+      assert.equal(removedAwareness.payload.participantId, host.participantId);
 
       const ownerLeavePromise = new Promise((resolve, reject) => {
         ownerSocket.once("message", (data) => resolve(JSON.parse(data.toString())));
