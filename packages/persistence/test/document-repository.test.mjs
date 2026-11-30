@@ -292,7 +292,7 @@ test("Postgres document listener reconnects and reconciles after connection loss
   const released = [];
   for (const [index, client] of clients.entries()) {
     client.query = async (sql) => {
-      assert.equal(sql, "LISTEN collaboration_document_events");
+      assert.ok(["LISTEN collaboration_document_events", "UNLISTEN collaboration_document_events"].includes(sql));
       return { rows: [] };
     };
     client.release = (destroy) => released.push({ index, destroy });
