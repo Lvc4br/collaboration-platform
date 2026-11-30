@@ -5,6 +5,7 @@ ALTER TABLE collaboration_presence_leases
 ALTER TABLE collaboration_presence_leases
   ADD CONSTRAINT collaboration_presence_state_valid CHECK (
     jsonb_typeof(presence_state) = 'object'
+    AND presence_state ? 'state'
     AND presence_state->>'state' IN ('active', 'idle', 'focused')
     AND (
       presence_state->'cursor' IS NULL
