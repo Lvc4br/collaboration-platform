@@ -503,15 +503,24 @@ export function attachRealtime(server, {
           payload: { documentId, stateVectorBase64: encode(vector), updateBase64: encode(state) }
         }));
       }
-      for (const [participantId, state] of entry.awareness) {
-        if (participantId === socket.participantId) continue;
-        safeSend(socket, createEnvelope({
-          type: "document.awareness",
-          sessionId: socket.sessionId,
-          senderId: participantId,
-          payload: { documentId, state }
-        }));
-      }
+      await enqueueAwareness(entry, async () => {
+        const activeAwareness = await presenceRepository.listAwareness({
+          sessionId: socket.sessionId, documentId
+        });
+        entry.awareness.clear();
+        for (const item of activeAwareness) {
+          entry.awareness.set(item.participantId, item.state);
+        }
+        for (const [participantId, state] of entry.awareness) {
+          if (participantId === socket.participantId) continue;
+          safeSend(socket, createEnvelope({
+            type: "document.awareness",
+            sessionId: socket.sessionId,
+            senderId: participantId,
+            payload: { documentId, state }
+          }));
+        }
+      });
       return;
     }
 
