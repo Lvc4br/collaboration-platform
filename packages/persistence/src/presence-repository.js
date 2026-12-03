@@ -543,12 +543,14 @@ export class InMemoryPresenceRepository {
     const lease = this.#leases.get(key);
     if (!lease || lease.sessionId !== input.sessionId || lease.participantId !== input.participantId ||
         lease.expiresAt <= Date.now()) return false;
-    const previous = this.#activity.get(key);
+    const latestParticipantUpdate = Math.max(0, ...[...this.#activity.values()]
+      .filter((item) => item.sessionId === input.sessionId && item.participantId === input.participantId)
+      .map((item) => item.updatedAt));
     this.#activity.set(key, {
       gatewayId: input.gatewayId, connectionId: input.connectionId,
       sessionId: input.sessionId, participantId: input.participantId,
       state: input.state, cursor: cursorJson ? JSON.parse(cursorJson) : null,
-      updatedAt: Math.max(Date.now(), (previous?.updatedAt ?? 0) + 1)
+      updatedAt: Math.max(Date.now(), latestParticipantUpdate + 1)
     });
     this.#publish({ sessionId: input.sessionId, participantId: input.participantId });
     return true;
@@ -593,7 +595,6 @@ export class InMemoryPresenceRepository {
       if (expired >= limit) break;
       if (lease.expiresAt <= now) {
         this.#removeActivityForConnection(lease.gatewayId, lease.connectionId);
-        this.#removeActivityForConnection(lease.gatewayId, lease.connectionId);
         this.#removeAwarenessForConnection(lease.gatewayId, lease.connectionId);
         this.#leases.delete(key);
         changed.set(JSON.stringify([lease.sessionId, lease.participantId]), lease);
@@ -610,6 +611,7 @@ export class InMemoryPresenceRepository {
     const changed = new Map();
     for (const [key, lease] of this.#leases) {
       if (lease.gatewayId === gatewayId) {
+        this.#removeActivityForConnection(lease.gatewayId, lease.connectionId);
         this.#removeAwarenessForConnection(lease.gatewayId, lease.connectionId);
         this.#leases.delete(key);
         changed.set(JSON.stringify([lease.sessionId, lease.participantId]), lease);
