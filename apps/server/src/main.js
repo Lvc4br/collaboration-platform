@@ -90,7 +90,10 @@ async function start() {
     presenceRepository = new InMemoryPresenceRepository();
   }
 
-  server = createCollaborationServer({ repository });
+  server = createCollaborationServer({
+    repository,
+    onParticipantRoleChanged: (event) => presenceRepository.notifyParticipantRoleChange(event)
+  });
   const allowedOrigins = (process.env.COLLABORATION_ALLOWED_ORIGINS ?? "")
     .split(",").map((origin) => origin.trim()).filter(Boolean);
   realtime = attachRealtime(server, {
