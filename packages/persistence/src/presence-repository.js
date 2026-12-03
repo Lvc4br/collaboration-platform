@@ -247,7 +247,7 @@ export class PostgresPresenceRepository {
     validateRateLimitInput({ sessionId, participantId, eventType, limit });
     const result = await this.pool.query(
       `WITH current_window AS (
-         SELECT date_trunc('minute', clock_timestamp()) AS window_started_at
+         SELECT date_trunc('minute', clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS window_started_at
        )
        INSERT INTO collaboration_realtime_rate_limit_buckets
          (session_id, participant_id, event_type, window_started_at, hit_count, expires_at)
