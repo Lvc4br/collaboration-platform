@@ -170,6 +170,7 @@ export function attachRealtime(server, {
   });
   const rooms = new Map();
   const knownPresenceBySession = new Map();
+  const presenceSyncQueues = new Map();
   const pendingSessionConnections = new Map();
   const documents = new Map();
   const documentLoads = new Map();
@@ -206,10 +207,25 @@ export function attachRealtime(server, {
     }
     const active = new Map(online.map((item) => [item.participantId, item]));
     for (const [participantId, participant] of active) {
-      if (!known.has(participantId)) {
+      const previous = known.get(participantId);
+      if (!previous) {
         broadcast(sessionId, createEnvelope({
           type: "session.join", sessionId, senderId: participantId,
           payload: { participantId, displayName: participant.displayName }
+        }), except);
+      }
+      const activityChanged = previous &&
+        (previous.state !== participant.state ||
+          JSON.stringify(previous.cursor ?? null) !== JSON.stringify(participant.cursor ?? null));
+      const hasInitialActivity = !previous &&
+        (participant.state !== "active" || participant.cursor !== undefined);
+      if (activityChanged || hasInitialActivity) {
+        broadcast(sessionId, createEnvelope({
+          type: "presence.update", sessionId, senderId: participantId,
+          payload: {
+            state: participant.state,
+            ...(participant.cursor ? { cursor: participant.cursor } : {})
+          }
         }), except);
       }
       known.set(participantId, participant);
@@ -225,13 +241,24 @@ export function attachRealtime(server, {
   }
 
   async function syncPresence(sessionId) {
-    const room = rooms.get(sessionId);
-    if (!room || room.size === 0) {
-      knownPresenceBySession.delete(sessionId);
-      return;
+    const previous = presenceSyncQueues.get(sessionId) ?? Promise.resolve();
+    const operation = previous.then(async () => {
+      const room = rooms.get(sessionId);
+      if (!room || room.size === 0) {
+        knownPresenceBySession.delete(sessionId);
+        return;
+      }
+      const online = await presenceRepository.listActive({ sessionId });
+      if (isClosing || rooms.get(sessionId) !== room) return;
+      applyPresenceSnapshot(sessionId, online);
+    });
+    const settled = operation.catch(() => {});
+    presenceSyncQueues.set(sessionId, settled);
+    try {
+      await operation;
+    } finally {
+      if (presenceSyncQueues.get(sessionId) === settled) presenceSyncQueues.delete(sessionId);
     }
-    const online = await presenceRepository.listActive({ sessionId });
-    applyPresenceSnapshot(sessionId, online);
   }
 
   async function syncDocumentAwareness(sessionId, documentId) {
@@ -294,6 +321,7 @@ export function attachRealtime(server, {
     documents.clear();
     documentLoads.clear();
     knownPresenceBySession.clear();
+    presenceSyncQueues.clear();
     void presenceRepository.removeGateway({ gatewayId }).catch(() => {
       // Lease expiry is the fallback when storage is unavailable during recovery.
     });
@@ -863,10 +891,21 @@ export function attachRealtime(server, {
         }
 
         if (message.type === "presence.update") {
-          broadcast(identity.sessionId, createEnvelope({
-            type: "presence.update", sessionId: identity.sessionId, senderId: currentParticipant.id,
-            payload: message.payload
-          }), socket);
+          const stored = await presenceRepository.setActivity({
+            gatewayId,
+            connectionId: socket.presenceConnectionId,
+            sessionId: identity.sessionId,
+            participantId: currentParticipant.id,
+            state: message.payload.state,
+            cursor: message.payload.cursor
+          });
+          if (!stored) {
+            sendProtocolError(socket, identity.sessionId, "PRESENCE_EXPIRED",
+              "Realtime presence expired; reconnect before publishing activity.");
+            socket.close(1008, "Realtime presence lease expired.");
+            return;
+          }
+          await syncPresence(identity.sessionId);
           return;
         }
         if (message.type.startsWith("document.")) {
@@ -1103,6 +1142,7 @@ export function attachRealtime(server, {
         documents.clear();
         documentLoads.clear();
         knownPresenceBySession.clear();
+        presenceSyncQueues.clear();
         rooms.clear();
         wss.close();
       })();
