@@ -462,6 +462,7 @@ function activate(context) {
       if (!session) return;
       if (documentSync) documentSync.stop();
       documentSync = null;
+      publishPresenceActivity();
       await context.globalState.update(WORKSPACE_SYNC_CONSENT_KEY, { sessionId: session.sessionId, enabled: false });
       void vscode.window.showInformationMessage("Workspace text sharing is disabled.");
     }),
