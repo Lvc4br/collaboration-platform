@@ -239,6 +239,10 @@ test("Postgres presence subscription validates events and reconnects its dedicat
   });
   clients[0].emit("notification", {
     channel: "collaboration_presence_events",
+    payload: JSON.stringify({ sessionId, participantId, type: "permission.changed" })
+  });
+  clients[0].emit("notification", {
+    channel: "collaboration_presence_events",
     payload: JSON.stringify({ sessionId, participantId: "invalid" })
   });
   clients[0].emit("notification", {
@@ -251,6 +255,7 @@ test("Postgres presence subscription validates events and reconnects its dedicat
   });
   assert.deepEqual(events, [
     { sessionId, participantId },
+    { sessionId, participantId, type: "permission.changed" },
     { type: "awareness", sessionId, participantId, documentId: "src-main.ts", gatewayId: gatewayB }
   ]);
 
