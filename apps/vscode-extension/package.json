@@ -24,7 +24,8 @@
     "onCommand:collaborationPlatform.startSession",
     "onCommand:collaborationPlatform.joinSession",
     "onCommand:collaborationPlatform.enableWorkspaceSync",
-    "onCommand:collaborationPlatform.disableWorkspaceSync"
+    "onCommand:collaborationPlatform.disableWorkspaceSync",
+    "onCommand:collaborationPlatform.changeParticipantRole"
   ],
   "contributes": {
     "viewsContainers": {
@@ -84,6 +85,11 @@
         "command": "collaborationPlatform.disableWorkspaceSync",
         "title": "Collaboration: Stop Sharing Workspace Files",
         "icon": "$(lock)"
+      },
+      {
+        "command": "collaborationPlatform.changeParticipantRole",
+        "title": "Collaboration: Change Participant Role",
+        "icon": "$(shield)"
       }
     ],
     "menus": {
@@ -122,6 +128,13 @@
       "commandPalette": [
         {
           "command": "collaborationPlatform.refresh"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "collaborationPlatform.changeParticipantRole",
+          "when": "view == collaborationPlatform.participants && viewItem == collaborationManagedParticipant",
+          "group": "1_manage"
         }
       ]
     },
