@@ -1,6 +1,33 @@
 import { subscribePostgresNotifications } from "./postgres-notification-listener.js";
 
 const DEFAULT_LEASE_MS = 90_000;
+const DEFAULT_MAX_CONNECTIONS_PER_SESSION = 32;
+const DEFAULT_MAX_TOTAL_CONNECTIONS = 500;
+const CONNECTION_ADMISSION_LOCK = 741923612;
+
+export class PresenceCapacityError extends Error {
+  constructor(scope) {
+    super(scope === "session" ? "The collaboration session has reached its connection limit." :
+      "The collaboration service has reached its global connection limit.");
+    this.name = "PresenceCapacityError";
+    this.code = "PRESENCE_CAPACITY_REACHED";
+    this.scope = scope;
+  }
+}
+
+function validateConnectionCaps(input) {
+  const maxConnectionsPerSession = input.maxConnectionsPerSession ?? DEFAULT_MAX_CONNECTIONS_PER_SESSION;
+  const maxTotalConnections = input.maxTotalConnections ?? DEFAULT_MAX_TOTAL_CONNECTIONS;
+  if (!Number.isSafeInteger(maxConnectionsPerSession) ||
+      maxConnectionsPerSession < 1 || maxConnectionsPerSession > 1000) {
+    throw new RangeError("maxConnectionsPerSession must be an integer between 1 and 1000.");
+  }
+  if (!Number.isSafeInteger(maxTotalConnections) ||
+      maxTotalConnections < 1 || maxTotalConnections > 5000) {
+    throw new RangeError("maxTotalConnections must be an integer between 1 and 5000.");
+  }
+  return { maxConnectionsPerSession, maxTotalConnections };
+}
 const DEFAULT_EXPIRY_BATCH_SIZE = 500;
 const MAX_EXPIRY_BATCH_SIZE = 5_000;
 const MIN_LEASE_MS = 10_000;
@@ -165,11 +192,24 @@ export class PostgresPresenceRepository {
 
   async joinPresence(input) {
     const leaseMs = validateParticipant(input);
+    const caps = validateConnectionCaps(input);
     return this.#transaction(async (client) => {
+      await client.query("SELECT pg_advisory_xact_lock($1, 1)", [CONNECTION_ADMISSION_LOCK]);
+      const counts = await client.query(
+        `SELECT COUNT(*)::int AS total,
+                COUNT(*) FILTER (WHERE session_id = $1)::int AS session_total
+         FROM collaboration_presence_leases
+         WHERE lease_expires_at > clock_timestamp()`,
+        [input.sessionId]
+      );
+      const total = Number(counts.rows[0]?.total ?? 0);
+      const sessionTotal = Number(counts.rows[0]?.session_total ?? 0);
+      if (sessionTotal >= caps.maxConnectionsPerSession) throw new PresenceCapacityError("session");
+      if (total >= caps.maxTotalConnections) throw new PresenceCapacityError("global");
       await client.query(
         `INSERT INTO collaboration_presence_leases
           (gateway_id, connection_id, session_id, participant_id, display_name, role, lease_expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, NOW() + ($7 * INTERVAL '1 millisecond'))`,
+         VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp() + ($7 * INTERVAL '1 millisecond'))`,
         [input.gatewayId, input.connectionId, input.sessionId, input.participantId,
           input.displayName.trim(), input.role, leaseMs]
       );
@@ -203,14 +243,19 @@ export class PostgresPresenceRepository {
     if (!Array.isArray(connectionIds)) throw new TypeError("connectionIds must be an array.");
     for (const connectionId of connectionIds) validateUuid(connectionId, "connectionId");
     if (connectionIds.length === 0) return [];
-    const result = await this.pool.query(
-      `UPDATE collaboration_presence_leases
-       SET lease_expires_at = NOW() + ($3 * INTERVAL '1 millisecond'), updated_at = NOW()
-       WHERE gateway_id = $1 AND connection_id = ANY($2::uuid[]) AND lease_expires_at > NOW()
-       RETURNING connection_id`,
-      [gatewayId, connectionIds, leaseMs]
-    );
-    return result.rows.map((row) => row.connection_id);
+    return this.#transaction(async (client) => {
+      await client.query("SELECT pg_advisory_xact_lock_shared($1, 1)", [CONNECTION_ADMISSION_LOCK]);
+      const result = await client.query(
+        `UPDATE collaboration_presence_leases
+         SET lease_expires_at = clock_timestamp() + ($3 * INTERVAL '1 millisecond'),
+             updated_at = clock_timestamp()
+         WHERE gateway_id = $1 AND connection_id = ANY($2::uuid[])
+           AND lease_expires_at > clock_timestamp()
+         RETURNING connection_id`,
+        [gatewayId, connectionIds, leaseMs]
+      );
+      return result.rows.map((row) => row.connection_id);
+    });
   }
 
   async setActivity(input) {
@@ -223,7 +268,7 @@ export class PostgresPresenceRepository {
          WHERE EXISTS (
            SELECT 1 FROM collaboration_presence_leases
            WHERE gateway_id = $1 AND connection_id = $2 AND session_id = $3
-             AND participant_id = $4 AND lease_expires_at > NOW()
+             AND participant_id = $4 AND lease_expires_at > clock_timestamp()
          )
          ON CONFLICT (gateway_id, connection_id)
          DO UPDATE SET state = EXCLUDED.state, cursor = EXCLUDED.cursor,
@@ -301,7 +346,7 @@ export class PostgresPresenceRepository {
           AND active_lease.connection_id = activity.connection_id
           AND active_lease.session_id = activity.session_id
           AND active_lease.participant_id = activity.participant_id
-         WHERE activity.session_id = $1 AND active_lease.lease_expires_at > NOW()
+         WHERE activity.session_id = $1 AND active_lease.lease_expires_at > clock_timestamp()
          ORDER BY activity.participant_id, activity.updated_at DESC,
                   activity.gateway_id DESC, activity.connection_id DESC
        )
@@ -315,7 +360,7 @@ export class PostgresPresenceRepository {
        LEFT JOIN activity
          ON activity.session_id = leases.session_id
         AND activity.participant_id = leases.participant_id
-       WHERE leases.session_id = $1 AND leases.lease_expires_at > NOW()
+       WHERE leases.session_id = $1 AND leases.lease_expires_at > clock_timestamp()
        GROUP BY leases.participant_id, participant.display_name, participant.role,
                 activity.state, activity.cursor
        ORDER BY leases.participant_id ASC`,
@@ -338,7 +383,7 @@ export class PostgresPresenceRepository {
         `WITH candidates AS (
            SELECT gateway_id, connection_id
            FROM collaboration_presence_leases
-           WHERE lease_expires_at <= NOW()
+           WHERE lease_expires_at <= clock_timestamp()
            ORDER BY lease_expires_at ASC, gateway_id ASC, connection_id ASC
            LIMIT $1
            FOR UPDATE SKIP LOCKED
@@ -366,7 +411,7 @@ export class PostgresPresenceRepository {
          WHERE EXISTS (
            SELECT 1 FROM collaboration_presence_leases
            WHERE gateway_id = $1 AND connection_id = $2 AND session_id = $3
-             AND participant_id = $4 AND lease_expires_at > NOW()
+             AND participant_id = $4 AND lease_expires_at > clock_timestamp()
          )
          ON CONFLICT (gateway_id, connection_id, document_id)
          DO UPDATE SET state = EXCLUDED.state, updated_at = clock_timestamp()
@@ -416,7 +461,7 @@ export class PostgresPresenceRepository {
         AND presence.session_id = awareness.session_id
         AND presence.participant_id = awareness.participant_id
        WHERE awareness.session_id = $1 AND awareness.document_id = $2
-         AND presence.lease_expires_at > NOW()
+         AND presence.lease_expires_at > clock_timestamp()
        ORDER BY awareness.participant_id, awareness.updated_at DESC, awareness.gateway_id DESC, awareness.connection_id DESC`,
       [sessionId, documentId]
     );
@@ -510,6 +555,12 @@ export class InMemoryPresenceRepository {
 
   async joinPresence(input) {
     const leaseMs = validateParticipant(input);
+    const caps = validateConnectionCaps(input);
+    const now = Date.now();
+    const activeLeases = [...this.#leases.values()].filter((lease) => lease.expiresAt > now);
+    const sessionTotal = activeLeases.filter((lease) => lease.sessionId === input.sessionId).length;
+    if (sessionTotal >= caps.maxConnectionsPerSession) throw new PresenceCapacityError("session");
+    if (activeLeases.length >= caps.maxTotalConnections) throw new PresenceCapacityError("global");
     const key = JSON.stringify([input.gatewayId, input.connectionId]);
     if (this.#leases.has(key)) throw new Error("Presence connection lease already exists.");
     this.#leases.set(key, {

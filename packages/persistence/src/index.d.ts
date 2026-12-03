@@ -46,6 +46,8 @@ export interface PresenceLeaseInput {
   displayName: string;
   role: "owner" | "editor" | "viewer";
   leaseMs?: number;
+  maxConnectionsPerSession?: number;
+  maxTotalConnections?: number;
 }
 
 export type RealtimeRateLimitEventType =
@@ -101,6 +103,11 @@ export interface ActiveDocumentAwareness {
 export type PresenceEvent =
   | { sessionId: string; participantId: string }
   | { type: "awareness"; sessionId: string; documentId: string; participantId: string; gatewayId: string };
+
+export class PresenceCapacityError extends Error {
+  readonly code: "PRESENCE_CAPACITY_REACHED";
+  readonly scope: "session" | "global";
+}
 
 export interface PresenceRepository {
   joinPresence(input: PresenceLeaseInput): Promise<{ joined: true; connectionId: string }>;

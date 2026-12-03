@@ -82,6 +82,32 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     );
 
     const presence = new PostgresPresenceRepository(scopedPool);
+    const sessionAdmissionGateways = Array.from({ length: 6 }, () => randomUUID());
+    const sessionAdmissionResults = await Promise.allSettled(
+      sessionAdmissionGateways.map((gatewayId) => presence.joinPresence({
+        gatewayId, connectionId: randomUUID(), sessionId, participantId,
+        displayName: "Admission tester", role: "editor",
+        maxConnectionsPerSession: 3, maxTotalConnections: 100
+      }))
+    );
+    assert.equal(sessionAdmissionResults.filter((result) => result.status === "fulfilled").length, 3);
+    assert.ok(sessionAdmissionResults.filter((result) => result.status === "rejected")
+      .every((result) => result.reason.code === "PRESENCE_CAPACITY_REACHED" && result.reason.scope === "session"));
+    await Promise.all(sessionAdmissionGateways.map((gatewayId) => presence.removeGateway({ gatewayId })));
+
+    const globalAdmissionGateways = Array.from({ length: 5 }, () => randomUUID());
+    const globalAdmissionResults = await Promise.allSettled(
+      globalAdmissionGateways.map((gatewayId) => presence.joinPresence({
+        gatewayId, connectionId: randomUUID(), sessionId, participantId,
+        displayName: "Admission tester", role: "editor",
+        maxConnectionsPerSession: 100, maxTotalConnections: 2
+      }))
+    );
+    assert.equal(globalAdmissionResults.filter((result) => result.status === "fulfilled").length, 2);
+    assert.ok(globalAdmissionResults.filter((result) => result.status === "rejected")
+      .every((result) => result.reason.code === "PRESENCE_CAPACITY_REACHED" && result.reason.scope === "global"));
+    await Promise.all(globalAdmissionGateways.map((gatewayId) => presence.removeGateway({ gatewayId })));
+
     const gatewayA = randomUUID();
     const gatewayB = randomUUID();
     const connectionA = randomUUID();

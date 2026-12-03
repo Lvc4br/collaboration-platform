@@ -1,7 +1,7 @@
 import test from "node:test";
 import { EventEmitter } from "node:events";
 import assert from "node:assert/strict";
-import { InMemoryPresenceRepository, PostgresPresenceRepository } from "../src/presence-repository.js";
+import { InMemoryPresenceRepository, PostgresPresenceRepository, PresenceCapacityError } from "../src/presence-repository.js";
 
 const gatewayA = "11111111-1111-4111-8111-111111111111";
 const gatewayB = "22222222-2222-4222-8222-222222222222";
@@ -126,6 +126,9 @@ test("Postgres presence repository writes lease changes and publishes transactio
   const client = {
     async query(sql, values) {
       calls.push({ sql, values });
+      if (sql.includes("UPDATE collaboration_presence_leases")) {
+        return { rows: [{ connection_id: connectionA }], rowCount: 1 };
+      }
       if (sql.includes("INSERT INTO collaboration_document_awareness_leases")) {
         return { rows: [{ connection_id: connectionA }], rowCount: 1 };
       }
@@ -196,6 +199,8 @@ test("Postgres presence repository writes lease changes and publishes transactio
   }]);
 
   assert.ok(calls.some((call) => call.sql.includes("INSERT INTO collaboration_presence_leases")));
+  assert.ok(calls.some((call) => call.sql.includes("pg_advisory_xact_lock($1, 1)")));
+  assert.ok(calls.some((call) => call.sql.includes("pg_advisory_xact_lock_shared($1, 1)")));
   assert.ok(calls.filter((call) => call.sql.includes("pg_notify('collaboration_presence_events'")).length >= 1);
   assert.ok(calls.some((call) => call.sql.includes("pg_notify('collaboration_awareness_events'")));
   assert.ok(calls.some((call) => call.sql === "COMMIT"));
@@ -531,3 +536,70 @@ test("Postgres participant rate limits use atomic minute buckets and bounded cle
   await assert.rejects(repository.consumeRateLimit({ ...input, eventType: "session.leave" }), /supported realtime/);
   await assert.rejects(repository.pruneRateLimitBuckets({ limit: 5_001 }), /between 1 and 5000/);
 });
+
+
+test("in-memory admission enforces session and global caps across gateways", async () => {
+  const repository = new InMemoryPresenceRepository();
+  await repository.joinPresence({
+    ...lease(), maxConnectionsPerSession: 1, maxTotalConnections: 10
+  });
+  await assert.rejects(
+    repository.joinPresence({
+      ...lease({ gatewayId: gatewayB, connectionId: connectionB }),
+      maxConnectionsPerSession: 1, maxTotalConnections: 10
+    }),
+    (error) => error instanceof PresenceCapacityError &&
+      error.code === "PRESENCE_CAPACITY_REACHED" && error.scope === "session"
+  );
+  await repository.leavePresence({ gatewayId: gatewayA, connectionId: connectionA });
+
+  await repository.joinPresence({
+    ...lease(), maxConnectionsPerSession: 10, maxTotalConnections: 1
+  });
+  await assert.rejects(
+    repository.joinPresence({
+      ...lease({
+        gatewayId: gatewayB, connectionId: connectionB,
+        sessionId: "77777777-7777-4777-8777-777777777777",
+        participantId: "88888888-8888-4888-8888-888888888888"
+      }),
+      maxConnectionsPerSession: 10, maxTotalConnections: 1
+    }),
+    (error) => error instanceof PresenceCapacityError && error.scope === "global"
+  );
+  await assert.rejects(repository.joinPresence({
+    ...lease({ gatewayId: gatewayB, connectionId: connectionB }),
+    maxConnectionsPerSession: 1001, maxTotalConnections: 500
+  }), /between 1 and 1000/);
+  await assert.rejects(repository.joinPresence({
+    ...lease({ gatewayId: gatewayB, connectionId: connectionB }),
+    maxConnectionsPerSession: 32, maxTotalConnections: 5001
+  }), /between 1 and 5000/);
+});
+
+
+test("PostgreSQL admission serializes capacity checks and reports the exceeded scope", async () => {
+  const queries = [];
+  const client = new EventEmitter();
+  client.query = async (sql) => {
+    queries.push(sql);
+    if (sql.includes("COUNT(*)::int AS total")) {
+      return { rows: [{ total: 12, session_total: 1 }] };
+    }
+    return { rows: [] };
+  };
+  client.release = () => {};
+  const repository = new PostgresPresenceRepository({
+    connect: async () => client,
+    query: async () => ({ rows: [] })
+  });
+  await assert.rejects(
+    repository.joinPresence({
+      ...lease(), maxConnectionsPerSession: 1, maxTotalConnections: 20
+    }),
+    (error) => error instanceof PresenceCapacityError && error.scope === "session"
+  );
+  assert.ok(queries.some((sql) => sql.includes("pg_advisory_xact_lock")));
+  assert.ok(queries.some((sql) => sql.includes("COUNT(*) FILTER")));
+});
+
