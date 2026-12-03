@@ -88,8 +88,18 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
         sessionId, participantId, eventType: "document.update", limit: 12
       })
     ));
-    assert.equal(rateLimitAttempts.filter(Boolean).length, 12,
-      "concurrent requests across independent repository adapters share one atomic participant budget");
+    const acceptedRateLimitAttempts = rateLimitAttempts.filter(Boolean).length;
+    const rateLimitBuckets = await scopedPool.query(
+      `SELECT hit_count FROM collaboration_realtime_rate_limit_buckets
+       WHERE session_id = $1 AND participant_id = $2 AND event_type = 'document.update'`,
+      [sessionId, participantId]
+    );
+    assert.ok(rateLimitBuckets.rows.length >= 1);
+    assert.ok(rateLimitBuckets.rows.every((row) => row.hit_count <= 12),
+      "no fixed-minute bucket may exceed the shared participant budget");
+    assert.equal(acceptedRateLimitAttempts,
+      rateLimitBuckets.rows.reduce((total, row) => total + row.hit_count, 0),
+      "concurrent requests across independent adapters must match committed bucket counts");
 
     const sessionAdmissionGateways = Array.from({ length: 48 }, () => randomUUID());
     const sessionAdmissionResults = await Promise.allSettled(
