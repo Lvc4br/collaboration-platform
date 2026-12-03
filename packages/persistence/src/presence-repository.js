@@ -578,7 +578,8 @@ export class InMemoryPresenceRepository {
       const activity = this.#activity.get(key);
       if (activity && activity.updatedAt > current.activityUpdatedAt) {
         current.state = activity.state;
-        current.cursor = activity.cursor ?? undefined;
+        if (activity.cursor) current.cursor = activity.cursor;
+        else delete current.cursor;
         current.activityUpdatedAt = activity.updatedAt;
       }
     }
