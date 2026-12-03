@@ -219,6 +219,11 @@ export function attachRealtime(server, {
           type: "session.join", sessionId, senderId: participantId,
           payload: { participantId, displayName: participant.displayName }
         }), except);
+      } else if (previous.role !== participant.role) {
+        broadcast(sessionId, createEnvelope({
+          type: "permission.changed", sessionId, senderId: "server",
+          payload: { participantId, role: participant.role }
+        }), except);
       }
       const activityChanged = previous &&
         (previous.state !== participant.state ||
