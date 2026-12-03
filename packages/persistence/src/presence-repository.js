@@ -472,6 +472,16 @@ export class PostgresPresenceRepository {
     }));
   }
 
+  async notifyParticipantRoleChange({ sessionId, participantId }) {
+    validateUuid(sessionId, "sessionId");
+    validateUuid(participantId, "participantId");
+    await this.pool.query(
+      "SELECT pg_notify('collaboration_presence_events', $1)",
+      [JSON.stringify({ type: "permission.changed", sessionId, participantId })]
+    );
+    return true;
+  }
+
   async subscribe(listener, options = {}) {
     if (typeof listener !== "function") throw new TypeError("A presence event listener is required.");
     return subscribePostgresNotifications(this.pool, {
@@ -540,6 +550,13 @@ export class InMemoryPresenceRepository {
       this.#awareness.delete(key);
       this.#publishAwareness(awareness, awareness.documentId);
     }
+  }
+
+  async notifyParticipantRoleChange({ sessionId, participantId }) {
+    validateUuid(sessionId, "sessionId");
+    validateUuid(participantId, "participantId");
+    this.#publish({ type: "permission.changed", sessionId, participantId });
+    return true;
   }
 
   async subscribe(listener) {
