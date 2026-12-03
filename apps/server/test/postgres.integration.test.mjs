@@ -376,7 +376,8 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       const realtime = attachRealtime(server, {
         repository: sessions,
         documentRepository: sharedDocuments,
-        presenceRepository: sharedPresence
+        presenceRepository: sharedPresence,
+        eventRateLimits: { "document.update": 1 }
       });
       await realtime.ready;
       server.listen(0, "127.0.0.1");
@@ -399,6 +400,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     const gatewayOne = await createGateway();
     let gatewayTwo;
     let ownerSocket;
+    let ownerReplicaSocket;
     let guestSocket;
     let e2eSessionId;
     const sourceDocument = createSharedDocument();
@@ -451,6 +453,16 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       assert.equal(joinEvent.type, "session.join");
       assert.equal(joinEvent.payload.participantId, guest.participantId);
 
+      ownerReplicaSocket = new WebSocket(gatewayTwo.wsUrl, {
+        headers: { authorization: `Bearer ${host.accessToken}` }
+      });
+      const ownerReplicaSnapshotPromise = new Promise((resolve, reject) => {
+        ownerReplicaSocket.once("message", (data) => resolve(JSON.parse(data.toString())));
+        ownerReplicaSocket.once("error", reject);
+      });
+      await once(ownerReplicaSocket, "open");
+      assert.equal((await ownerReplicaSnapshotPromise).type, "session.snapshot");
+
       const ownerDocumentSync = nextSocketMessage(ownerSocket, "document.sync.response");
       ownerSocket.send(JSON.stringify(createEnvelope({
         type: "document.open", sessionId: host.sessionId, senderId: host.participantId,
@@ -465,6 +477,13 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       })));
       assert.equal((await guestDocumentSync).type, "document.sync.response");
 
+      const ownerReplicaDocumentSync = nextSocketMessage(ownerReplicaSocket, "document.sync.response");
+      ownerReplicaSocket.send(JSON.stringify(createEnvelope({
+        type: "document.open", sessionId: host.sessionId, senderId: host.participantId,
+        payload: { documentId: "cross-gateway-awareness.ts" }
+      })));
+      assert.equal((await ownerReplicaDocumentSync).type, "document.sync.response");
+
       sourceDocument.getText().insert(0, "PostgreSQL cross-gateway edit");
       const remoteDocumentUpdate = nextSocketMessage(guestSocket, "document.update");
       ownerSocket.send(JSON.stringify(createEnvelope({
@@ -478,6 +497,21 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       const forwardedUpdate = await remoteDocumentUpdate;
       assert.ok(Number.isSafeInteger(forwardedUpdate.payload.serverSequence));
       assert.ok(forwardedUpdate.payload.serverSequence >= 1);
+      await nextSocketMessage(guestSocket, "document.update");
+
+      sourceDocument.getText().insert(sourceDocument.getText().length, " blocked by shared participant budget");
+      const rateLimitResponse = nextSocketMessage(ownerReplicaSocket, "protocol.error");
+      ownerReplicaSocket.send(JSON.stringify(createEnvelope({
+        type: "document.update", sessionId: host.sessionId, senderId: host.participantId,
+        payload: {
+          documentId: "cross-gateway-awareness.ts",
+          updateBase64: Buffer.from(sourceDocument.encodeState()).toString("base64"),
+          clientSequence: 2
+        }
+      })));
+      const rateLimited = await rateLimitResponse;
+      assert.equal(rateLimited.payload.code, "RATE_LIMITED");
+
       const replicaDocument = createSharedDocument();
       try {
         replicaDocument.applyUpdate(new Uint8Array(Buffer.from(forwardedUpdate.payload.updateBase64, "base64")));
@@ -519,6 +553,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     } finally {
       sourceDocument.destroy();
       guestSocket?.terminate();
+      ownerReplicaSocket?.terminate();
       ownerSocket?.terminate();
       await gatewayTwo?.close();
       await gatewayOne.close();
