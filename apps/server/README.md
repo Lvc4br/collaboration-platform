@@ -26,7 +26,7 @@ The server binds to 127.0.0.1:4317 by default. Set PORT to change the port.
 
 Connect to ws://127.0.0.1:4317/v1/realtime after creating or joining a session. Send the access token in the HTTP Upgrade Authorization: Bearer header; never put tokens in query strings.
 
-The gateway authenticates each connection, sends a session.snapshot, and broadcasts session.join/session.leave transitions. In PostgreSQL mode, snapshots and transitions are shared across gateway instances through per-connection presence leases, heartbeat expiry, and PostgreSQL notifications. In memory mode, presence is shared only by gateways using the same in-memory repository instance.
+The gateway authenticates each connection, sends a session.snapshot, and broadcasts session.join/session.leave transitions. In PostgreSQL mode, participant snapshots, activity, document awareness, rate limits, and connection admission are shared across gateway instances through per-connection leases, PostgreSQL notifications, and atomic database transactions. In memory mode, these contracts are shared only by gateways using the same in-memory repository instance.
 
 Collaborative documents use Yjs with durable snapshot-plus-journal storage in PostgreSQL. Committed document updates are fanned out between gateways through PostgreSQL LISTEN/NOTIFY. The VS Code extension handles document synchronization and bounded reconnect.
 
@@ -42,13 +42,15 @@ Important configuration:
 - COLLABORATION_ALLOWED_ORIGINS for exact browser origins
 - COLLABORATION_MAX_PENDING_UPGRADES (1–1000; default 64)
 - COLLABORATION_PRESENCE_LEASE_MS (10,000–600,000; default 90,000)
+- COLLABORATION_MAX_CONNECTIONS_PER_SESSION (1–1,000; default 32; cluster-wide in PostgreSQL mode)
+- COLLABORATION_MAX_TOTAL_CONNECTIONS (1–5,000; default 500; cluster-wide in PostgreSQL mode)
 
 Do not commit database credentials. Use a secret manager or deployment environment.
 
 ## Current limitations
 
-- Ephemeral presence.update payloads and Yjs awareness/cursor state remain gateway-local.
-- Global connection admission limits are per gateway, not cluster-wide.
+- Cluster-wide presence and connection admission require PostgreSQL mode; in-memory mode is process-local.
+- The cluster-wide limits use PostgreSQL advisory locks and active connection leases; they do not provide a multi-region global consensus system.
 - Active permission changes are revalidated on messages and heartbeat, but are not pushed immediately to every connected client.
 - Workspace file writes, path authorization, terminal, debugger, and remote execution are not implemented.
 - This remains pre-alpha software; do not expose an unreviewed deployment publicly.
