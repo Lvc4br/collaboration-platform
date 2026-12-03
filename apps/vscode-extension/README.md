@@ -20,7 +20,7 @@ The first VS Code extension for the Collaboration Platform.
 - Workspace text documents synchronize through Yjs, including local edits, remote edits, and large chunked updates.
 - Offline local Yjs changes are reconciled against the server state vector after reconnect.
 - Viewer participants receive remote text but local edits are reverted.
-- Role changes are enforced by the server on the next realtime operation; other clients refresh displayed role labels on reconnect or manual refresh.
+- Role changes are broadcast live to connected clients across PostgreSQL-backed gateways; the server still revalidates authorization on every realtime operation.
 - Basic cursor and selection awareness is shared with a 50 ms debounce and rendered as participant-colored editor decorations.
 - Configurable server URL and display name.
 
