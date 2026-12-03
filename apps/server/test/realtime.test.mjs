@@ -1136,6 +1136,40 @@ test("presence snapshots and participant transitions synchronize across gateways
 });
 
 
+test("global connection admission is enforced across separate realtime gateways", { timeout: 15000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  const gatewayA = await setup({
+    repository, presenceRepository, maxConnectionsPerSession: 10, maxTotalConnections: 1
+  });
+  const gatewayB = await setup({
+    repository, presenceRepository, maxConnectionsPerSession: 10, maxTotalConnections: 1
+  });
+  let first;
+  let rejected;
+  try {
+    const firstSession = await createSession(gatewayA.baseUrl);
+    first = connect(gatewayA.wsUrl, firstSession.accessToken);
+    const firstSnapshot = nextMessage(first, "global admission first gateway snapshot");
+    await once(first, "open");
+    assert.equal((await firstSnapshot).type, "session.snapshot");
+
+    const secondSession = await createSession(gatewayA.baseUrl);
+    rejected = connect(gatewayB.wsUrl, secondSession.accessToken);
+    const closePromise = once(rejected, "close");
+    await once(rejected, "open");
+    const [code, reason] = await closePromise;
+    assert.equal(code, 1013);
+    assert.equal(reason.toString(), "Global connection limit reached.");
+  } finally {
+    rejected?.terminate();
+    first?.terminate();
+    await gatewayB.close();
+    await gatewayA.close();
+  }
+});
+
+
 test("realtime gateway fails closed while PostgreSQL presence notifications are disconnected", { timeout: 10000 }, async () => {
   const presenceRepository = new InMemoryPresenceRepository();
   let lifecycle;
