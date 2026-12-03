@@ -9,6 +9,9 @@ CREATE TABLE collaboration_presence_activity_leases (
     CHECK (
       cursor IS NULL OR (
         jsonb_typeof(cursor) = 'object'
+        AND cursor ? 'documentUri'
+        AND cursor ? 'line'
+        AND cursor ? 'character'
         AND jsonb_typeof(cursor->'documentUri') = 'string'
         AND char_length(cursor->>'documentUri') BETWEEN 1 AND 2048
         AND jsonb_typeof(cursor->'line') = 'number'
