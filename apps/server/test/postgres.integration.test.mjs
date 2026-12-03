@@ -382,7 +382,10 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     const sharedDocuments = new PostgresDocumentRepository(scopedPool);
     const sharedPresence = new PostgresPresenceRepository(scopedPool);
     const createGateway = async () => {
-      const server = createCollaborationServer({ repository: sessions });
+      const server = createCollaborationServer({
+        repository: sessions,
+        onParticipantRoleChanged: (event) => sharedPresence.notifyParticipantRoleChange(event)
+      });
       const realtime = attachRealtime(server, {
         repository: sessions,
         documentRepository: sharedDocuments,
