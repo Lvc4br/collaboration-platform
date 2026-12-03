@@ -1468,3 +1468,59 @@ test("session connection admission is enforced across separate realtime gateways
   }
 });
 
+
+
+test("participant role changes are broadcast to sockets on every realtime gateway", { timeout: 15000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  const gatewayA = await setup({ repository, presenceRepository });
+  const gatewayB = await setup({ repository, presenceRepository });
+  let owner;
+  let guestSocket;
+  try {
+    const host = await createSession(gatewayA.baseUrl);
+    owner = connect(gatewayA.wsUrl, host.accessToken);
+    const ownerSnapshot = nextMessage(owner, "permission fan-out owner snapshot");
+    await once(owner, "open");
+    assert.equal((await ownerSnapshot).type, "session.snapshot");
+
+    const joinResponse = await fetch(`${gatewayA.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Role target", inviteToken: host.inviteToken })
+    });
+    assert.equal(joinResponse.status, 201);
+    const guest = await joinResponse.json();
+
+    guestSocket = connect(gatewayB.wsUrl, guest.accessToken);
+    const guestSnapshot = nextMessage(guestSocket, "permission fan-out guest snapshot");
+    await once(guestSocket, "open");
+    assert.equal((await guestSnapshot).type, "session.snapshot");
+
+    const ownerPermissionChange = nextMessage(owner, "owner permission change event");
+    const guestPermissionChange = nextMessage(guestSocket, "guest permission change event");
+    const response = await fetch(`${gatewayA.baseUrl}/v1/sessions/${host.sessionId}/participants/${guest.participantId}`, {
+      method: "PATCH",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${host.accessToken}`
+      },
+      body: JSON.stringify({ role: "viewer" })
+    });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.session.participants.find((item) => item.id === guest.participantId).role, "viewer");
+
+    const [ownerEvent, guestEvent] = await Promise.all([ownerPermissionChange, guestPermissionChange]);
+    for (const event of [ownerEvent, guestEvent]) {
+      assert.equal(event.type, "permission.changed");
+      assert.equal(event.senderId, "server");
+      assert.deepEqual(event.payload, { participantId: guest.participantId, role: "viewer" });
+    }
+  } finally {
+    guestSocket?.terminate();
+    owner?.terminate();
+    await gatewayB.close();
+    await gatewayA.close();
+  }
+});
