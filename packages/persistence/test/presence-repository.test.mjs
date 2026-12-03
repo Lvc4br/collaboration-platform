@@ -186,7 +186,7 @@ test("Postgres presence repository writes lease changes and publishes transactio
   assert.deepEqual(expiryCall.values, [500]);
   await assert.rejects(repository.expireLeases({ limit: 0 }), /between 1 and 5000/);
   assert.equal(await repository.removeGateway({ gatewayId: gatewayA }), 3);
-  await repository.notifyParticipantRoleChange({ sessionId, participantId });
+  await repository.notifyParticipantRoleChange({ sessionId, participantId, role: "viewer" });
   assert.ok(calls.some((call) =>
     call.sql.includes("pg_notify('collaboration_presence_events'") &&
     JSON.parse(call.values[0]).type === "permission.changed"
@@ -618,8 +618,10 @@ test("PostgreSQL admission serializes capacity checks and reports the exceeded s
 test("in-memory presence publishes participant permission change notifications", async () => {
   const repository = new InMemoryPresenceRepository();
   const events = [];
+  await repository.joinPresence(lease());
   const unsubscribe = await repository.subscribe((event) => events.push(event));
-  await repository.notifyParticipantRoleChange({ sessionId, participantId });
+  await repository.notifyParticipantRoleChange({ sessionId, participantId, role: "viewer" });
   assert.deepEqual(events, [{ type: "permission.changed", sessionId, participantId }]);
+  assert.equal((await repository.listActive({ sessionId }))[0].role, "viewer");
   await unsubscribe();
 });
