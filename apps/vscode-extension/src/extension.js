@@ -316,6 +316,22 @@ function activate(context) {
     refresh();
   }
 
+  async function reconcileSessionParticipants(sessionParticipants) {
+    const session = context.globalState.get(SESSION_KEY);
+    if (session) {
+      const self = (sessionParticipants ?? []).find((item) =>
+        (item.participantId ?? item.id) === session.participantId
+      );
+      if (self && ["owner", "editor", "viewer"].includes(self.role) && self.role !== session.role) {
+        const updatedSession = { ...session, role: self.role };
+        await context.globalState.update(SESSION_KEY, updatedSession);
+        if (realtime) realtime.session = updatedSession;
+        if (documentSync) documentSync.session = updatedSession;
+      }
+    }
+    realtime?.applyParticipantRoles(sessionParticipants);
+  }
+
   function stopRealtime() {
     if (documentSync) documentSync.stop();
     documentSync = null;
@@ -531,7 +547,7 @@ function activate(context) {
             body: JSON.stringify({ role: roleChoice.role })
           }
         );
-        realtime?.applyParticipantRoles(result.session.participants);
+        await reconcileSessionParticipants(result.session.participants);
         void vscode.window.showInformationMessage(
           `${target.displayName ?? target.label} is now a ${roleChoice.role}. The server checks the new permission on their next realtime operation.`
         );
@@ -569,7 +585,7 @@ function activate(context) {
           const result = await api(`/v1/sessions/${encodeURIComponent(session.sessionId)}`, {
             headers: { authorization: `Bearer ${token}` }
           });
-          realtime?.applyParticipantRoles(result.session.participants);
+          await reconcileSessionParticipants(result.session.participants);
         }
         void vscode.window.showInformationMessage("Collaboration server and participant permissions are up to date.");
       } catch (error) {
