@@ -485,7 +485,8 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       assert.equal((await ownerReplicaDocumentSync).type, "document.sync.response");
 
       sourceDocument.getText().insert(0, "PostgreSQL cross-gateway edit");
-      const remoteDocumentUpdate = nextSocketMessage(guestSocket, "document.update");
+      const remoteDocumentUpdate = nextSocketMessage(ownerReplicaSocket, "document.update");
+      const guestDocumentUpdate = nextSocketMessage(guestSocket, "document.update");
       ownerSocket.send(JSON.stringify(createEnvelope({
         type: "document.update", sessionId: host.sessionId, senderId: host.participantId,
         payload: {
@@ -497,7 +498,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       const forwardedUpdate = await remoteDocumentUpdate;
       assert.ok(Number.isSafeInteger(forwardedUpdate.payload.serverSequence));
       assert.ok(forwardedUpdate.payload.serverSequence >= 1);
-      await nextSocketMessage(guestSocket, "document.update");
+      await guestDocumentUpdate;
 
       sourceDocument.getText().insert(sourceDocument.getText().length, " blocked by shared participant budget");
       const rateLimitResponse = nextSocketMessage(ownerReplicaSocket, "protocol.error");
