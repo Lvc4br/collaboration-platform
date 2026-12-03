@@ -240,7 +240,7 @@ export function attachRealtime(server, {
     }
   }
 
-  async function syncPresence(sessionId) {
+  async function syncPresence(sessionId, except) {
     const previous = presenceSyncQueues.get(sessionId) ?? Promise.resolve();
     const operation = previous.then(async () => {
       const room = rooms.get(sessionId);
@@ -250,7 +250,7 @@ export function attachRealtime(server, {
       }
       const online = await presenceRepository.listActive({ sessionId });
       if (isClosing || rooms.get(sessionId) !== room) return [];
-      applyPresenceSnapshot(sessionId, online);
+      applyPresenceSnapshot(sessionId, online, except);
       return online;
     });
     const settled = operation.catch(() => {});
