@@ -269,7 +269,7 @@ function activate(context) {
       if (editor) {
         const documentUri = editor.document.uri.toString();
         const position = editor.selection.active;
-        if (documentUri.length <= 2_048) {
+        if (documentUri.length <= 2_048 && documentSync.isDocumentShared(documentUri)) {
           payload.cursor = {
             documentUri,
             line: position.line,
