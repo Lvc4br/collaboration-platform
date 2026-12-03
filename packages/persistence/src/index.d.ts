@@ -54,7 +54,10 @@ export type RealtimeRateLimitEventType =
   | "document.sync.request"
   | "document.update"
   | "document.awareness"
-  | "document.close";
+  | "document.close"
+  | "document.transfer.start"
+  | "document.transfer.chunk"
+  | "document.transfer.control";
 
 export interface PresenceActivityCursor {
   documentUri: string;
