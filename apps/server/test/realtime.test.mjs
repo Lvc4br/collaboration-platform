@@ -1492,12 +1492,12 @@ test("participant role changes are broadcast to sockets on every realtime gatewa
     assert.equal(joinResponse.status, 201);
     const guest = await joinResponse.json();
 
+    const ownerJoinEvent = nextMessage(owner, "permission fan-out guest join");
     guestSocket = connect(gatewayB.wsUrl, guest.accessToken);
     const guestSnapshot = nextMessage(guestSocket, "permission fan-out guest snapshot");
     await once(guestSocket, "open");
     assert.equal((await guestSnapshot).type, "session.snapshot");
-    const ownerJoinEvent = await nextMessage(owner, "permission fan-out guest join");
-    assert.equal(ownerJoinEvent.type, "session.join");
+    assert.equal((await ownerJoinEvent).type, "session.join");
 
     const ownerPermissionChange = nextMessage(owner, "owner permission change event");
     const guestPermissionChange = nextMessage(guestSocket, "guest permission change event");
