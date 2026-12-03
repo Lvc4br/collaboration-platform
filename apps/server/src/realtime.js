@@ -19,7 +19,10 @@ const DEFAULT_EVENT_RATE_LIMITS = Object.freeze({
   "document.sync.request": 120,
   "document.update": 240,
   "document.awareness": 240,
-  "document.close": 60
+  "document.close": 60,
+  "document.transfer.start": 8,
+  "document.transfer.chunk": 400,
+  "document.transfer.control": 32
 });
 const hashToken = (token) => createHash("sha256").update(token).digest("hex");
 
@@ -889,12 +892,15 @@ export function attachRealtime(server, {
           return;
         }
 
-        const distributedRateLimit = configuredEventRateLimits[message.type];
+        const distributedRateLimitEventType =
+          message.type === "document.transfer.abort" || message.type === "document.transfer.complete"
+            ? "document.transfer.control" : message.type;
+        const distributedRateLimit = configuredEventRateLimits[distributedRateLimitEventType];
         if (distributedRateLimit !== undefined) {
           const allowed = await presenceRepository.consumeRateLimit({
             sessionId: identity.sessionId,
             participantId: currentParticipant.id,
-            eventType: message.type,
+            eventType: distributedRateLimitEventType,
             limit: distributedRateLimit
           });
           if (!allowed) {
