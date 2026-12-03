@@ -1081,7 +1081,10 @@ export function attachRealtime(server, {
       await presenceRepository.expireLeases();
       rateLimitPruneCounter += 1;
       if (rateLimitPruneCounter % 4 === 0) {
-        await presenceRepository.pruneRateLimitBuckets({ limit: 500 });
+        await presenceRepository.pruneRateLimitBuckets({ limit: 500 }).catch((error) => {
+          process.stderr.write("Realtime rate-limit cleanup failed: " +
+            (error instanceof Error ? error.message : "unknown error") + String.fromCharCode(10));
+        });
       }
     })().catch(() => {
       closeRealtimeClientsForEventLoss();
