@@ -11,6 +11,8 @@ The first VS Code extension for the Collaboration Platform.
 - Store access tokens in VS Code SecretStorage.
 - Authenticated WebSocket connection to the local server.
 - Live online participant snapshot and join/leave updates.
+- Owner-only participant role management from the Participants view (editor/viewer), backed by the server's authorization checks.
+- Manual refresh of participant permissions from the authoritative session API.
 - Connection status: connecting, connected, reconnecting, offline.
 - Bounded exponential reconnect.
 - Bounded chunked document-transfer receiver with SHA-256 verification and timeout cleanup.
@@ -18,6 +20,7 @@ The first VS Code extension for the Collaboration Platform.
 - Workspace text documents synchronize through Yjs, including local edits, remote edits, and large chunked updates.
 - Offline local Yjs changes are reconciled against the server state vector after reconnect.
 - Viewer participants receive remote text but local edits are reverted.
+- Role changes are enforced by the server on the next realtime operation; other clients refresh displayed role labels on reconnect or manual refresh.
 - Basic cursor and selection awareness is shared with a 50 ms debounce and rendered as participant-colored editor decorations.
 - Configurable server URL and display name.
 
@@ -39,7 +42,8 @@ The server listens on `127.0.0.1:4317` by default.
 3. Run **Collaboration: Start Session**.
 4. Share the copied `session-id:invitation-token` with a second development host.
 5. Run **Collaboration: Join Session** in the second host.
-6. Observe the Participants view and connection status in both windows.
+6. In the owner's Participants view, right-click a participant and choose **Collaboration: Change Participant Role** to switch between editor and viewer.
+7. Observe the Participants view and connection status in both windows.
 
 Before any file content is shared, the extension asks for explicit workspace-sharing consent. You can enable or stop sharing later with **Collaboration: Share Workspace Files** and **Collaboration: Stop Sharing Workspace Files**. The extension synchronizes text documents opened from the active workspace using Yjs. It seeds a new shared document from the first editor's existing file when the server document is empty, applies remote edits to VS Code, sends local edits as Yjs updates, and uses chunked transfers for large payloads. On reconnect it compares local state with the server state vector and retries operations the server has not received. Workspace file text, cursor positions, and the first selection are shared. Cursor/selection messages include Yjs-relative anchors so decorations can remain attached to the referenced content through concurrent insertions; line/character coordinates remain a compatibility fallback. Only the first selection is shared. Terminals, ports, and arbitrary file-system access are not implemented.
 
