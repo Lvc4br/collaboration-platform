@@ -85,7 +85,8 @@ const payloadValidators = {
   "document.update": (p) =>
     isDocumentRef(p) &&
     isBase64WithinLimit(p.updateBase64, MAX_DOCUMENT_UPDATE_BYTES) &&
-    Number.isSafeInteger(p.clientSequence) && p.clientSequence >= 0,
+    ((Number.isSafeInteger(p.clientSequence) && p.clientSequence >= 0 && p.serverSequence === undefined) ||
+      (p.clientSequence === undefined && Number.isSafeInteger(p.serverSequence) && p.serverSequence >= 0)),
   "document.awareness": (p) =>
     isDocumentRef(p) &&
     isRecord(p.state) &&
@@ -141,6 +142,12 @@ export function validateEnvelope(value) {
   if (!isIsoDate(value.sentAt)) errors.push("sentAt must be a canonical ISO-8601 timestamp.");
   if (!MESSAGE_TYPES.includes(value.type)) errors.push("Unknown message type.");
   else if (!payloadValidators[value.type](value.payload)) errors.push("Invalid payload for message type.");
+  else if (value.type === "document.update") {
+    const isServerUpdate = value.senderId === "server";
+    if (isServerUpdate !== (value.payload.serverSequence !== undefined)) {
+      errors.push("document.update sequence field does not match its sender.");
+    }
+  }
 
   return { valid: errors.length === 0, errors };
 }
