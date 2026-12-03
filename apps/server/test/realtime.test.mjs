@@ -1389,3 +1389,44 @@ test("participant realtime rate limits are shared across gateway connections", {
     await gatewayA.close();
   }
 });
+
+
+test("session connection admission is enforced across separate realtime gateways", { timeout: 15000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  const gatewayA = await setup({
+    repository, presenceRepository, maxConnectionsPerSession: 1, maxTotalConnections: 10
+  });
+  const gatewayB = await setup({
+    repository, presenceRepository, maxConnectionsPerSession: 1, maxTotalConnections: 10
+  });
+  let owner;
+  let rejected;
+  try {
+    const host = await createSession(gatewayA.baseUrl);
+    owner = connect(gatewayA.wsUrl, host.accessToken);
+    const ownerSnapshot = nextMessage(owner, "owner snapshot");
+    await once(owner, "open");
+    assert.equal((await ownerSnapshot).type, "session.snapshot");
+
+    const guestResponse = await fetch(`${gatewayA.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Second gateway", inviteToken: host.inviteToken })
+    });
+    assert.equal(guestResponse.status, 201);
+    const guest = await guestResponse.json();
+    rejected = connect(gatewayB.wsUrl, guest.accessToken);
+    const closePromise = once(rejected, "close");
+    await once(rejected, "open");
+    const [code, reason] = await closePromise;
+    assert.equal(code, 1013);
+    assert.equal(reason.toString(), "Session connection limit reached.");
+  } finally {
+    rejected?.terminate();
+    owner?.terminate();
+    await gatewayB.close();
+    await gatewayA.close();
+  }
+});
+
