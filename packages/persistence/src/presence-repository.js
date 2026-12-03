@@ -9,7 +9,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const DOCUMENT_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const RATE_LIMIT_EVENT_TYPES = new Set([
   "presence.update", "document.open", "document.sync.request",
-  "document.update", "document.awareness", "document.close"
+  "document.update", "document.awareness", "document.close",
+  "document.transfer.start", "document.transfer.chunk", "document.transfer.control"
 ]);
 const DEFAULT_RATE_LIMIT_PRUNE_BATCH_SIZE = 500;
 const MAX_RATE_LIMIT_PRUNE_BATCH_SIZE = 5_000;
