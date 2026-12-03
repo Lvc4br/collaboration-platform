@@ -196,6 +196,8 @@ test("Postgres presence repository writes lease changes and publishes transactio
   }]);
 
   assert.ok(calls.some((call) => call.sql.includes("INSERT INTO collaboration_presence_leases")));
+  assert.ok(calls.some((call) => call.sql.includes("pg_advisory_xact_lock($1, 1)")));
+  assert.ok(calls.some((call) => call.sql.includes("pg_advisory_xact_lock_shared($1, 1)")));
   assert.ok(calls.filter((call) => call.sql.includes("pg_notify('collaboration_presence_events'")).length >= 1);
   assert.ok(calls.some((call) => call.sql.includes("pg_notify('collaboration_awareness_events'")));
   assert.ok(calls.some((call) => call.sql === "COMMIT"));
