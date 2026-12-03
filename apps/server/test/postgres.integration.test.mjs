@@ -82,28 +82,47 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     );
 
     const presence = new PostgresPresenceRepository(scopedPool);
-    const sessionAdmissionGateways = Array.from({ length: 6 }, () => randomUUID());
+    const rateLimitAdapters = Array.from({ length: 4 }, () => new PostgresPresenceRepository(scopedPool));
+    const rateLimitAttempts = await Promise.all(Array.from({ length: 64 }, (_, index) =>
+      rateLimitAdapters[index % rateLimitAdapters.length].consumeRateLimit({
+        sessionId, participantId, eventType: "document.update", limit: 12
+      })
+    ));
+    const acceptedRateLimitAttempts = rateLimitAttempts.filter(Boolean).length;
+    const rateLimitBuckets = await scopedPool.query(
+      `SELECT hit_count FROM collaboration_realtime_rate_limit_buckets
+       WHERE session_id = $1 AND participant_id = $2 AND event_type = 'document.update'`,
+      [sessionId, participantId]
+    );
+    assert.ok(rateLimitBuckets.rows.length >= 1);
+    assert.ok(rateLimitBuckets.rows.every((row) => row.hit_count <= 12),
+      "no fixed-minute bucket may exceed the shared participant budget");
+    assert.equal(acceptedRateLimitAttempts,
+      rateLimitBuckets.rows.reduce((total, row) => total + row.hit_count, 0),
+      "concurrent requests across independent adapters must match committed bucket counts");
+
+    const sessionAdmissionGateways = Array.from({ length: 48 }, () => randomUUID());
     const sessionAdmissionResults = await Promise.allSettled(
       sessionAdmissionGateways.map((gatewayId) => presence.joinPresence({
         gatewayId, connectionId: randomUUID(), sessionId, participantId,
         displayName: "Admission tester", role: "editor",
-        maxConnectionsPerSession: 3, maxTotalConnections: 100
+        maxConnectionsPerSession: 8, maxTotalConnections: 100
       }))
     );
-    assert.equal(sessionAdmissionResults.filter((result) => result.status === "fulfilled").length, 3);
+    assert.equal(sessionAdmissionResults.filter((result) => result.status === "fulfilled").length, 8);
     assert.ok(sessionAdmissionResults.filter((result) => result.status === "rejected")
       .every((result) => result.reason.code === "PRESENCE_CAPACITY_REACHED" && result.reason.scope === "session"));
     await Promise.all(sessionAdmissionGateways.map((gatewayId) => presence.removeGateway({ gatewayId })));
 
-    const globalAdmissionGateways = Array.from({ length: 5 }, () => randomUUID());
+    const globalAdmissionGateways = Array.from({ length: 32 }, () => randomUUID());
     const globalAdmissionResults = await Promise.allSettled(
       globalAdmissionGateways.map((gatewayId) => presence.joinPresence({
         gatewayId, connectionId: randomUUID(), sessionId, participantId,
         displayName: "Admission tester", role: "editor",
-        maxConnectionsPerSession: 100, maxTotalConnections: 2
+        maxConnectionsPerSession: 100, maxTotalConnections: 6
       }))
     );
-    assert.equal(globalAdmissionResults.filter((result) => result.status === "fulfilled").length, 2);
+    assert.equal(globalAdmissionResults.filter((result) => result.status === "fulfilled").length, 6);
     assert.ok(globalAdmissionResults.filter((result) => result.status === "rejected")
       .every((result) => result.reason.code === "PRESENCE_CAPACITY_REACHED" && result.reason.scope === "global"));
     await Promise.all(globalAdmissionGateways.map((gatewayId) => presence.removeGateway({ gatewayId })));
@@ -367,7 +386,8 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       const realtime = attachRealtime(server, {
         repository: sessions,
         documentRepository: sharedDocuments,
-        presenceRepository: sharedPresence
+        presenceRepository: sharedPresence,
+        eventRateLimits: { "document.update": 1 }
       });
       await realtime.ready;
       server.listen(0, "127.0.0.1");
@@ -390,6 +410,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     const gatewayOne = await createGateway();
     let gatewayTwo;
     let ownerSocket;
+    let ownerReplicaSocket;
     let guestSocket;
     let e2eSessionId;
     const sourceDocument = createSharedDocument();
@@ -442,6 +463,16 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       assert.equal(joinEvent.type, "session.join");
       assert.equal(joinEvent.payload.participantId, guest.participantId);
 
+      ownerReplicaSocket = new WebSocket(gatewayTwo.wsUrl, {
+        headers: { authorization: `Bearer ${host.accessToken}` }
+      });
+      const ownerReplicaSnapshotPromise = new Promise((resolve, reject) => {
+        ownerReplicaSocket.once("message", (data) => resolve(JSON.parse(data.toString())));
+        ownerReplicaSocket.once("error", reject);
+      });
+      await once(ownerReplicaSocket, "open");
+      assert.equal((await ownerReplicaSnapshotPromise).type, "session.snapshot");
+
       const ownerDocumentSync = nextSocketMessage(ownerSocket, "document.sync.response");
       ownerSocket.send(JSON.stringify(createEnvelope({
         type: "document.open", sessionId: host.sessionId, senderId: host.participantId,
@@ -456,8 +487,16 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       })));
       assert.equal((await guestDocumentSync).type, "document.sync.response");
 
+      const ownerReplicaDocumentSync = nextSocketMessage(ownerReplicaSocket, "document.sync.response");
+      ownerReplicaSocket.send(JSON.stringify(createEnvelope({
+        type: "document.open", sessionId: host.sessionId, senderId: host.participantId,
+        payload: { documentId: "cross-gateway-awareness.ts" }
+      })));
+      assert.equal((await ownerReplicaDocumentSync).type, "document.sync.response");
+
       sourceDocument.getText().insert(0, "PostgreSQL cross-gateway edit");
-      const remoteDocumentUpdate = nextSocketMessage(guestSocket, "document.update");
+      const remoteDocumentUpdate = nextSocketMessage(ownerReplicaSocket, "document.update");
+      const guestDocumentUpdate = nextSocketMessage(guestSocket, "document.update");
       ownerSocket.send(JSON.stringify(createEnvelope({
         type: "document.update", sessionId: host.sessionId, senderId: host.participantId,
         payload: {
@@ -469,6 +508,21 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       const forwardedUpdate = await remoteDocumentUpdate;
       assert.ok(Number.isSafeInteger(forwardedUpdate.payload.serverSequence));
       assert.ok(forwardedUpdate.payload.serverSequence >= 1);
+      await guestDocumentUpdate;
+
+      sourceDocument.getText().insert(sourceDocument.getText().length, " blocked by shared participant budget");
+      const rateLimitResponse = nextSocketMessage(ownerReplicaSocket, "protocol.error");
+      ownerReplicaSocket.send(JSON.stringify(createEnvelope({
+        type: "document.update", sessionId: host.sessionId, senderId: host.participantId,
+        payload: {
+          documentId: "cross-gateway-awareness.ts",
+          updateBase64: Buffer.from(sourceDocument.encodeState()).toString("base64"),
+          clientSequence: 2
+        }
+      })));
+      const rateLimited = await rateLimitResponse;
+      assert.equal(rateLimited.payload.code, "RATE_LIMITED");
+
       const replicaDocument = createSharedDocument();
       try {
         replicaDocument.applyUpdate(new Uint8Array(Buffer.from(forwardedUpdate.payload.updateBase64, "base64")));
@@ -510,6 +564,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     } finally {
       sourceDocument.destroy();
       guestSocket?.terminate();
+      ownerReplicaSocket?.terminate();
       ownerSocket?.terminate();
       await gatewayTwo?.close();
       await gatewayOne.close();
