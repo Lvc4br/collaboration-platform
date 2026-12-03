@@ -11,7 +11,7 @@ The package intentionally does not install or construct a PostgreSQL driver. The
 
 ## PostgreSQL setup
 
-The server migration runner applies all numbered SQL migrations (currently `001`–`007`) before opening the HTTP listener. Inject the same configured `pg.Pool` into the session, document, and presence repositories:
+The server migration runner applies all numbered SQL migrations (currently `001`–`008`) before opening the HTTP listener. Inject the same configured `pg.Pool` into the session, document, and presence repositories:
 
 ```js
 import pg from "pg";
@@ -49,6 +49,8 @@ newer connection for the same participant.
 - `leavePresence({ gatewayId, connectionId })`
 - `heartbeat({ gatewayId, connectionIds, leaseMs })`
 - `setActivity({ gatewayId, connectionId, sessionId, participantId, state, cursor })`
+- `consumeRateLimit({ sessionId, participantId, eventType, limit })` — atomically consumes a participant-wide event budget shared across gateways.
+- `pruneRateLimitBuckets({ limit })` — deletes expired minute buckets in bounded batches.
 - `listActive({ sessionId })` — aggregates active connections and the latest activity state/cursor per participant.
 - `expireLeases({ limit })` — deletes at most 500 expired leases per call by default; the batch limit is configurable from 1 to 5,000.
 - `removeGateway({ gatewayId })`
@@ -80,3 +82,8 @@ these leases into document open/close and cross-gateway realtime fan-out.
 Migration `007_presence_activity_leases.sql` stores ephemeral `active`, `idle`, or `focused` state and an optional editor cursor per live WebSocket connection. Activity rows are tied to the exact presence lease by a composite foreign key and cascade away when that connection leaves or expires.
 
 `setActivity` accepts only an active lease, validates cursor URI/coordinates, and publishes a compact presence notification in the same transaction. `listActive` chooses the most recently updated activity across all active connections for each participant; if that connection closes, another live connection becomes the source, or the participant returns to the default `active` state. Activity data is ephemeral and is never written to the document journal.
+
+
+## Distributed realtime rate limits
+
+Migration `008_realtime_rate_limits.sql` stores fixed UTC-minute buckets keyed by session, participant, and event type. PostgreSQL upserts enforce the limit atomically across all gateway processes; a rejected event does not increment the bucket. The bucket expires after two minutes and gateways prune expired rows in bounded batches. The in-memory adapter implements the same contract for multi-gateway tests.
