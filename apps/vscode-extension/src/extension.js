@@ -538,7 +538,7 @@ function activate(context) {
         );
         realtime?.applyParticipantRoles(result.session.participants);
         void vscode.window.showInformationMessage(
-          `${target.displayName ?? target.label} is now a ${roleChoice.role}. Their permissions are enforced by the server immediately.`
+          `${target.displayName ?? target.label} is now a ${roleChoice.role}. The server checks the new permission on their next realtime operation.`
         );
       } catch (error) {
         void vscode.window.showErrorMessage(`Could not change participant role: ${error.message}`);
