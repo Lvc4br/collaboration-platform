@@ -237,31 +237,39 @@ export function attachRealtime(server, {
   async function syncDocumentAwareness(sessionId, documentId) {
     const entry = documents.get(documentKey(sessionId, documentId));
     if (!entry) return;
-    const online = await presenceRepository.listAwareness({ sessionId, documentId });
-    const active = new Map(online.map((item) => [item.participantId, item.state]));
+    // Notifications are wake-up signals and can be delivered concurrently.
+    // Serialize authoritative snapshots per document so an older read cannot
+    // overwrite a newer awareness state after completing out of order.
+    const operation = (entry.awarenessQueue ?? Promise.resolve()).then(async () => {
+      if (isClosing || !documents.has(documentKey(sessionId, documentId))) return;
+      const online = await presenceRepository.listAwareness({ sessionId, documentId });
+      const active = new Map(online.map((item) => [item.participantId, item.state]));
 
-    for (const [participantId] of entry.awareness) {
-      if (active.has(participantId)) continue;
-      entry.awareness.delete(participantId);
-      broadcastDocument(entry, createEnvelope({
-        type: "document.awareness.remove",
-        sessionId,
-        senderId: "server",
-        payload: { documentId, participantId }
-      }));
-    }
+      for (const [participantId] of entry.awareness) {
+        if (active.has(participantId)) continue;
+        entry.awareness.delete(participantId);
+        broadcastDocument(entry, createEnvelope({
+          type: "document.awareness.remove",
+          sessionId,
+          senderId: "server",
+          payload: { documentId, participantId }
+        }));
+      }
 
-    for (const item of online) {
-      const previous = entry.awareness.get(item.participantId);
-      if (previous && JSON.stringify(previous) === JSON.stringify(item.state)) continue;
-      entry.awareness.set(item.participantId, item.state);
-      broadcastDocument(entry, createEnvelope({
-        type: "document.awareness",
-        sessionId,
-        senderId: item.participantId,
-        payload: { documentId, state: item.state }
-      }));
-    }
+      for (const item of online) {
+        const previous = entry.awareness.get(item.participantId);
+        if (previous && JSON.stringify(previous) === JSON.stringify(item.state)) continue;
+        entry.awareness.set(item.participantId, item.state);
+        broadcastDocument(entry, createEnvelope({
+          type: "document.awareness",
+          sessionId,
+          senderId: item.participantId,
+          payload: { documentId, state: item.state }
+        }));
+      }
+    });
+    entry.awarenessQueue = operation.catch(() => {});
+    return operation;
   }
 
   async function handlePresenceEvent(event) {
