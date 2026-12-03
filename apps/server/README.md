@@ -51,6 +51,6 @@ Do not commit database credentials. Use a secret manager or deployment environme
 
 - Cluster-wide presence and connection admission require PostgreSQL mode; in-memory mode is process-local.
 - The cluster-wide limits use PostgreSQL advisory locks and active connection leases; they do not provide a multi-region global consensus system.
-- Active permission changes are revalidated on messages and heartbeat, but are not pushed immediately to every connected client.
+- Participant role changes are fanned out to connected gateways through the PostgreSQL presence notification stream; authorization is still revalidated on every realtime operation.
 - Workspace file writes, path authorization, terminal, debugger, and remote execution are not implemented.
 - This remains pre-alpha software; do not expose an unreviewed deployment publicly.
