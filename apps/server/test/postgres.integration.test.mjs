@@ -97,12 +97,29 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     assert.deepEqual(await presence.listActive({ sessionId }), [{
       participantId, displayName: "Presence tester", role: "editor", connections: 2, state: "active"
     }]);
+    const cursorA = { documentUri: "file:///workspace/a.ts", line: 4, character: 9 };
+    const cursorB = { documentUri: "file:///workspace/b.ts", line: 8, character: 2 };
+    assert.equal(await presence.setActivity({
+      gatewayId: gatewayA, connectionId: connectionA, sessionId, participantId,
+      state: "idle", cursor: cursorA
+    }), true);
+    assert.equal(await presence.setActivity({
+      gatewayId: gatewayB, connectionId: connectionB, sessionId, participantId,
+      state: "focused", cursor: cursorB
+    }), true);
+    assert.deepEqual(await presence.listActive({ sessionId }), [{
+      participantId, displayName: "Presence tester", role: "editor", connections: 2,
+      state: "focused", cursor: cursorB
+    }]);
     assert.deepEqual(await presence.heartbeat({ gatewayId: gatewayA, connectionIds: [connectionA] }), [connectionA]);
-    assert.deepEqual(await presence.leavePresence({ gatewayId: gatewayA, connectionId: connectionA }), {
+    assert.deepEqual(await presence.leavePresence({ gatewayId: gatewayB, connectionId: connectionB }), {
       removed: true, sessionId, participantId
     });
-    assert.deepEqual((await presence.listActive({ sessionId })).map((item) => item.connections), [1]);
-    assert.equal(await presence.removeGateway({ gatewayId: gatewayB }), 1);
+    assert.deepEqual(await presence.listActive({ sessionId }), [{
+      participantId, displayName: "Presence tester", role: "editor", connections: 1,
+      state: "idle", cursor: cursorA
+    }]);
+    assert.equal(await presence.removeGateway({ gatewayId: gatewayA }), 1);
     assert.deepEqual(await presence.listActive({ sessionId }), []);
 
     const expiringGateway = randomUUID();
