@@ -55,7 +55,8 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] Initial visual identity and status states.
 - [x] Explicit workspace-sharing consent and sensitive-path exclusions.
 - [x] Participant-colored cursor and selection decorations.
-- [ ] Permission management and richer session summary.
+- [x] Owner-managed participant editor/viewer roles from the VS Code Participants view, backed by server-side authorization.
+- [ ] Live cross-gateway role-change notifications and richer session summary.
 - [ ] VSIX packaging, accessibility, localization, UX polish, and marketplace release.
 
 ## M5 — Secure local capabilities

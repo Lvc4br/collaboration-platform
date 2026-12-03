@@ -24,7 +24,8 @@
     "onCommand:collaborationPlatform.startSession",
     "onCommand:collaborationPlatform.joinSession",
     "onCommand:collaborationPlatform.enableWorkspaceSync",
-    "onCommand:collaborationPlatform.disableWorkspaceSync"
+    "onCommand:collaborationPlatform.disableWorkspaceSync",
+    "onCommand:collaborationPlatform.changeParticipantRole"
   ],
   "contributes": {
     "viewsContainers": {
@@ -84,6 +85,11 @@
         "command": "collaborationPlatform.disableWorkspaceSync",
         "title": "Collaboration: Stop Sharing Workspace Files",
         "icon": "$(lock)"
+      },
+      {
+        "command": "collaborationPlatform.changeParticipantRole",
+        "title": "Collaboration: Change Participant Role",
+        "icon": "$(shield)"
       }
     ],
     "menus": {
@@ -123,6 +129,13 @@
         {
           "command": "collaborationPlatform.refresh"
         }
+      ],
+      "view/item/context": [
+        {
+          "command": "collaborationPlatform.changeParticipantRole",
+          "when": "view == collaborationPlatform.participants && viewItem == collaborationManagedParticipant",
+          "group": "1_manage"
+        }
       ]
     },
     "configuration": {
@@ -142,7 +155,7 @@
     }
   },
   "scripts": {
-    "lint": "node --check src/extension.js && node --check src/document-transfer.js && node --check src/document-sync.js",
+    "lint": "node --check src/extension.js && node --check src/participant-roles.js && node --check src/document-transfer.js && node --check src/document-sync.js",
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
