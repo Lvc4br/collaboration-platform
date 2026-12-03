@@ -126,7 +126,7 @@ export interface PresenceRepository {
   setAwareness(input: DocumentAwarenessLeaseInput): Promise<boolean>;
   removeAwareness(input: { gatewayId: string; connectionId: string; documentId: string }): Promise<boolean>;
   listAwareness(input: { sessionId: string; documentId: string }): Promise<ActiveDocumentAwareness[]>;
-  notifyParticipantRoleChange(input: { sessionId: string; participantId: string }): Promise<boolean>;
+  notifyParticipantRoleChange(input: { sessionId: string; participantId: string; role: "editor" | "viewer" }): Promise<boolean>;
   expireLeases(input?: { limit?: number }): Promise<number>;
   removeGateway(input: { gatewayId: string }): Promise<number>;
   subscribe?(
