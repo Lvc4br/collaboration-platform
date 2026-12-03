@@ -23,11 +23,15 @@ async function setup({
   allowedOrigins,
   maxPendingUpgrades
 } = {}) {
-  const server = createCollaborationServer({ repository });
+  const activePresenceRepository = presenceRepository ?? new InMemoryPresenceRepository();
+  const server = createCollaborationServer({
+    repository,
+    onParticipantRoleChanged: (event) => activePresenceRepository.notifyParticipantRoleChange(event)
+  });
   const realtime = attachRealtime(server, {
     repository,
     documentRepository,
-    ...(presenceRepository === undefined ? {} : { presenceRepository }),
+    presenceRepository: activePresenceRepository,
     ...(gatewayId === undefined ? {} : { gatewayId }),
     ...(presenceLeaseMs === undefined ? {} : { presenceLeaseMs }),
     eventRateLimits,
