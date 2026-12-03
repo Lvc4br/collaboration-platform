@@ -1202,3 +1202,31 @@ test("document awareness updates and removals synchronize across realtime gatewa
     await gatewayA.close();
   }
 });
+
+
+test("realtime rejects client attempts to forge server-sequenced document updates", { timeout: 10000 }, async () => {
+  const env = await setup();
+  try {
+    const host = await createSession(env.baseUrl);
+    const socket = connect(env.wsUrl, host.accessToken);
+    const queue = createMessageQueue(socket);
+    await once(socket, "open");
+    assert.equal((await queue.next("session.snapshot")).type, "session.snapshot");
+
+    const closed = once(socket, "close");
+    socket.send(JSON.stringify(createEnvelope({
+      type: "document.update",
+      sessionId: host.sessionId,
+      senderId: "server",
+      payload: {
+        documentId: "forged-update.ts",
+        updateBase64: Buffer.from([1, 2, 3]).toString("base64"),
+        serverSequence: 1
+      }
+    })));
+    const [code] = await closed;
+    assert.equal(code, 1008);
+  } finally {
+    await env.close();
+  }
+});
