@@ -132,5 +132,37 @@ and chunked-transfer traffic use their own event buckets. Each gateway retains
 its local per-socket limiter as an earlier backstop; expired database buckets
 are pruned in bounded batches.
 
-Global connection admission is still enforced per gateway, not as a
-cluster-wide connection budget. Broader abuse/load testing remains open.
+## Cluster-wide connection admission
+
+The gateway retains its per-process pending-upgrade and room-size checks as
+early rejection layers. In PostgreSQL mode, every admitted WebSocket must also
+acquire a durable presence lease through the shared connection-admission
+transaction.
+
+Before inserting a lease, PostgreSQL obtains a transaction-scoped exclusive
+advisory lock and counts all unexpired leases, both globally and for the target
+session. The repository rejects the admission when either configured cap would
+be exceeded. The lock serializes concurrent admissions across processes, so
+two gateways cannot both observe the same remaining capacity and over-admit.
+
+Heartbeat renewals take the matching shared advisory lock. This coordinates
+renewal with admission counting: an expired lease is never revived, and a
+heartbeat cannot race a new admission count in a way that temporarily hides an
+active connection. Lease expiry and graceful gateway cleanup release capacity
+without requiring a separate counter reconciliation process.
+
+The defaults are 32 simultaneous connections per session and 500 total
+connections across the deployment. Configure
+`COLLABORATION_MAX_CONNECTIONS_PER_SESSION` (1–1,000) and
+`COLLABORATION_MAX_TOTAL_CONNECTIONS` (1–5,000). In-memory mode enforces the
+same semantics only among gateways sharing one repository object; cluster-wide
+admission requires PostgreSQL mode.
+
+Migration 008 adds fixed UTC-minute participant rate-limit buckets. A single
+atomic upsert consumes the budget for a session, participant, and event type,
+so additional sockets or gateways do not multiply the allowance. Local
+per-socket limits remain an earlier backstop. Expired buckets are pruned in
+bounded batches.
+
+Broader abuse/load testing, multi-region admission, and operational capacity
+monitoring remain open.
