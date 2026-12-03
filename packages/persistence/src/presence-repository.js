@@ -1,14 +1,24 @@
 import { subscribePostgresNotifications } from "./postgres-notification-listener.js";
 
 const DEFAULT_LEASE_MS = 90_000;
+const DEFAULT_EXPIRY_BATCH_SIZE = 500;
+const MAX_EXPIRY_BATCH_SIZE = 5_000;
 const MIN_LEASE_MS = 10_000;
 const MAX_LEASE_MS = 10 * 60_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const DOCUMENT_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 function validateUuid(value, field) {
   if (typeof value !== "string" || !UUID.test(value)) {
     throw new TypeError(`${field} must be a valid UUID.`);
   }
+}
+
+function validateExpiryBatchSize(value = DEFAULT_EXPIRY_BATCH_SIZE) {
+  if (!Number.isSafeInteger(value) || value < 1 || value > MAX_EXPIRY_BATCH_SIZE) {
+    throw new RangeError(`expiry batch size must be between 1 and ${MAX_EXPIRY_BATCH_SIZE}.`);
+  }
+  return value;
 }
 
 function validateLeaseMs(value = DEFAULT_LEASE_MS) {
@@ -33,6 +43,36 @@ function validateParticipant(input) {
 }
 
 const presenceEvent = (sessionId, participantId) => JSON.stringify({ sessionId, participantId });
+
+function validateAwarenessInput(input) {
+  validateUuid(input.gatewayId, "gatewayId");
+  validateUuid(input.connectionId, "connectionId");
+  validateUuid(input.sessionId, "sessionId");
+  validateUuid(input.participantId, "participantId");
+  if (typeof input.documentId !== "string" || !DOCUMENT_ID.test(input.documentId)) {
+    throw new TypeError("documentId must be a safe identifier of at most 128 characters.");
+  }
+  if (!input.state || typeof input.state !== "object" || Array.isArray(input.state)) {
+    throw new TypeError("awareness state must be an object.");
+  }
+  let stateJson;
+  try { stateJson = JSON.stringify(input.state); } catch {
+    throw new TypeError("awareness state must be JSON serializable.");
+  }
+  if (typeof stateJson !== "string") throw new TypeError("awareness state must serialize to a JSON object.");
+  if (Buffer.byteLength(stateJson, "utf8") > 4_096) {
+    throw new RangeError("awareness state exceeds the 4096-byte limit.");
+  }
+  return stateJson;
+}
+
+function validateAwarenessReference({ sessionId, documentId }) {
+  validateUuid(sessionId, "sessionId");
+  if (typeof documentId !== "string" || !DOCUMENT_ID.test(documentId)) {
+    throw new TypeError("documentId must be a safe identifier of at most 128 characters.");
+  }
+}
+
 
 /**
  * PostgreSQL-backed per-connection presence leases.
@@ -135,29 +175,122 @@ export class PostgresPresenceRepository {
     }));
   }
 
-  async expireLeases() {
+  async expireLeases({ limit = DEFAULT_EXPIRY_BATCH_SIZE } = {}) {
+    validateExpiryBatchSize(limit);
     return this.#transaction(async (client) => {
       const result = await client.query(
-        `WITH expired AS (
-           DELETE FROM collaboration_presence_leases
+        `WITH candidates AS (
+           SELECT gateway_id, connection_id
+           FROM collaboration_presence_leases
            WHERE lease_expires_at <= NOW()
-           RETURNING connection_id
+           ORDER BY lease_expires_at ASC, gateway_id ASC, connection_id ASC
+           LIMIT $1
+           FOR UPDATE SKIP LOCKED
+         ), expired AS (
+           DELETE FROM collaboration_presence_leases AS leases
+           USING candidates
+           WHERE leases.gateway_id = candidates.gateway_id
+             AND leases.connection_id = candidates.connection_id
+           RETURNING leases.connection_id
          )
-         SELECT COUNT(*)::int AS expired_count FROM expired`
+         SELECT COUNT(*)::int AS expired_count FROM expired`,
+        [limit]
       );
       return Number(result.rows[0]?.expired_count ?? 0);
     });
+  }
+
+  async setAwareness(input) {
+    const stateJson = validateAwarenessInput(input);
+    return this.#transaction(async (client) => {
+      const stored = await client.query(
+        `INSERT INTO collaboration_document_awareness_leases
+          (gateway_id, connection_id, session_id, participant_id, document_id, state, updated_at)
+         SELECT $1, $2, $3, $4, $5, $6::jsonb, clock_timestamp()
+         WHERE EXISTS (
+           SELECT 1 FROM collaboration_presence_leases
+           WHERE gateway_id = $1 AND connection_id = $2 AND session_id = $3
+             AND participant_id = $4 AND lease_expires_at > NOW()
+         )
+         ON CONFLICT (gateway_id, connection_id, document_id)
+         DO UPDATE SET state = EXCLUDED.state, updated_at = clock_timestamp()
+         WHERE collaboration_document_awareness_leases.session_id = EXCLUDED.session_id
+           AND collaboration_document_awareness_leases.participant_id = EXCLUDED.participant_id
+         RETURNING connection_id`,
+        [input.gatewayId, input.connectionId, input.sessionId, input.participantId, input.documentId, stateJson]
+      );
+      if (!stored.rows[0]) return false;
+      await client.query(
+        "SELECT pg_notify('collaboration_awareness_events', $1)",
+        [JSON.stringify({
+          sessionId: input.sessionId, documentId: input.documentId,
+          participantId: input.participantId, gatewayId: input.gatewayId
+        })]
+      );
+      return true;
+    });
+  }
+
+  async removeAwareness({ gatewayId, connectionId, documentId }) {
+    validateUuid(gatewayId, "gatewayId");
+    validateUuid(connectionId, "connectionId");
+    if (typeof documentId !== "string" || !DOCUMENT_ID.test(documentId)) {
+      throw new TypeError("documentId must be a safe identifier of at most 128 characters.");
+    }
+    return this.#transaction(async (client) => {
+      const result = await client.query(
+        `DELETE FROM collaboration_document_awareness_leases
+         WHERE gateway_id = $1 AND connection_id = $2 AND document_id = $3
+         RETURNING session_id, participant_id`,
+        [gatewayId, connectionId, documentId]
+      );
+      return Boolean(result.rows[0]);
+    });
+  }
+
+  async listAwareness({ sessionId, documentId }) {
+    validateAwarenessReference({ sessionId, documentId });
+    const result = await this.pool.query(
+      `SELECT DISTINCT ON (awareness.participant_id)
+              awareness.participant_id, awareness.state, awareness.updated_at
+       FROM collaboration_document_awareness_leases AS awareness
+       JOIN collaboration_presence_leases AS presence
+         ON presence.gateway_id = awareness.gateway_id
+        AND presence.connection_id = awareness.connection_id
+        AND presence.session_id = awareness.session_id
+        AND presence.participant_id = awareness.participant_id
+       WHERE awareness.session_id = $1 AND awareness.document_id = $2
+         AND presence.lease_expires_at > NOW()
+       ORDER BY awareness.participant_id, awareness.updated_at DESC, awareness.gateway_id DESC, awareness.connection_id DESC`,
+      [sessionId, documentId]
+    );
+    return result.rows.map((row) => ({
+      participantId: row.participant_id,
+      state: row.state,
+      updatedAt: row.updated_at
+    }));
   }
 
   async subscribe(listener, options = {}) {
     if (typeof listener !== "function") throw new TypeError("A presence event listener is required.");
     return subscribePostgresNotifications(this.pool, {
       ...options,
-      channels: ["collaboration_presence_events"],
-      listener: (_channel, event) => {
+      channels: ["collaboration_presence_events", "collaboration_awareness_events"],
+      listener: (channel, event) => {
         if (typeof event?.sessionId !== "string" || !UUID.test(event.sessionId) ||
             typeof event?.participantId !== "string" || !UUID.test(event.participantId)) return;
-        return listener(event);
+        if (channel === "collaboration_presence_events") return listener(event);
+        if (channel === "collaboration_awareness_events") {
+          if (typeof event?.documentId !== "string" || !DOCUMENT_ID.test(event.documentId) ||
+              typeof event?.gatewayId !== "string" || !UUID.test(event.gatewayId)) return;
+          return listener({
+            type: "awareness",
+            sessionId: event.sessionId,
+            documentId: event.documentId,
+            participantId: event.participantId,
+            gatewayId: event.gatewayId
+          });
+        }
       }
     });
   }
@@ -178,12 +311,27 @@ export class PostgresPresenceRepository {
 
 export class InMemoryPresenceRepository {
   #leases = new Map();
+  #awareness = new Map();
   #listeners = new Set();
 
-  #publish(sessionId, participantId) {
-    const event = { sessionId, participantId };
+  #publish(event) {
     for (const listener of this.#listeners) {
       try { Promise.resolve(listener(event)).catch(() => {}); } catch { /* isolate subscribers */ }
+    }
+  }
+
+  #publishAwareness(lease, documentId) {
+    this.#publish({
+      type: "awareness", sessionId: lease.sessionId, documentId,
+      participantId: lease.participantId, gatewayId: lease.gatewayId
+    });
+  }
+
+  #removeAwarenessForConnection(gatewayId, connectionId) {
+    for (const [key, awareness] of this.#awareness) {
+      if (awareness.gatewayId !== gatewayId || awareness.connectionId !== connectionId) continue;
+      this.#awareness.delete(key);
+      this.#publishAwareness(awareness, awareness.documentId);
     }
   }
 
@@ -211,7 +359,7 @@ export class InMemoryPresenceRepository {
       role: input.role,
       expiresAt: Date.now() + leaseMs
     });
-    this.#publish(input.sessionId, input.participantId);
+    this.#publish({ sessionId: input.sessionId, participantId: input.participantId });
     return { joined: true, connectionId: input.connectionId };
   }
 
@@ -221,9 +369,65 @@ export class InMemoryPresenceRepository {
     const key = JSON.stringify([gatewayId, connectionId]);
     const lease = this.#leases.get(key);
     if (!lease) return { removed: false };
+    this.#removeAwarenessForConnection(gatewayId, connectionId);
     this.#leases.delete(key);
-    this.#publish(lease.sessionId, lease.participantId);
+    this.#publish({ sessionId: lease.sessionId, participantId: lease.participantId });
     return { removed: true, sessionId: lease.sessionId, participantId: lease.participantId };
+  }
+
+  async setAwareness(input) {
+    const stateJson = validateAwarenessInput(input);
+    const leaseKey = JSON.stringify([input.gatewayId, input.connectionId]);
+    const lease = this.#leases.get(leaseKey);
+    if (!lease || lease.sessionId !== input.sessionId || lease.participantId !== input.participantId ||
+        lease.expiresAt <= Date.now()) return false;
+    const key = JSON.stringify([input.gatewayId, input.connectionId, input.documentId]);
+    const latestParticipantUpdate = Math.max(0, ...[...this.#awareness.values()]
+      .filter((item) => item.sessionId === input.sessionId && item.documentId === input.documentId &&
+        item.participantId === input.participantId)
+      .map((item) => item.updatedAt));
+    this.#awareness.set(key, {
+      gatewayId: input.gatewayId, connectionId: input.connectionId,
+      sessionId: input.sessionId, participantId: input.participantId,
+      documentId: input.documentId, state: JSON.parse(stateJson),
+      updatedAt: Math.max(Date.now(), latestParticipantUpdate + 1)
+    });
+    this.#publishAwareness(lease, input.documentId);
+    return true;
+  }
+
+  async removeAwareness({ gatewayId, connectionId, documentId }) {
+    validateUuid(gatewayId, "gatewayId");
+    validateUuid(connectionId, "connectionId");
+    if (typeof documentId !== "string" || !DOCUMENT_ID.test(documentId)) {
+      throw new TypeError("documentId must be a safe identifier of at most 128 characters.");
+    }
+    const key = JSON.stringify([gatewayId, connectionId, documentId]);
+    const awareness = this.#awareness.get(key);
+    if (!awareness) return false;
+    this.#awareness.delete(key);
+    this.#publishAwareness(awareness, documentId);
+    return true;
+  }
+
+  async listAwareness({ sessionId, documentId }) {
+    validateAwarenessReference({ sessionId, documentId });
+    const now = Date.now();
+    const participants = new Map();
+    for (const awareness of this.#awareness.values()) {
+      const lease = this.#leases.get(JSON.stringify([awareness.gatewayId, awareness.connectionId]));
+      if (!lease || lease.expiresAt <= now || awareness.sessionId !== sessionId ||
+          awareness.documentId !== documentId) continue;
+      const current = participants.get(awareness.participantId);
+      if (!current || awareness.updatedAt > current.updatedAt) {
+        participants.set(awareness.participantId, {
+          participantId: awareness.participantId,
+          state: awareness.state,
+          updatedAt: awareness.updatedAt
+        });
+      }
+    }
+    return [...participants.values()].sort((a, b) => a.participantId.localeCompare(b.participantId));
   }
 
   async heartbeat({ gatewayId, connectionIds, leaseMs = DEFAULT_LEASE_MS }) {
@@ -262,18 +466,21 @@ export class InMemoryPresenceRepository {
     return [...participants.values()].sort((a, b) => a.participantId.localeCompare(b.participantId));
   }
 
-  async expireLeases() {
+  async expireLeases({ limit = DEFAULT_EXPIRY_BATCH_SIZE } = {}) {
+    validateExpiryBatchSize(limit);
     const now = Date.now();
     let expired = 0;
     const changed = new Map();
     for (const [key, lease] of this.#leases) {
+      if (expired >= limit) break;
       if (lease.expiresAt <= now) {
+        this.#removeAwarenessForConnection(lease.gatewayId, lease.connectionId);
         this.#leases.delete(key);
         changed.set(JSON.stringify([lease.sessionId, lease.participantId]), lease);
         expired += 1;
       }
     }
-    for (const lease of changed.values()) this.#publish(lease.sessionId, lease.participantId);
+    for (const lease of changed.values()) this.#publish({ sessionId: lease.sessionId, participantId: lease.participantId });
     return expired;
   }
 
@@ -283,12 +490,13 @@ export class InMemoryPresenceRepository {
     const changed = new Map();
     for (const [key, lease] of this.#leases) {
       if (lease.gatewayId === gatewayId) {
+        this.#removeAwarenessForConnection(lease.gatewayId, lease.connectionId);
         this.#leases.delete(key);
         changed.set(JSON.stringify([lease.sessionId, lease.participantId]), lease);
         removed += 1;
       }
     }
-    for (const lease of changed.values()) this.#publish(lease.sessionId, lease.participantId);
+    for (const lease of changed.values()) this.#publish({ sessionId: lease.sessionId, participantId: lease.participantId });
     return removed;
   }
 }
