@@ -3,6 +3,7 @@ const WebSocket = require("ws");
 const { createHash, randomUUID } = require("node:crypto");
 const { DocumentSyncManager } = require("./document-sync");
 const { DocumentTransferReceiver } = require("./document-transfer");
+const { applyParticipantRoles } = require("./participant-roles");
 
 const TOKEN_KEY = "collaborationPlatform.accessToken";
 const SESSION_KEY = "collaborationPlatform.session";
@@ -193,13 +194,7 @@ class RealtimeConnection {
   publishParticipants() { this.onParticipants([...this.participants.values()]); }
 
   applyParticipantRoles(sessionParticipants) {
-    for (const participant of sessionParticipants ?? []) {
-      const participantId = participant.participantId ?? participant.id;
-      const current = this.participants.get(participantId);
-      if (current && ["owner", "editor", "viewer"].includes(participant.role)) {
-        this.participants.set(participantId, { ...current, role: participant.role });
-      }
-    }
+    this.participants = applyParticipantRoles(this.participants, sessionParticipants);
     this.publishParticipants();
   }
 
