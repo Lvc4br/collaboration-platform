@@ -249,8 +249,9 @@ export function attachRealtime(server, {
         return;
       }
       const online = await presenceRepository.listActive({ sessionId });
-      if (isClosing || rooms.get(sessionId) !== room) return;
+      if (isClosing || rooms.get(sessionId) !== room) return [];
       applyPresenceSnapshot(sessionId, online);
+      return online;
     });
     const settled = operation.catch(() => {});
     presenceSyncQueues.set(sessionId, settled);
@@ -818,7 +819,8 @@ export function attachRealtime(server, {
       socket.documentIds = new Set();
       socket.transferAssembler = new DocumentTransferAssembler();
 
-      applyPresenceSnapshot(identity.sessionId, online, socket);
+      const online = await syncPresence(identity.sessionId, socket);
+      if (socket.readyState !== WebSocket.OPEN) return;
       safeSend(socket, {
         type: "session.snapshot", protocolVersion: 1,
         sessionId: identity.sessionId, participantId: participant.id, participants: online
