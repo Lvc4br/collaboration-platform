@@ -154,9 +154,10 @@ without requiring a separate counter reconciliation process.
 The defaults are 32 simultaneous connections per session and 500 total
 connections across the deployment. Configure
 `COLLABORATION_MAX_CONNECTIONS_PER_SESSION` (1–1,000) and
-`COLLABORATION_MAX_TOTAL_CONNECTIONS` (1–5,000). In-memory mode enforces the
-same semantics only among gateways sharing one repository object; cluster-wide
-admission requires PostgreSQL mode.
+`COLLABORATION_MAX_TOTAL_CONNECTIONS` (1–5,000). All gateway instances in one deployment must use identical values for both
+caps; the database serializes admission but does not choose deployment policy.
+In-memory mode enforces the same semantics only among gateways sharing one
+repository object; cluster-wide admission requires PostgreSQL mode.
 
 Migration 008 adds fixed UTC-minute participant rate-limit buckets. A single
 atomic upsert consumes the budget for a session, participant, and event type,
