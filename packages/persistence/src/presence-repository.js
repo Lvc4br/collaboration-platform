@@ -60,6 +60,10 @@ function validateAwarenessInput(input) {
     throw new TypeError("awareness state must be JSON serializable.");
   }
   if (typeof stateJson !== "string") throw new TypeError("awareness state must serialize to a JSON object.");
+  const serializedState = JSON.parse(stateJson);
+  if (!serializedState || typeof serializedState !== "object" || Array.isArray(serializedState)) {
+    throw new TypeError("awareness state must serialize to a JSON object.");
+  }
   if (Buffer.byteLength(stateJson, "utf8") > 4_096) {
     throw new RangeError("awareness state exceeds the 4096-byte limit.");
   }

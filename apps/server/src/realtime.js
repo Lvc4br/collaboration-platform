@@ -234,10 +234,52 @@ export function attachRealtime(server, {
     applyPresenceSnapshot(sessionId, online);
   }
 
+  async function syncDocumentAwareness(sessionId, documentId) {
+    const entry = documents.get(documentKey(sessionId, documentId));
+    if (!entry) return;
+    // Notifications are wake-up signals and can be delivered concurrently.
+    // Serialize authoritative snapshots per document so an older read cannot
+    // overwrite a newer awareness state after completing out of order.
+    const operation = (entry.awarenessQueue ?? Promise.resolve()).then(async () => {
+      if (isClosing || !documents.has(documentKey(sessionId, documentId))) return;
+      const online = await presenceRepository.listAwareness({ sessionId, documentId });
+      const active = new Map(online.map((item) => [item.participantId, item.state]));
+
+      for (const [participantId] of entry.awareness) {
+        if (active.has(participantId)) continue;
+        entry.awareness.delete(participantId);
+        broadcastDocument(entry, createEnvelope({
+          type: "document.awareness.remove",
+          sessionId,
+          senderId: "server",
+          payload: { documentId, participantId }
+        }));
+      }
+
+      for (const item of online) {
+        const previous = entry.awareness.get(item.participantId);
+        if (previous && JSON.stringify(previous) === JSON.stringify(item.state)) continue;
+        entry.awareness.set(item.participantId, item.state);
+        broadcastDocument(entry, createEnvelope({
+          type: "document.awareness",
+          sessionId,
+          senderId: item.participantId,
+          payload: { documentId, state: item.state }
+        }));
+      }
+    });
+    entry.awarenessQueue = operation.catch(() => {});
+    return operation;
+  }
+
   async function handlePresenceEvent(event) {
     if (isClosing || !presenceEventsHealthy) return;
     try {
-      await syncPresence(event.sessionId);
+      if (event.type === "awareness") {
+        await syncDocumentAwareness(event.sessionId, event.documentId);
+      } else {
+        await syncPresence(event.sessionId);
+      }
     } catch {
       // A failed authoritative read means the gateway cannot safely publish
       // participant state; force clients to reconnect and rebuild snapshots.
@@ -358,13 +400,20 @@ export function attachRealtime(server, {
             type: "document.update",
             sessionId: event.sessionId,
             senderId: "server",
-            payload: { documentId: event.documentId, updateBase64: encode(update) }
+            payload: {
+              documentId: event.documentId,
+              updateBase64: encode(update),
+              serverSequence: latestSequence
+            }
           }));
         }
       }
-    }).catch(() => {
-      // A replica that cannot apply a committed event must not continue serving
-      // potentially divergent state. Clients reconnect and reload from storage.
+    }).catch((error) => {
+      // Keep the failure reason in server logs without exposing storage details
+      // to clients. A replica that cannot apply a committed event must stop
+      // serving potentially divergent state.
+      process.stderr.write("Realtime document fan-out failed: " +
+        (error instanceof Error ? error.message : "unknown error") + String.fromCharCode(10));
       for (const peer of entry.subscribers) {
         if (peer.readyState === WebSocket.OPEN) peer.close(1011, "Document replica synchronization failed.");
       }
@@ -372,17 +421,10 @@ export function attachRealtime(server, {
     await entry.writeQueue;
   }
 
-  function removeDocumentAwareness(entry, sessionId, documentId, participantId) {
-    const stillSubscribed = [...entry.subscribers].some(
-      (peer) => peer.participantId === participantId && peer.readyState === WebSocket.OPEN
-    );
-    if (stillSubscribed || !entry.awareness.delete(participantId)) return;
-    broadcastDocument(entry, createEnvelope({
-      type: "document.awareness.remove",
-      sessionId,
-      senderId: "server",
-      payload: { documentId, participantId }
-    }));
+  async function removeDocumentAwareness(entry, sessionId, documentId, connectionId) {
+    if (!connectionId) return;
+    await presenceRepository.removeAwareness({ gatewayId, connectionId, documentId });
+    await syncDocumentAwareness(sessionId, documentId);
   }
 
   function closeSocketDocuments(socket) {
@@ -391,7 +433,8 @@ export function attachRealtime(server, {
       const entry = documents.get(documentKey(socket.sessionId, documentId));
       if (!entry) continue;
       entry.subscribers.delete(socket);
-      removeDocumentAwareness(entry, socket.sessionId, documentId, socket.participantId);
+      void removeDocumentAwareness(entry, socket.sessionId, documentId, socket.presenceConnectionId)
+        .catch(() => closeRealtimeClientsForEventLoss());
     }
     socket.documentIds?.clear();
   }
@@ -447,6 +490,8 @@ export function attachRealtime(server, {
       if (socket.readyState !== WebSocket.OPEN) {
         return;
       }
+      await syncDocumentAwareness(socket.sessionId, documentId);
+      if (socket.readyState !== WebSocket.OPEN) return;
       entry.subscribers.add(socket);
       socket.documentIds.add(documentId);
       const state = entry.shared.encodeState();
@@ -658,6 +703,19 @@ export function attachRealtime(server, {
     }
 
     if (type === "document.awareness") {
+      const stored = await presenceRepository.setAwareness({
+        gatewayId,
+        connectionId: socket.presenceConnectionId,
+        sessionId: socket.sessionId,
+        participantId: participant.id,
+        documentId,
+        state: payload.state
+      });
+      if (!stored) {
+        sendProtocolError(socket, socket.sessionId, "PRESENCE_EXPIRED", "Realtime presence expired; reconnect before publishing awareness.");
+        socket.close(1008, "Realtime presence lease expired.");
+        return;
+      }
       entry.awareness.set(participant.id, payload.state);
       broadcastDocument(entry, createEnvelope({
         type: "document.awareness",
@@ -670,7 +728,12 @@ export function attachRealtime(server, {
 
     if (type === "document.close") {
       entry.subscribers.delete(socket);
-      removeDocumentAwareness(entry, socket.sessionId, documentId, participant.id);
+      try {
+        await removeDocumentAwareness(entry, socket.sessionId, documentId, socket.presenceConnectionId);
+      } catch (error) {
+        closeRealtimeClientsForEventLoss();
+        throw error;
+      }
       socket.transferAssembler.abortDocument(documentId);
       socket.documentIds.delete(documentId);
     }
@@ -765,6 +828,10 @@ export function attachRealtime(server, {
       if (!message || message.sessionId !== identity.sessionId ||
           !validateEnvelope(message).valid) {
         socket.close(1008, "Unsupported or invalid realtime message.");
+        return;
+      }
+      if (message.type === "document.update" && message.payload.serverSequence !== undefined) {
+        socket.close(1008, "Clients cannot submit server-sequenced document updates.");
         return;
       }
 
@@ -959,39 +1026,33 @@ export function attachRealtime(server, {
 
   let unsubscribeDocumentEvents;
   let unsubscribePresenceEvents;
-  let documentListenerLost = false;
-  let presenceListenerLost = false;
   const documentSubscription = typeof documentRepository.subscribe === "function"
     ? documentRepository.subscribe(handleCommittedDocumentEvent, {
       onDisconnect: () => {
-        documentListenerLost = true;
         documentEventsHealthy = false;
         closeRealtimeClientsForEventLoss();
       },
       onReconnect: () => {
-        documentListenerLost = false;
         if (!isClosing) documentEventsHealthy = true;
       }
     }).then((unsubscribe) => {
       unsubscribeDocumentEvents = unsubscribe;
-      if (!isClosing && !documentListenerLost) documentEventsHealthy = true;
+      if (!isClosing) documentEventsHealthy = true;
     })
     : Promise.resolve();
   const presenceSubscription = typeof presenceRepository.subscribe === "function"
     ? presenceRepository.subscribe(handlePresenceEvent, {
       onDisconnect: () => {
-        presenceListenerLost = true;
         presenceEventsHealthy = false;
         closeRealtimeClientsForEventLoss();
       },
       onReconnect: async () => {
         await presenceRepository.expireLeases();
-        presenceListenerLost = false;
         if (!isClosing) presenceEventsHealthy = true;
       }
     }).then((unsubscribe) => {
       unsubscribePresenceEvents = unsubscribe;
-      if (!isClosing && !presenceListenerLost) presenceEventsHealthy = true;
+      if (!isClosing) presenceEventsHealthy = true;
     })
     : Promise.resolve();
 

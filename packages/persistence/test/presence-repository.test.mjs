@@ -109,6 +109,9 @@ test("in-memory document awareness validates and bounds state payloads", async (
   await assert.rejects(repository.setAwareness({
     ...lease(), documentId: "src-main.ts", state: { value: "x".repeat(5000) }
   }), /4096-byte limit/);
+  await assert.rejects(repository.setAwareness({
+    ...lease(), documentId: "src-main.ts", state: { toJSON() { return "not-an-object"; } }
+  }), /serialize to a JSON object/);
 });
 
 test("in-memory presence validates identifiers, roles, and bounded lease durations", async () => {
