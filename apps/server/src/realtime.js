@@ -189,7 +189,7 @@ export function attachRealtime(server, {
 
   function broadcast(sessionId, envelope, except) {
     for (const peer of rooms.get(sessionId) ?? []) {
-      if (peer !== except) safeSend(peer, envelope);
+      if (peer !== except && !peer.presenceInitializing) safeSend(peer, envelope);
     }
   }
 
@@ -802,6 +802,7 @@ export function attachRealtime(server, {
       }
       let room = rooms.get(identity.sessionId);
       if (!room) rooms.set(identity.sessionId, room = new Set());
+      socket.presenceInitializing = true;
       room.add(socket);
       socket.isAlive = true;
       socket.sessionId = identity.sessionId;
@@ -819,6 +820,8 @@ export function attachRealtime(server, {
         type: "session.snapshot", protocolVersion: 1,
         sessionId: identity.sessionId, participantId: participant.id, participants: online
       });
+      socket.presenceInitializing = false;
+      await syncPresence(identity.sessionId);
     } catch {
       const failedRoom = rooms.get(identity.sessionId);
       failedRoom?.delete(socket);
