@@ -166,6 +166,11 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       gatewayId: cascadeGateway, connectionId: cascadeConnection, sessionId, participantId,
       displayName: "Presence tester", role: "editor"
     });
+    assert.equal(await presence.setActivity({
+      gatewayId: cascadeGateway, connectionId: cascadeConnection, sessionId, participantId,
+      state: "focused",
+      cursor: { documentUri: "file:///workspace/src-main.ts", line: 12, character: 4 }
+    }), true);
     const awarenessDocumentId = "src-main.ts";
     const awarenessState = { cursor: { line: 12, character: 4 } };
     assert.equal(await presence.setAwareness({
@@ -206,6 +211,11 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     });
     assert.deepEqual(await presence.listActive({ sessionId }), []);
     assert.deepEqual(await presence.listAwareness({ sessionId, documentId: awarenessDocumentId }), []);
+    const remainingActivity = await scopedPool.query(
+      "SELECT COUNT(*)::int AS count FROM collaboration_presence_activity_leases WHERE gateway_id = $1",
+      [cascadeGateway]
+    );
+    assert.equal(remainingActivity.rows[0].count, 0);
     await unsubscribeCascade();
 
     const documents = new PostgresDocumentRepository(scopedPool);
