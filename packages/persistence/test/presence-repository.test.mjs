@@ -564,6 +564,14 @@ test("in-memory admission enforces session and global caps across gateways", asy
     }),
     (error) => error instanceof PresenceCapacityError && error.scope === "global"
   );
+  await assert.rejects(repository.joinPresence({
+    ...lease({ gatewayId: gatewayB, connectionId: connectionB }),
+    maxConnectionsPerSession: 1001, maxTotalConnections: 500
+  }), /between 1 and 1000/);
+  await assert.rejects(repository.joinPresence({
+    ...lease({ gatewayId: gatewayB, connectionId: connectionB }),
+    maxConnectionsPerSession: 32, maxTotalConnections: 5001
+  }), /between 1 and 5000/);
 });
 
 
