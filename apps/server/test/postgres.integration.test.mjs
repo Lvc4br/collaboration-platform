@@ -82,28 +82,37 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     );
 
     const presence = new PostgresPresenceRepository(scopedPool);
-    const sessionAdmissionGateways = Array.from({ length: 6 }, () => randomUUID());
+    const rateLimitAdapters = Array.from({ length: 4 }, () => new PostgresPresenceRepository(scopedPool));
+    const rateLimitAttempts = await Promise.all(Array.from({ length: 64 }, (_, index) =>
+      rateLimitAdapters[index % rateLimitAdapters.length].consumeRateLimit({
+        sessionId, participantId, eventType: "document.update", limit: 12
+      })
+    ));
+    assert.equal(rateLimitAttempts.filter(Boolean).length, 12,
+      "concurrent requests across independent repository adapters share one atomic participant budget");
+
+    const sessionAdmissionGateways = Array.from({ length: 48 }, () => randomUUID());
     const sessionAdmissionResults = await Promise.allSettled(
       sessionAdmissionGateways.map((gatewayId) => presence.joinPresence({
         gatewayId, connectionId: randomUUID(), sessionId, participantId,
         displayName: "Admission tester", role: "editor",
-        maxConnectionsPerSession: 3, maxTotalConnections: 100
+        maxConnectionsPerSession: 8, maxTotalConnections: 100
       }))
     );
-    assert.equal(sessionAdmissionResults.filter((result) => result.status === "fulfilled").length, 3);
+    assert.equal(sessionAdmissionResults.filter((result) => result.status === "fulfilled").length, 8);
     assert.ok(sessionAdmissionResults.filter((result) => result.status === "rejected")
       .every((result) => result.reason.code === "PRESENCE_CAPACITY_REACHED" && result.reason.scope === "session"));
     await Promise.all(sessionAdmissionGateways.map((gatewayId) => presence.removeGateway({ gatewayId })));
 
-    const globalAdmissionGateways = Array.from({ length: 5 }, () => randomUUID());
+    const globalAdmissionGateways = Array.from({ length: 32 }, () => randomUUID());
     const globalAdmissionResults = await Promise.allSettled(
       globalAdmissionGateways.map((gatewayId) => presence.joinPresence({
         gatewayId, connectionId: randomUUID(), sessionId, participantId,
         displayName: "Admission tester", role: "editor",
-        maxConnectionsPerSession: 100, maxTotalConnections: 2
+        maxConnectionsPerSession: 100, maxTotalConnections: 6
       }))
     );
-    assert.equal(globalAdmissionResults.filter((result) => result.status === "fulfilled").length, 2);
+    assert.equal(globalAdmissionResults.filter((result) => result.status === "fulfilled").length, 6);
     assert.ok(globalAdmissionResults.filter((result) => result.status === "rejected")
       .every((result) => result.reason.code === "PRESENCE_CAPACITY_REACHED" && result.reason.scope === "global"));
     await Promise.all(globalAdmissionGateways.map((gatewayId) => presence.removeGateway({ gatewayId })));
