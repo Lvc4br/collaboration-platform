@@ -522,6 +522,7 @@ test("Postgres participant rate limits use atomic minute buckets and bounded cle
   const consume = calls.find((call) => call.sql.includes("INSERT INTO collaboration_realtime_rate_limit_buckets"));
   assert.deepEqual(consume.values, [sessionId, participantId, "presence.update", 2]);
   assert.ok(consume.sql.includes("date_trunc('minute'"));
+  assert.ok(consume.sql.includes("AT TIME ZONE 'UTC'"));
   assert.ok(consume.sql.includes("ON CONFLICT"));
   assert.ok(consume.sql.includes("hit_count < $4"));
   const prune = calls.find((call) => call.sql.includes("WITH expired AS"));
