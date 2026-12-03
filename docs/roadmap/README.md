@@ -29,7 +29,8 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [ ] Broader abuse, load, and distributed-rate-limit testing.
 - [x] PostgreSQL-backed cross-gateway participant presence snapshots, join/leave fan-out, per-connection leases, bounded expiry, and listener recovery.
 - [x] Cross-gateway generic `presence.update` activity-state fan-out with PostgreSQL-backed per-connection activity leases and VS Code focus/cursor hints.
-- [ ] Distributed rate limiting and cluster-wide connection admission.
+- [x] PostgreSQL-backed participant rate limits shared across gateways for presence, document operations, and chunked transfers.
+- [ ] Cluster-wide connection admission and broader abuse/load testing.
 
 
 ## M3 — Collaborative document editing

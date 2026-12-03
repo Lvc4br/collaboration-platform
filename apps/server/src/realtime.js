@@ -19,7 +19,10 @@ const DEFAULT_EVENT_RATE_LIMITS = Object.freeze({
   "document.sync.request": 120,
   "document.update": 240,
   "document.awareness": 240,
-  "document.close": 60
+  "document.close": 60,
+  "document.transfer.start": 8,
+  "document.transfer.chunk": 400,
+  "document.transfer.control": 32
 });
 const hashToken = (token) => createHash("sha256").update(token).digest("hex");
 
@@ -157,8 +160,11 @@ export function attachRealtime(server, {
 
   const configuredEventRateLimits = { ...DEFAULT_EVENT_RATE_LIMITS, ...eventRateLimits };
   for (const [type, limit] of Object.entries(configuredEventRateLimits)) {
-    if (!Number.isSafeInteger(limit) || limit < 1) {
-      throw new RangeError(`Event rate limit for ${type} must be a positive safe integer.`);
+    if (!Object.hasOwn(DEFAULT_EVENT_RATE_LIMITS, type)) {
+      throw new TypeError(`Unsupported realtime event rate-limit type: ${type}.`);
+    }
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 10_000) {
+      throw new RangeError(`Event rate limit for ${type} must be between 1 and 10000.`);
     }
   }
 
@@ -889,6 +895,24 @@ export function attachRealtime(server, {
           return;
         }
 
+        const distributedRateLimitEventType =
+          message.type === "document.transfer.abort" || message.type === "document.transfer.complete"
+            ? "document.transfer.control" : message.type;
+        const distributedRateLimit = configuredEventRateLimits[distributedRateLimitEventType];
+        if (distributedRateLimit !== undefined) {
+          const allowed = await presenceRepository.consumeRateLimit({
+            sessionId: identity.sessionId,
+            participantId: currentParticipant.id,
+            eventType: distributedRateLimitEventType,
+            limit: distributedRateLimit
+          });
+          if (!allowed) {
+            sendProtocolError(socket, identity.sessionId, "RATE_LIMITED",
+              "Realtime participant rate limit exceeded across gateways.");
+            return;
+          }
+        }
+
         if (message.type === "presence.update") {
           const stored = await presenceRepository.setActivity({
             gatewayId,
@@ -1039,6 +1063,7 @@ export function attachRealtime(server, {
   }, HEARTBEAT_INTERVAL_MS);
 
   let presenceHeartbeatRunning = false;
+  let rateLimitPruneCounter = 0;
   const presenceHeartbeatIntervalMs = Math.min(
     HEARTBEAT_INTERVAL_MS,
     Math.max(1_000, Math.floor(presenceLeaseMs / 3))
@@ -1057,6 +1082,13 @@ export function attachRealtime(server, {
         if (!renewedConnections.has(socket.presenceConnectionId)) socket.terminate();
       }
       await presenceRepository.expireLeases();
+      rateLimitPruneCounter += 1;
+      if (rateLimitPruneCounter % 4 === 0) {
+        await presenceRepository.pruneRateLimitBuckets({ limit: 500 }).catch((error) => {
+          process.stderr.write("Realtime rate-limit cleanup failed: " +
+            (error instanceof Error ? error.message : "unknown error") + String.fromCharCode(10));
+        });
+      }
     })().catch(() => {
       closeRealtimeClientsForEventLoss();
     }).finally(() => { presenceHeartbeatRunning = false; });

@@ -64,7 +64,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     });
 
     assert.deepEqual(await runMigrations(scopedPool), [
-      "001_initial.sql", "002_document_journal.sql", "003_document_snapshots.sql", "004_presence_leases.sql", "005_presence_delete_notifications.sql", "006_document_awareness_leases.sql", "007_presence_activity_leases.sql"
+      "001_initial.sql", "002_document_journal.sql", "003_document_snapshots.sql", "004_presence_leases.sql", "005_presence_delete_notifications.sql", "006_document_awareness_leases.sql", "007_presence_activity_leases.sql", "008_realtime_rate_limits.sql"
     ]);
     assert.deepEqual(await runMigrations(scopedPool), []);
 
@@ -181,6 +181,15 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       awarenessState
     ]);
 
+    const limiterA = new PostgresPresenceRepository(scopedPool);
+    const limiterB = new PostgresPresenceRepository(scopedPool);
+    const rateLimitInput = {
+      sessionId, participantId, eventType: "document.close", limit: 2
+    };
+    assert.equal(await limiterA.consumeRateLimit(rateLimitInput), true);
+    assert.equal(await limiterB.consumeRateLimit(rateLimitInput), true);
+    assert.equal(await limiterA.consumeRateLimit(rateLimitInput), false);
+
     const cascadeListener = new PostgresPresenceRepository(scopedPool);
     let resolveCascadeEvent;
     let resolveAwarenessCascadeEvent;
@@ -216,6 +225,11 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       [cascadeGateway]
     );
     assert.equal(remainingActivity.rows[0].count, 0);
+    const remainingRateLimits = await scopedPool.query(
+      "SELECT COUNT(*)::int AS count FROM collaboration_realtime_rate_limit_buckets WHERE session_id = $1 AND participant_id = $2",
+      [sessionId, participantId]
+    );
+    assert.equal(remainingRateLimits.rows[0].count, 0);
     await unsubscribeCascade();
 
     const documents = new PostgresDocumentRepository(scopedPool);

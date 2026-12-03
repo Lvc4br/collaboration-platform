@@ -124,6 +124,13 @@ which is handled by migration 006 and the awareness notification stream.
 
 ## Remaining scope
 
-Global connection limits are still enforced per gateway, not as a cluster-wide
-admission budget. Distributed rate limiting and broader abuse/load testing
-remain open.
+Migration 008 adds fixed-minute participant rate-limit buckets keyed by
+session, participant, and event type. A single PostgreSQL upsert atomically
+consumes the shared budget, so opening additional sockets or connecting to
+another gateway does not multiply the allowance. Presence, document operations,
+and chunked-transfer traffic use their own event buckets. Each gateway retains
+its local per-socket limiter as an earlier backstop; expired database buckets
+are pruned in bounded batches.
+
+Global connection admission is still enforced per gateway, not as a
+cluster-wide connection budget. Broader abuse/load testing remains open.

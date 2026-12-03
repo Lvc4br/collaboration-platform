@@ -465,3 +465,69 @@ test("Postgres presence activity writes a lease-bound state and returns aggregat
   assert.ok(calls.some((call) => call.sql === "COMMIT"));
   assert.ok(calls.some((call) => call.sql === "RELEASE"));
 });
+
+
+test("in-memory participant rate limits are shared across connections and expire by fixed window", async () => {
+  const repository = new InMemoryPresenceRepository();
+  const originalNow = Date.now;
+  let now = 120_000;
+  Date.now = () => now;
+  try {
+    assert.equal(await repository.consumeRateLimit({
+      sessionId, participantId, eventType: "presence.update", limit: 2
+    }), true);
+    assert.equal(await repository.consumeRateLimit({
+      sessionId, participantId, eventType: "presence.update", limit: 2
+    }), true);
+    assert.equal(await repository.consumeRateLimit({
+      sessionId, participantId, eventType: "presence.update", limit: 2
+    }), false);
+    assert.equal(await repository.consumeRateLimit({
+      sessionId, participantId, eventType: "document.update", limit: 1
+    }), true);
+    now += 120_001;
+    assert.equal(await repository.pruneRateLimitBuckets({ limit: 10 }), 2);
+    assert.equal(await repository.consumeRateLimit({
+      sessionId, participantId, eventType: "presence.update", limit: 2
+    }), true);
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+test("Postgres participant rate limits use atomic minute buckets and bounded cleanup", async () => {
+  const calls = [];
+  let consumed = 0;
+  const pool = {
+    async connect() {
+      return { async query() { return { rows: [], rowCount: 1 }; }, release() {} };
+    },
+    async query(sql, values) {
+      calls.push({ sql, values });
+      if (sql.includes("INSERT INTO collaboration_realtime_rate_limit_buckets")) {
+        consumed += 1;
+        return consumed <= 2 ? { rows: [{ hit_count: consumed }] } : { rows: [] };
+      }
+      if (sql.includes("WITH expired AS")) return { rows: [{ removed_count: 3 }] };
+      return { rows: [], rowCount: 1 };
+    }
+  };
+  const repository = new PostgresPresenceRepository(pool);
+  const input = { sessionId, participantId, eventType: "presence.update", limit: 2 };
+
+  assert.equal(await repository.consumeRateLimit(input), true);
+  assert.equal(await repository.consumeRateLimit(input), true);
+  assert.equal(await repository.consumeRateLimit(input), false);
+  assert.equal(await repository.pruneRateLimitBuckets({ limit: 25 }), 3);
+  const consume = calls.find((call) => call.sql.includes("INSERT INTO collaboration_realtime_rate_limit_buckets"));
+  assert.deepEqual(consume.values, [sessionId, participantId, "presence.update", 2]);
+  assert.ok(consume.sql.includes("date_trunc('minute'"));
+  assert.ok(consume.sql.includes("AT TIME ZONE 'UTC'"));
+  assert.ok(consume.sql.includes("ON CONFLICT"));
+  assert.ok(consume.sql.includes("hit_count < $4"));
+  const prune = calls.find((call) => call.sql.includes("WITH expired AS"));
+  assert.deepEqual(prune.values, [25]);
+  assert.ok(prune.sql.includes("FOR UPDATE SKIP LOCKED"));
+  await assert.rejects(repository.consumeRateLimit({ ...input, eventType: "session.leave" }), /supported realtime/);
+  await assert.rejects(repository.pruneRateLimitBuckets({ limit: 5_001 }), /between 1 and 5000/);
+});

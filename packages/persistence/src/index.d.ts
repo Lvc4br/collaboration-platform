@@ -48,6 +48,17 @@ export interface PresenceLeaseInput {
   leaseMs?: number;
 }
 
+export type RealtimeRateLimitEventType =
+  | "presence.update"
+  | "document.open"
+  | "document.sync.request"
+  | "document.update"
+  | "document.awareness"
+  | "document.close"
+  | "document.transfer.start"
+  | "document.transfer.chunk"
+  | "document.transfer.control";
+
 export interface PresenceActivityCursor {
   documentUri: string;
   line: number;
@@ -96,6 +107,13 @@ export interface PresenceRepository {
   leavePresence(input: { gatewayId: string; connectionId: string }): Promise<{ removed: boolean; sessionId?: string; participantId?: string }>;
   heartbeat(input: { gatewayId: string; connectionIds: string[]; leaseMs?: number }): Promise<string[]>;
   setActivity(input: PresenceActivityInput): Promise<boolean>;
+  consumeRateLimit(input: {
+    sessionId: string;
+    participantId: string;
+    eventType: RealtimeRateLimitEventType;
+    limit: number;
+  }): Promise<boolean>;
+  pruneRateLimitBuckets(input?: { limit?: number }): Promise<number>;
   listActive(input: { sessionId: string }): Promise<ActivePresenceParticipant[]>;
   setAwareness(input: DocumentAwarenessLeaseInput): Promise<boolean>;
   removeAwareness(input: { gatewayId: string; connectionId: string; documentId: string }): Promise<boolean>;
