@@ -155,7 +155,7 @@
     }
   },
   "scripts": {
-    "lint": "node --check src/extension.js && node --check src/document-transfer.js && node --check src/document-sync.js",
+    "lint": "node --check src/extension.js && node --check src/participant-roles.js && node --check src/document-transfer.js && node --check src/document-sync.js",
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
