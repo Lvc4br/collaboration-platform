@@ -126,6 +126,9 @@ test("Postgres presence repository writes lease changes and publishes transactio
   const client = {
     async query(sql, values) {
       calls.push({ sql, values });
+      if (sql.includes("UPDATE collaboration_presence_leases")) {
+        return { rows: [{ connection_id: connectionA }], rowCount: 1 };
+      }
       if (sql.includes("INSERT INTO collaboration_document_awareness_leases")) {
         return { rows: [{ connection_id: connectionA }], rowCount: 1 };
       }
