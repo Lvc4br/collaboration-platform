@@ -48,12 +48,28 @@ export interface PresenceLeaseInput {
   leaseMs?: number;
 }
 
+export interface PresenceActivityCursor {
+  documentUri: string;
+  line: number;
+  character: number;
+}
+
+export interface PresenceActivityInput {
+  gatewayId: string;
+  connectionId: string;
+  sessionId: string;
+  participantId: string;
+  state: "active" | "idle" | "focused";
+  cursor?: PresenceActivityCursor | null;
+}
+
 export interface ActivePresenceParticipant {
   participantId: string;
   displayName: string;
   role: "owner" | "editor" | "viewer";
   connections: number;
-  state: "active";
+  state: "active" | "idle" | "focused";
+  cursor?: PresenceActivityCursor;
 }
 
 export interface DocumentAwarenessLeaseInput {
@@ -79,6 +95,7 @@ export interface PresenceRepository {
   joinPresence(input: PresenceLeaseInput): Promise<{ joined: true; connectionId: string }>;
   leavePresence(input: { gatewayId: string; connectionId: string }): Promise<{ removed: boolean; sessionId?: string; participantId?: string }>;
   heartbeat(input: { gatewayId: string; connectionIds: string[]; leaseMs?: number }): Promise<string[]>;
+  setActivity(input: PresenceActivityInput): Promise<boolean>;
   listActive(input: { sessionId: string }): Promise<ActivePresenceParticipant[]>;
   setAwareness(input: DocumentAwarenessLeaseInput): Promise<boolean>;
   removeAwareness(input: { gatewayId: string; connectionId: string; documentId: string }): Promise<boolean>;

@@ -99,9 +99,31 @@ The in-memory adapter implements the same lease and notification contract for
 multi-gateway tests, but it is not shared between separate production
 processes. Cross-gateway presence requires PostgreSQL mode.
 
+## Distributed activity state
+
+Migration 007 adds one ephemeral activity row per presence connection. Each
+row stores `active`, `idle`, or `focused`, an optional validated editor
+cursor, and an update timestamp. The row has a composite foreign key to its
+exact presence lease, so leave, expiry, participant deletion, and gateway
+cleanup cascade activity state automatically.
+
+`presence.update` writes through `setActivity` before the gateway publishes
+anything. The repository checks that the exact connection lease is still
+active, then commits the activity mutation and a compact presence notification
+in one transaction. Every gateway responds by re-reading `listActive`; it
+does not trust notification payloads as snapshots. Active participant
+snapshots aggregate connection counts and choose the most recently updated
+activity across a participant's live connections. If that connection leaves,
+another active connection becomes the source; if none has activity, the
+participant returns to the default `active` state.
+
+Presence snapshot reads are serialized per session so overlapping join, leave,
+and activity notifications cannot apply stale query results out of order.
+Activity state remains ephemeral and separate from Yjs document awareness,
+which is handled by migration 006 and the awareness notification stream.
+
 ## Remaining scope
 
-Presence join/leave and active participant counts are distributed. Ephemeral
-presence.update payloads and Yjs awareness/cursor state remain gateway-local;
-they are not persisted or fanned out across instances yet. Global connection
-limits are also enforced per gateway, not as a cluster-wide admission budget.
+Global connection limits are still enforced per gateway, not as a cluster-wide
+admission budget. Distributed rate limiting and broader abuse/load testing
+remain open.

@@ -64,7 +64,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     });
 
     assert.deepEqual(await runMigrations(scopedPool), [
-      "001_initial.sql", "002_document_journal.sql", "003_document_snapshots.sql", "004_presence_leases.sql", "005_presence_delete_notifications.sql", "006_document_awareness_leases.sql"
+      "001_initial.sql", "002_document_journal.sql", "003_document_snapshots.sql", "004_presence_leases.sql", "005_presence_delete_notifications.sql", "006_document_awareness_leases.sql", "007_presence_activity_leases.sql"
     ]);
     assert.deepEqual(await runMigrations(scopedPool), []);
 
@@ -97,12 +97,29 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     assert.deepEqual(await presence.listActive({ sessionId }), [{
       participantId, displayName: "Presence tester", role: "editor", connections: 2, state: "active"
     }]);
+    const cursorA = { documentUri: "file:///workspace/a.ts", line: 4, character: 9 };
+    const cursorB = { documentUri: "file:///workspace/b.ts", line: 8, character: 2 };
+    assert.equal(await presence.setActivity({
+      gatewayId: gatewayA, connectionId: connectionA, sessionId, participantId,
+      state: "idle", cursor: cursorA
+    }), true);
+    assert.equal(await presence.setActivity({
+      gatewayId: gatewayB, connectionId: connectionB, sessionId, participantId,
+      state: "focused", cursor: cursorB
+    }), true);
+    assert.deepEqual(await presence.listActive({ sessionId }), [{
+      participantId, displayName: "Presence tester", role: "editor", connections: 2,
+      state: "focused", cursor: cursorB
+    }]);
     assert.deepEqual(await presence.heartbeat({ gatewayId: gatewayA, connectionIds: [connectionA] }), [connectionA]);
-    assert.deepEqual(await presence.leavePresence({ gatewayId: gatewayA, connectionId: connectionA }), {
+    assert.deepEqual(await presence.leavePresence({ gatewayId: gatewayB, connectionId: connectionB }), {
       removed: true, sessionId, participantId
     });
-    assert.deepEqual((await presence.listActive({ sessionId })).map((item) => item.connections), [1]);
-    assert.equal(await presence.removeGateway({ gatewayId: gatewayB }), 1);
+    assert.deepEqual(await presence.listActive({ sessionId }), [{
+      participantId, displayName: "Presence tester", role: "editor", connections: 1,
+      state: "idle", cursor: cursorA
+    }]);
+    assert.equal(await presence.removeGateway({ gatewayId: gatewayA }), 1);
     assert.deepEqual(await presence.listActive({ sessionId }), []);
 
     const expiringGateway = randomUUID();
@@ -149,6 +166,11 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       gatewayId: cascadeGateway, connectionId: cascadeConnection, sessionId, participantId,
       displayName: "Presence tester", role: "editor"
     });
+    assert.equal(await presence.setActivity({
+      gatewayId: cascadeGateway, connectionId: cascadeConnection, sessionId, participantId,
+      state: "focused",
+      cursor: { documentUri: "file:///workspace/src-main.ts", line: 12, character: 4 }
+    }), true);
     const awarenessDocumentId = "src-main.ts";
     const awarenessState = { cursor: { line: 12, character: 4 } };
     assert.equal(await presence.setAwareness({
@@ -189,6 +211,11 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     });
     assert.deepEqual(await presence.listActive({ sessionId }), []);
     assert.deepEqual(await presence.listAwareness({ sessionId, documentId: awarenessDocumentId }), []);
+    const remainingActivity = await scopedPool.query(
+      "SELECT COUNT(*)::int AS count FROM collaboration_presence_activity_leases WHERE gateway_id = $1",
+      [cascadeGateway]
+    );
+    assert.equal(remainingActivity.rows[0].count, 0);
     await unsubscribeCascade();
 
     const documents = new PostgresDocumentRepository(scopedPool);

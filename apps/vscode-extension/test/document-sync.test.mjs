@@ -432,3 +432,17 @@ test("encodes Yjs relative cursor anchors and keeps remote cursors attached thro
   peer.destroy();
   env.manager.stop();
 });
+
+
+test("presence cursor sharing is limited to documents accepted by workspace sharing policy", () => {
+  const allowed = fixture({ path: "src/app.js" });
+  allowed.manager.start();
+  assert.equal(allowed.manager.isDocumentShared(allowed.document.uri.toString()), true);
+  assert.equal(allowed.manager.isDocumentShared("file:///workspace/.env"), false);
+  allowed.manager.stop();
+
+  const secret = fixture({ path: ".env" });
+  secret.manager.start();
+  assert.equal(secret.manager.isDocumentShared(secret.document.uri.toString()), false);
+  secret.manager.stop();
+});

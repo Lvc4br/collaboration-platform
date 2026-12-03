@@ -255,6 +255,33 @@ function activate(context) {
   let realtime = null;
   let documentSync = null;
   let connectionState = "offline";
+  let presenceFocused = vscode.window.state.focused;
+  let presenceActivityTimer = null;
+  let lastPresenceActivity = null;
+
+  function publishPresenceActivity() {
+    if (presenceActivityTimer) clearTimeout(presenceActivityTimer);
+    presenceActivityTimer = setTimeout(() => {
+      presenceActivityTimer = null;
+      if (!realtime) return;
+      const payload = { state: presenceFocused ? "focused" : "idle" };
+      const editor = presenceFocused && documentSync ? vscode.window.activeTextEditor : null;
+      if (editor) {
+        const documentUri = editor.document.uri.toString();
+        const position = editor.selection.active;
+        if (documentUri.length <= 2_048 && documentSync.isDocumentShared(documentUri)) {
+          payload.cursor = {
+            documentUri,
+            line: position.line,
+            character: position.character
+          };
+        }
+      }
+      const signature = JSON.stringify(payload);
+      if (signature === lastPresenceActivity) return;
+      if (realtime.sendMessage("presence.update", payload)) lastPresenceActivity = signature;
+    }, 750);
+  }
 
   const refresh = () => {
     const active = Boolean(context.globalState.get(SESSION_KEY));
@@ -277,6 +304,9 @@ function activate(context) {
   function stopRealtime() {
     if (documentSync) documentSync.stop();
     documentSync = null;
+    if (presenceActivityTimer) clearTimeout(presenceActivityTimer);
+    presenceActivityTimer = null;
+    lastPresenceActivity = null;
     if (realtime) realtime.stop();
     realtime = null;
     participants.setParticipants([]);
@@ -294,6 +324,7 @@ function activate(context) {
     });
     documentSync.start();
     if (connectionState === "connected") documentSync.openAll();
+    publishPresenceActivity();
   }
 
   async function startRealtime(session, token) {
@@ -312,7 +343,11 @@ function activate(context) {
       session, token,
       onState: (state) => {
         setConnectionState(state);
-        if (state === "connected") documentSync?.openAll();
+        if (state === "connected") {
+          documentSync?.openAll();
+          lastPresenceActivity = null;
+          publishPresenceActivity();
+        }
       },
       onParticipants: (items) => {
         participants.setParticipants(items);
@@ -325,6 +360,19 @@ function activate(context) {
     if (consent.enabled) enableDocumentSync(session);
     realtime.start();
   }
+
+  context.subscriptions.push(
+    vscode.window.onDidChangeWindowState((event) => {
+      presenceFocused = event.focused;
+      publishPresenceActivity();
+    }),
+    vscode.window.onDidChangeActiveTextEditor(() => {
+      if (documentSync) publishPresenceActivity();
+    }),
+    vscode.window.onDidChangeTextEditorSelection(() => {
+      if (documentSync) publishPresenceActivity();
+    })
+  );
 
   status.command = "collaborationPlatform.startSession";
   status.show();
@@ -414,6 +462,7 @@ function activate(context) {
       if (!session) return;
       if (documentSync) documentSync.stop();
       documentSync = null;
+      publishPresenceActivity();
       await context.globalState.update(WORKSPACE_SYNC_CONSENT_KEY, { sessionId: session.sessionId, enabled: false });
       void vscode.window.showInformationMessage("Workspace text sharing is disabled.");
     }),

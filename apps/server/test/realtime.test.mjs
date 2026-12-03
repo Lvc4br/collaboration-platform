@@ -1230,3 +1230,58 @@ test("realtime rejects client attempts to forge server-sequenced document update
     await env.close();
   }
 });
+
+
+test("presence activity updates and cursor metadata synchronize across realtime gateways", { timeout: 15000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const documentRepository = new InMemoryDocumentRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  const gatewayA = await setup({ repository, documentRepository, presenceRepository });
+  const gatewayB = await setup({ repository, documentRepository, presenceRepository });
+
+  try {
+    const host = await createSession(gatewayA.baseUrl);
+    const owner = connect(gatewayA.wsUrl, host.accessToken);
+    const ownerQueue = createMessageQueue(owner);
+    await once(owner, "open");
+    assert.equal((await ownerQueue.next("session.snapshot")).type, "session.snapshot");
+
+    const join = await fetch(`${gatewayA.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Remote viewer", inviteToken: host.inviteToken })
+    });
+    assert.equal(join.status, 201);
+    const guest = await join.json();
+
+    const remote = connect(gatewayB.wsUrl, guest.accessToken);
+    const remoteQueue = createMessageQueue(remote);
+    await once(remote, "open");
+    const snapshot = await remoteQueue.next("session.snapshot");
+    assert.equal(snapshot.participants.find((item) => item.participantId === host.participantId).state, "active");
+
+    const cursor = {
+      documentUri: "file:///workspace/src/main.ts",
+      line: 17,
+      character: 6
+    };
+    owner.send(JSON.stringify(createEnvelope({
+      type: "presence.update",
+      sessionId: host.sessionId,
+      senderId: host.participantId,
+      payload: { state: "idle", cursor }
+    })));
+
+    const update = await remoteQueue.next("presence.update");
+    assert.equal(update.senderId, host.participantId);
+    assert.deepEqual(update.payload, { state: "idle", cursor });
+
+    owner.close();
+    const leave = await remoteQueue.next("session.leave");
+    assert.equal(leave.senderId, host.participantId);
+    remote.close();
+  } finally {
+    await gatewayB.close();
+    await gatewayA.close();
+  }
+});

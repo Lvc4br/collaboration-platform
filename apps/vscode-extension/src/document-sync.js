@@ -66,6 +66,10 @@ class DocumentSyncManager {
     for (const document of this.vscode.workspace.textDocuments ?? []) this.openDocument(document, true);
   }
 
+  isDocumentShared(documentUri) {
+    return typeof documentUri === "string" && this.byUri.has(documentUri);
+  }
+
   openAll() {
     for (const entry of this.entries.values()) {
       entry.synced = false;

@@ -70,6 +70,37 @@ function validateAwarenessInput(input) {
   return stateJson;
 }
 
+
+function validateActivityInput(input) {
+  validateUuid(input.gatewayId, "gatewayId");
+  validateUuid(input.connectionId, "connectionId");
+  validateUuid(input.sessionId, "sessionId");
+  validateUuid(input.participantId, "participantId");
+  if (!["active", "idle", "focused"].includes(input.state)) {
+    throw new TypeError("presence state must be active, idle, or focused.");
+  }
+  let cursorJson = null;
+  if (input.cursor !== undefined && input.cursor !== null) {
+    const cursor = input.cursor;
+    if (!cursor || typeof cursor !== "object" || Array.isArray(cursor) ||
+        typeof cursor.documentUri !== "string" || !cursor.documentUri.trim() ||
+        cursor.documentUri.length > 2_048 ||
+        !Number.isSafeInteger(cursor.line) || cursor.line < 0 ||
+        !Number.isSafeInteger(cursor.character) || cursor.character < 0) {
+      throw new TypeError("presence cursor must contain a document URI and non-negative line/character coordinates.");
+    }
+    cursorJson = JSON.stringify({
+      documentUri: cursor.documentUri,
+      line: cursor.line,
+      character: cursor.character
+    });
+    if (Buffer.byteLength(cursorJson, "utf8") > 4_096) {
+      throw new RangeError("presence cursor exceeds the 4096-byte limit.");
+    }
+  }
+  return cursorJson;
+}
+
 function validateAwarenessReference({ sessionId, documentId }) {
   validateUuid(sessionId, "sessionId");
   if (typeof documentId !== "string" || !DOCUMENT_ID.test(documentId)) {
@@ -156,17 +187,65 @@ export class PostgresPresenceRepository {
     return result.rows.map((row) => row.connection_id);
   }
 
+  async setActivity(input) {
+    const cursorJson = validateActivityInput(input);
+    return this.#transaction(async (client) => {
+      const stored = await client.query(
+        `INSERT INTO collaboration_presence_activity_leases
+          (gateway_id, connection_id, session_id, participant_id, state, cursor, updated_at)
+         SELECT $1, $2, $3, $4, $5, $6::jsonb, clock_timestamp()
+         WHERE EXISTS (
+           SELECT 1 FROM collaboration_presence_leases
+           WHERE gateway_id = $1 AND connection_id = $2 AND session_id = $3
+             AND participant_id = $4 AND lease_expires_at > NOW()
+         )
+         ON CONFLICT (gateway_id, connection_id)
+         DO UPDATE SET state = EXCLUDED.state, cursor = EXCLUDED.cursor,
+                       updated_at = clock_timestamp()
+         WHERE collaboration_presence_activity_leases.session_id = EXCLUDED.session_id
+           AND collaboration_presence_activity_leases.participant_id = EXCLUDED.participant_id
+         RETURNING connection_id`,
+        [input.gatewayId, input.connectionId, input.sessionId, input.participantId,
+          input.state, cursorJson]
+      );
+      if (!stored.rows[0]) return false;
+      await client.query(
+        "SELECT pg_notify('collaboration_presence_events', $1)",
+        [presenceEvent(input.sessionId, input.participantId)]
+      );
+      return true;
+    });
+  }
+
   async listActive({ sessionId }) {
     validateUuid(sessionId, "sessionId");
     const result = await this.pool.query(
-      `SELECT leases.participant_id, participant.display_name,
-              participant.role, COUNT(*)::int AS connections
+      `WITH activity AS (
+         SELECT DISTINCT ON (activity.participant_id)
+                activity.session_id, activity.participant_id, activity.state, activity.cursor
+         FROM collaboration_presence_activity_leases AS activity
+         JOIN collaboration_presence_leases AS active_lease
+           ON active_lease.gateway_id = activity.gateway_id
+          AND active_lease.connection_id = activity.connection_id
+          AND active_lease.session_id = activity.session_id
+          AND active_lease.participant_id = activity.participant_id
+         WHERE activity.session_id = $1 AND active_lease.lease_expires_at > NOW()
+         ORDER BY activity.participant_id, activity.updated_at DESC,
+                  activity.gateway_id DESC, activity.connection_id DESC
+       )
+       SELECT leases.participant_id, participant.display_name,
+              participant.role, COUNT(*)::int AS connections,
+              COALESCE(activity.state, 'active') AS state, activity.cursor
        FROM collaboration_presence_leases AS leases
        JOIN session_participants AS participant
          ON participant.session_id = leases.session_id
         AND participant.id = leases.participant_id
+       LEFT JOIN activity
+         ON activity.session_id = leases.session_id
+        AND activity.participant_id = leases.participant_id
        WHERE leases.session_id = $1 AND leases.lease_expires_at > NOW()
-       GROUP BY leases.participant_id, participant.display_name, participant.role
+       GROUP BY leases.participant_id, participant.display_name, participant.role,
+                activity.state, activity.cursor
        ORDER BY leases.participant_id ASC`,
       [sessionId]
     );
@@ -175,7 +254,8 @@ export class PostgresPresenceRepository {
       displayName: row.display_name,
       role: row.role,
       connections: Number(row.connections),
-      state: "active"
+      state: row.state,
+      ...(row.cursor ? { cursor: row.cursor } : {})
     }));
   }
 
@@ -315,6 +395,7 @@ export class PostgresPresenceRepository {
 
 export class InMemoryPresenceRepository {
   #leases = new Map();
+  #activity = new Map();
   #awareness = new Map();
   #listeners = new Set();
 
@@ -329,6 +410,10 @@ export class InMemoryPresenceRepository {
       type: "awareness", sessionId: lease.sessionId, documentId,
       participantId: lease.participantId, gatewayId: lease.gatewayId
     });
+  }
+
+  #removeActivityForConnection(gatewayId, connectionId) {
+    this.#activity.delete(JSON.stringify([gatewayId, connectionId]));
   }
 
   #removeAwarenessForConnection(gatewayId, connectionId) {
@@ -373,6 +458,7 @@ export class InMemoryPresenceRepository {
     const key = JSON.stringify([gatewayId, connectionId]);
     const lease = this.#leases.get(key);
     if (!lease) return { removed: false };
+    this.#removeActivityForConnection(gatewayId, connectionId);
     this.#removeAwarenessForConnection(gatewayId, connectionId);
     this.#leases.delete(key);
     this.#publish({ sessionId: lease.sessionId, participantId: lease.participantId });
@@ -451,23 +537,54 @@ export class InMemoryPresenceRepository {
     return refreshed;
   }
 
+  async setActivity(input) {
+    const cursorJson = validateActivityInput(input);
+    const key = JSON.stringify([input.gatewayId, input.connectionId]);
+    const lease = this.#leases.get(key);
+    if (!lease || lease.sessionId !== input.sessionId || lease.participantId !== input.participantId ||
+        lease.expiresAt <= Date.now()) return false;
+    const latestParticipantUpdate = Math.max(0, ...[...this.#activity.values()]
+      .filter((item) => item.sessionId === input.sessionId && item.participantId === input.participantId)
+      .map((item) => item.updatedAt));
+    this.#activity.set(key, {
+      gatewayId: input.gatewayId, connectionId: input.connectionId,
+      sessionId: input.sessionId, participantId: input.participantId,
+      state: input.state, cursor: cursorJson ? JSON.parse(cursorJson) : null,
+      updatedAt: Math.max(Date.now(), latestParticipantUpdate + 1)
+    });
+    this.#publish({ sessionId: input.sessionId, participantId: input.participantId });
+    return true;
+  }
+
   async listActive({ sessionId }) {
     validateUuid(sessionId, "sessionId");
     const now = Date.now();
     const participants = new Map();
     for (const [key, lease] of this.#leases) {
-      if (lease.expiresAt <= now) continue;
-      if (lease.sessionId !== sessionId) continue;
-      const current = participants.get(lease.participantId);
-      participants.set(lease.participantId, {
-        participantId: lease.participantId,
-        displayName: lease.displayName,
-        role: lease.role,
-        connections: (current?.connections ?? 0) + 1,
-        state: "active"
-      });
+      if (lease.expiresAt <= now || lease.sessionId !== sessionId) continue;
+      let current = participants.get(lease.participantId);
+      if (!current) {
+        current = {
+          participantId: lease.participantId,
+          displayName: lease.displayName,
+          role: lease.role,
+          connections: 0,
+          state: "active",
+          activityUpdatedAt: 0
+        };
+        participants.set(lease.participantId, current);
+      }
+      current.connections += 1;
+      const activity = this.#activity.get(key);
+      if (activity && activity.updatedAt > current.activityUpdatedAt) {
+        current.state = activity.state;
+        if (activity.cursor) current.cursor = activity.cursor;
+        else delete current.cursor;
+        current.activityUpdatedAt = activity.updatedAt;
+      }
     }
-    return [...participants.values()].sort((a, b) => a.participantId.localeCompare(b.participantId));
+    return [...participants.values()].map(({ activityUpdatedAt, ...item }) => item)
+      .sort((a, b) => a.participantId.localeCompare(b.participantId));
   }
 
   async expireLeases({ limit = DEFAULT_EXPIRY_BATCH_SIZE } = {}) {
@@ -478,6 +595,7 @@ export class InMemoryPresenceRepository {
     for (const [key, lease] of this.#leases) {
       if (expired >= limit) break;
       if (lease.expiresAt <= now) {
+        this.#removeActivityForConnection(lease.gatewayId, lease.connectionId);
         this.#removeAwarenessForConnection(lease.gatewayId, lease.connectionId);
         this.#leases.delete(key);
         changed.set(JSON.stringify([lease.sessionId, lease.participantId]), lease);
@@ -494,6 +612,7 @@ export class InMemoryPresenceRepository {
     const changed = new Map();
     for (const [key, lease] of this.#leases) {
       if (lease.gatewayId === gatewayId) {
+        this.#removeActivityForConnection(lease.gatewayId, lease.connectionId);
         this.#removeAwarenessForConnection(lease.gatewayId, lease.connectionId);
         this.#leases.delete(key);
         changed.set(JSON.stringify([lease.sessionId, lease.participantId]), lease);

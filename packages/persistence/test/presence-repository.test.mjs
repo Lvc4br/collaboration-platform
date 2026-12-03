@@ -154,7 +154,8 @@ test("Postgres presence repository writes lease changes and publishes transactio
       if (sql.includes("UPDATE collaboration_presence_leases")) return { rowCount: 1, rows: [{ connection_id: connectionA }] };
       if (sql.includes("GROUP BY leases.participant_id")) {
         return { rows: [{
-          participant_id: participantId, display_name: "Luca", role: "editor", connections: 2
+          participant_id: participantId, display_name: "Luca", role: "editor", connections: 2,
+          state: "active", cursor: null
         }] };
       }
       if (sql.includes("DISTINCT ON (awareness.participant_id)")) {
@@ -371,4 +372,96 @@ test("Postgres presence listener retries when reconnect reconciliation fails", a
   } finally {
     clearInterval(keepAlive);
   }
+});
+
+
+test("in-memory presence activity is aggregated per participant and falls back to another live connection", async () => {
+  const repository = new InMemoryPresenceRepository();
+  await repository.joinPresence(lease());
+  await repository.joinPresence(lease({ connectionId: connectionB }));
+
+  const firstCursor = { documentUri: "file:///workspace/a.ts", line: 4, character: 9 };
+  const secondCursor = { documentUri: "file:///workspace/b.ts", line: 8, character: 2 };
+  assert.equal(await repository.setActivity(lease({
+    state: "idle", cursor: firstCursor
+  })), true);
+  assert.equal(await repository.setActivity(lease({
+    connectionId: connectionB, state: "focused", cursor: secondCursor
+  })), true);
+
+  assert.deepEqual(await repository.listActive({ sessionId }), [{
+    participantId, displayName: "Luca", role: "editor", connections: 2,
+    state: "focused", cursor: secondCursor
+  }]);
+
+  await repository.leavePresence({ gatewayId: gatewayA, connectionId: connectionB });
+  assert.deepEqual(await repository.listActive({ sessionId }), [{
+    participantId, displayName: "Luca", role: "editor", connections: 1,
+    state: "idle", cursor: firstCursor
+  }]);
+
+  assert.equal(await repository.setActivity(lease({ state: "active" })), true);
+  assert.deepEqual(await repository.listActive({ sessionId }), [{
+    participantId, displayName: "Luca", role: "editor", connections: 1, state: "active"
+  }]);
+  await repository.leavePresence({ gatewayId: gatewayA, connectionId: connectionA });
+  assert.deepEqual(await repository.listActive({ sessionId }), []);
+});
+
+test("presence activity rejects invalid state and cursor coordinates", async () => {
+  const repository = new InMemoryPresenceRepository();
+  await repository.joinPresence(lease());
+  await assert.rejects(repository.setActivity(lease({ state: "offline" })), /active, idle, or focused/);
+  await assert.rejects(repository.setActivity(lease({
+    state: "focused", cursor: { documentUri: "file:///a.ts", line: -1, character: 0 }
+  })), /non-negative line\/character/);
+  await assert.rejects(repository.setActivity(lease({
+    state: "focused", cursor: { documentUri: "x".repeat(2049), line: 0, character: 0 }
+  })), /non-negative line\/character/);
+  await repository.leavePresence({ gatewayId: gatewayA, connectionId: connectionA });
+  assert.equal(await repository.setActivity(lease({ state: "idle" })), false);
+});
+
+test("Postgres presence activity writes a lease-bound state and returns aggregated activity", async () => {
+  const calls = [];
+  const client = {
+    async query(sql, values) {
+      calls.push({ sql, values });
+      if (sql.includes("INSERT INTO collaboration_presence_activity_leases")) {
+        return { rows: [{ connection_id: connectionA }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+    release() { calls.push({ sql: "RELEASE" }); }
+  };
+  const pool = {
+    async connect() { return client; },
+    async query(sql, values) {
+      calls.push({ sql, values });
+      if (sql.includes("WITH activity AS")) {
+        return { rows: [{
+          participant_id: participantId, display_name: "Luca", role: "editor",
+          connections: 2, state: "idle",
+          cursor: { documentUri: "file:///workspace/a.ts", line: 4, character: 9 }
+        }] };
+      }
+      return { rows: [], rowCount: 1 };
+    }
+  };
+  const repository = new PostgresPresenceRepository(pool);
+  const cursor = { documentUri: "file:///workspace/a.ts", line: 4, character: 9 };
+
+  assert.equal(await repository.setActivity(lease({ state: "idle", cursor })), true);
+  assert.deepEqual(await repository.listActive({ sessionId }), [{
+    participantId, displayName: "Luca", role: "editor", connections: 2,
+    state: "idle", cursor
+  }]);
+
+  const insert = calls.find((call) => call.sql.includes("INSERT INTO collaboration_presence_activity_leases"));
+  assert.deepEqual(insert.values, [gatewayA, connectionA, sessionId, participantId, "idle", JSON.stringify(cursor)]);
+  assert.ok(insert.sql.includes("WHERE EXISTS"));
+  assert.ok(calls.some((call) => call.sql.includes("pg_notify('collaboration_presence_events'")));
+  assert.ok(calls.some((call) => call.sql.includes("DISTINCT ON (activity.participant_id)")));
+  assert.ok(calls.some((call) => call.sql === "COMMIT"));
+  assert.ok(calls.some((call) => call.sql === "RELEASE"));
 });
