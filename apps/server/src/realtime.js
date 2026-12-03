@@ -160,8 +160,8 @@ export function attachRealtime(server, {
 
   const configuredEventRateLimits = { ...DEFAULT_EVENT_RATE_LIMITS, ...eventRateLimits };
   for (const [type, limit] of Object.entries(configuredEventRateLimits)) {
-    if (!Number.isSafeInteger(limit) || limit < 1) {
-      throw new RangeError(`Event rate limit for ${type} must be a positive safe integer.`);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 10_000) {
+      throw new RangeError(`Event rate limit for ${type} must be between 1 and 10000.`);
     }
   }
 
