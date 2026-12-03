@@ -1285,3 +1285,47 @@ test("presence activity updates and cursor metadata synchronize across realtime 
     await gatewayA.close();
   }
 });
+
+
+test("participant realtime rate limits are shared across gateway connections", { timeout: 15000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const documentRepository = new InMemoryDocumentRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  const eventRateLimits = { "presence.update": 1 };
+  const gatewayA = await setup({ repository, documentRepository, presenceRepository, eventRateLimits });
+  const gatewayB = await setup({ repository, documentRepository, presenceRepository, eventRateLimits });
+
+  try {
+    const host = await createSession(gatewayA.baseUrl);
+    const first = connect(gatewayA.wsUrl, host.accessToken);
+    const firstQueue = createMessageQueue(first);
+    const second = connect(gatewayB.wsUrl, host.accessToken);
+    const secondQueue = createMessageQueue(second);
+    await Promise.all([once(first, "open"), once(second, "open")]);
+    await Promise.all([
+      firstQueue.next("session.snapshot"),
+      secondQueue.next("session.snapshot")
+    ]);
+
+    first.send(JSON.stringify(createEnvelope({
+      type: "presence.update",
+      sessionId: host.sessionId,
+      senderId: host.participantId,
+      payload: { state: "idle" }
+    })));
+    const synchronized = await secondQueue.next("presence.update");
+    assert.equal(synchronized.payload.state, "idle");
+
+    second.send(JSON.stringify(createEnvelope({
+      type: "presence.update",
+      sessionId: host.sessionId,
+      senderId: host.participantId,
+      payload: { state: "focused" }
+    })));
+    const rejected = await secondQueue.next("protocol.error");
+    assert.equal(rejected.payload.code, "RATE_LIMITED");
+  } finally {
+    await gatewayB.close();
+    await gatewayA.close();
+  }
+});
