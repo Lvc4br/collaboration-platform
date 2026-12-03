@@ -273,3 +273,29 @@ test("in-memory presence expiry removes only the requested bounded batch", async
     Date.now = originalNow;
   }
 });
+
+
+test("Postgres presence expiry uses a bounded SKIP LOCKED batch", async () => {
+  const calls = [];
+  const client = {
+    async query(sql, values) {
+      calls.push({ sql, values });
+      if (sql.includes("SELECT COUNT(*)::int AS expired_count FROM expired")) {
+        return { rows: [{ expired_count: 3 }] };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+    release() { calls.push({ sql: "RELEASE" }); }
+  };
+  const repository = new PostgresPresenceRepository({
+    async connect() { return client; }
+  });
+
+  assert.equal(await repository.expireLeases({ limit: 7 }), 3);
+  const expiry = calls.find((call) => call.sql.includes("FOR UPDATE SKIP LOCKED"));
+  assert.deepEqual(expiry.values, [7]);
+  assert.match(expiry.sql, /LIMIT \$1[\s\S]*FOR UPDATE SKIP LOCKED/);
+  assert.ok(calls.some((call) => call.sql === "COMMIT"));
+  assert.ok(calls.some((call) => call.sql === "RELEASE"));
+  await assert.rejects(repository.expireLeases({ limit: 5_001 }), /between 1 and 5000/);
+});
