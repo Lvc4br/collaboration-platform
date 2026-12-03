@@ -8,7 +8,10 @@ CREATE TABLE collaboration_realtime_rate_limit_buckets (
       'document.sync.request',
       'document.update',
       'document.awareness',
-      'document.close'
+      'document.close',
+      'document.transfer.start',
+      'document.transfer.chunk',
+      'document.transfer.control'
     )),
   window_started_at TIMESTAMPTZ NOT NULL,
   hit_count INTEGER NOT NULL CHECK (hit_count BETWEEN 1 AND 10000),
