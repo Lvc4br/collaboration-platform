@@ -31,6 +31,16 @@ if (!Number.isInteger(maxPendingUpgrades) || maxPendingUpgrades < 1 || maxPendin
   throw new Error("COLLABORATION_MAX_PENDING_UPGRADES must be an integer between 1 and 1000.");
 }
 
+const maxConnectionsPerSession = Number.parseInt(process.env.COLLABORATION_MAX_CONNECTIONS_PER_SESSION ?? "32", 10);
+if (!Number.isInteger(maxConnectionsPerSession) || maxConnectionsPerSession < 1 || maxConnectionsPerSession > 1000) {
+  throw new Error("COLLABORATION_MAX_CONNECTIONS_PER_SESSION must be an integer between 1 and 1000.");
+}
+
+const maxTotalConnections = Number.parseInt(process.env.COLLABORATION_MAX_TOTAL_CONNECTIONS ?? "500", 10);
+if (!Number.isInteger(maxTotalConnections) || maxTotalConnections < 1 || maxTotalConnections > 5000) {
+  throw new Error("COLLABORATION_MAX_TOTAL_CONNECTIONS must be an integer between 1 and 5000.");
+}
+
 const poolMax = Number.parseInt(process.env.DATABASE_POOL_MAX ?? "10", 10);
 if (storageMode === "postgres" && (!Number.isInteger(poolMax) || poolMax < 3 || poolMax > 100)) {
   throw new Error("DATABASE_POOL_MAX must be an integer between 3 and 100 (two dedicated event listeners plus application queries).");
@@ -85,7 +95,7 @@ async function start() {
     .split(",").map((origin) => origin.trim()).filter(Boolean);
   realtime = attachRealtime(server, {
     repository, documentRepository, presenceRepository,
-    allowedOrigins, maxPendingUpgrades, presenceLeaseMs
+    allowedOrigins, maxPendingUpgrades, presenceLeaseMs, maxConnectionsPerSession, maxTotalConnections
   });
   // Establish document and presence event listeners before accepting traffic.
   await realtime.ready;
