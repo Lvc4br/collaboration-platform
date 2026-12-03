@@ -154,7 +154,8 @@ test("Postgres presence repository writes lease changes and publishes transactio
       if (sql.includes("UPDATE collaboration_presence_leases")) return { rowCount: 1, rows: [{ connection_id: connectionA }] };
       if (sql.includes("GROUP BY leases.participant_id")) {
         return { rows: [{
-          participant_id: participantId, display_name: "Luca", role: "editor", connections: 2
+          participant_id: participantId, display_name: "Luca", role: "editor", connections: 2,
+          state: "active", cursor: null
         }] };
       }
       if (sql.includes("DISTINCT ON (awareness.participant_id)")) {
