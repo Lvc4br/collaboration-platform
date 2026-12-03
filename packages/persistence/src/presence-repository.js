@@ -472,9 +472,10 @@ export class PostgresPresenceRepository {
     }));
   }
 
-  async notifyParticipantRoleChange({ sessionId, participantId }) {
+  async notifyParticipantRoleChange({ sessionId, participantId, role }) {
     validateUuid(sessionId, "sessionId");
     validateUuid(participantId, "participantId");
+    if (!["editor", "viewer"].includes(role)) throw new TypeError("role must be editor or viewer.");
     await this.pool.query(
       "SELECT pg_notify('collaboration_presence_events', $1)",
       [JSON.stringify({ type: "permission.changed", sessionId, participantId })]
@@ -552,9 +553,13 @@ export class InMemoryPresenceRepository {
     }
   }
 
-  async notifyParticipantRoleChange({ sessionId, participantId }) {
+  async notifyParticipantRoleChange({ sessionId, participantId, role }) {
     validateUuid(sessionId, "sessionId");
     validateUuid(participantId, "participantId");
+    if (!["editor", "viewer"].includes(role)) throw new TypeError("role must be editor or viewer.");
+    for (const lease of this.#leases.values()) {
+      if (lease.sessionId === sessionId && lease.participantId === participantId) lease.role = role;
+    }
     this.#publish({ type: "permission.changed", sessionId, participantId });
     return true;
   }
