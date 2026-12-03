@@ -7,6 +7,12 @@ const MIN_LEASE_MS = 10_000;
 const MAX_LEASE_MS = 10 * 60_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DOCUMENT_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const RATE_LIMIT_EVENT_TYPES = new Set([
+  "presence.update", "document.open", "document.sync.request",
+  "document.update", "document.awareness", "document.close"
+]);
+const DEFAULT_RATE_LIMIT_PRUNE_BATCH_SIZE = 500;
+const MAX_RATE_LIMIT_PRUNE_BATCH_SIZE = 5_000;
 
 function validateUuid(value, field) {
   if (typeof value !== "string" || !UUID.test(value)) {
@@ -70,6 +76,25 @@ function validateAwarenessInput(input) {
   return stateJson;
 }
 
+
+
+function validateRateLimitInput({ sessionId, participantId, eventType, limit }) {
+  validateUuid(sessionId, "sessionId");
+  validateUuid(participantId, "participantId");
+  if (!RATE_LIMIT_EVENT_TYPES.has(eventType)) {
+    throw new TypeError("eventType is not a supported realtime rate-limit bucket.");
+  }
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 10_000) {
+    throw new RangeError("rate limit must be between 1 and 10000 events per minute.");
+  }
+}
+
+function validateRateLimitPruneBatchSize(value = DEFAULT_RATE_LIMIT_PRUNE_BATCH_SIZE) {
+  if (!Number.isSafeInteger(value) || value < 1 || value > MAX_RATE_LIMIT_PRUNE_BATCH_SIZE) {
+    throw new RangeError(`rate-limit prune batch size must be between 1 and ${MAX_RATE_LIMIT_PRUNE_BATCH_SIZE}.`);
+  }
+  return value;
+}
 
 function validateActivityInput(input) {
   validateUuid(input.gatewayId, "gatewayId");
@@ -187,6 +212,34 @@ export class PostgresPresenceRepository {
     return result.rows.map((row) => row.connection_id);
   }
 
+  async consumeRateLimit({ sessionId, participantId, eventType, limit }) {
+    validateRateLimitInput({ sessionId, participantId, eventType, limit });
+    const windowStartedAt = Math.floor(Date.now() / 60_000) * 60_000;
+    const key = JSON.stringify([sessionId, participantId, eventType, windowStartedAt]);
+    let bucket = this.#rateLimitBuckets.get(key);
+    if (!bucket) {
+      bucket = { hits: 0, expiresAt: windowStartedAt + 120_000 };
+      this.#rateLimitBuckets.set(key, bucket);
+    }
+    if (bucket.hits >= limit) return false;
+    bucket.hits += 1;
+    return true;
+  }
+
+  async pruneRateLimitBuckets({ limit = DEFAULT_RATE_LIMIT_PRUNE_BATCH_SIZE } = {}) {
+    validateRateLimitPruneBatchSize(limit);
+    const now = Date.now();
+    let removed = 0;
+    for (const [key, bucket] of this.#rateLimitBuckets) {
+      if (removed >= limit) break;
+      if (bucket.expiresAt <= now) {
+        this.#rateLimitBuckets.delete(key);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
   async setActivity(input) {
     const cursorJson = validateActivityInput(input);
     return this.#transaction(async (client) => {
@@ -215,6 +268,52 @@ export class PostgresPresenceRepository {
       );
       return true;
     });
+  }
+
+  async consumeRateLimit({ sessionId, participantId, eventType, limit }) {
+    validateRateLimitInput({ sessionId, participantId, eventType, limit });
+    const result = await this.pool.query(
+      `WITH current_window AS (
+         SELECT date_trunc('minute', clock_timestamp()) AS window_started_at
+       )
+       INSERT INTO collaboration_realtime_rate_limit_buckets
+         (session_id, participant_id, event_type, window_started_at, hit_count, expires_at)
+       SELECT $1, $2, $3, current_window.window_started_at, 1,
+              current_window.window_started_at + INTERVAL '2 minutes'
+       FROM current_window
+       ON CONFLICT (session_id, participant_id, event_type, window_started_at)
+       DO UPDATE SET hit_count = collaboration_realtime_rate_limit_buckets.hit_count + 1,
+                     expires_at = EXCLUDED.expires_at
+       WHERE collaboration_realtime_rate_limit_buckets.hit_count < $4
+       RETURNING hit_count`,
+      [sessionId, participantId, eventType, limit]
+    );
+    return Boolean(result.rows[0]);
+  }
+
+  async pruneRateLimitBuckets({ limit = DEFAULT_RATE_LIMIT_PRUNE_BATCH_SIZE } = {}) {
+    validateRateLimitPruneBatchSize(limit);
+    const result = await this.pool.query(
+      `WITH expired AS (
+         SELECT session_id, participant_id, event_type, window_started_at
+         FROM collaboration_realtime_rate_limit_buckets
+         WHERE expires_at <= NOW()
+         ORDER BY expires_at ASC
+         LIMIT $1
+         FOR UPDATE SKIP LOCKED
+       ), deleted AS (
+         DELETE FROM collaboration_realtime_rate_limit_buckets AS buckets
+         USING expired
+         WHERE buckets.session_id = expired.session_id
+           AND buckets.participant_id = expired.participant_id
+           AND buckets.event_type = expired.event_type
+           AND buckets.window_started_at = expired.window_started_at
+         RETURNING 1
+       )
+       SELECT COUNT(*)::int AS removed_count FROM deleted`,
+      [limit]
+    );
+    return Number(result.rows[0]?.removed_count ?? 0);
   }
 
   async listActive({ sessionId }) {
@@ -396,6 +495,7 @@ export class PostgresPresenceRepository {
 export class InMemoryPresenceRepository {
   #leases = new Map();
   #activity = new Map();
+  #rateLimitBuckets = new Map();
   #awareness = new Map();
   #listeners = new Set();
 
