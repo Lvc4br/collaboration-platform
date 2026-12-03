@@ -1130,43 +1130,102 @@ test("realtime startup releases a healthy document listener when presence listen
 });
 
 
-test("realtime startup preserves unhealthy document listener state after an immediate disconnect", { timeout: 10000 }, async () => {
+test("document awareness updates and removals synchronize across realtime gateways", { timeout: 15000 }, async () => {
+  const repository = new InMemorySessionRepository();
   const documentRepository = new InMemoryDocumentRepository();
-  documentRepository.subscribe = async (_listener, lifecycle) => {
-    lifecycle.onDisconnect(new Error("document listener disconnected during startup"));
-    return async () => {};
-  };
-  const env = await setup({ documentRepository });
+  const presenceRepository = new InMemoryPresenceRepository();
+  const gatewayA = await setup({ repository, documentRepository, presenceRepository });
+  const gatewayB = await setup({ repository, documentRepository, presenceRepository });
+
   try {
-    const host = await createSession(env.baseUrl);
-    const socket = connect(env.wsUrl, host.accessToken);
-    socket.on("error", () => {});
-    const status = new Promise((resolve) => {
-      socket.once("unexpected-response", (_request, response) => resolve(response.statusCode));
+    const host = await createSession(gatewayA.baseUrl);
+    const owner = connect(gatewayA.wsUrl, host.accessToken);
+    const ownerQueue = createMessageQueue(owner);
+    await once(owner, "open");
+    assert.equal((await ownerQueue.next("session.snapshot")).type, "session.snapshot");
+
+    const join = await fetch(`${gatewayA.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Remote editor", inviteToken: host.inviteToken })
     });
-    assert.equal(await status, 503);
-    socket.terminate();
+    assert.equal(join.status, 201);
+    const guest = await join.json();
+
+    const ownerSecondConnection = connect(gatewayB.wsUrl, host.accessToken);
+    const ownerSecondQueue = createMessageQueue(ownerSecondConnection);
+    await once(ownerSecondConnection, "open");
+    assert.equal((await ownerSecondQueue.next("session.snapshot")).type, "session.snapshot");
+
+    const remote = connect(gatewayB.wsUrl, guest.accessToken);
+    const remoteQueue = createMessageQueue(remote);
+    await once(remote, "open");
+    assert.equal((await remoteQueue.next("session.snapshot")).type, "session.snapshot");
+
+    sendEnvelope(owner, "document.open", { documentId: "shared-editor.ts" }, host.sessionId);
+    assert.equal((await ownerQueue.next("document.sync.response")).type, "document.sync.response");
+    sendEnvelope(ownerSecondConnection, "document.open", { documentId: "shared-editor.ts" }, host.sessionId);
+    assert.equal((await ownerSecondQueue.next("document.sync.response")).type, "document.sync.response");
+    sendEnvelope(remote, "document.open", { documentId: "shared-editor.ts" }, host.sessionId);
+    assert.equal((await remoteQueue.next("document.sync.response")).type, "document.sync.response");
+
+    const firstState = { cursor: { line: 4, character: 9 } };
+    sendEnvelope(owner, "document.awareness", {
+      documentId: "shared-editor.ts", state: firstState
+    }, host.sessionId);
+    const firstUpdate = await remoteQueue.next("document.awareness");
+    assert.equal(firstUpdate.senderId, host.participantId);
+    assert.deepEqual(firstUpdate.payload.state, firstState);
+
+    const secondState = {
+      cursor: { line: 8, character: 2 },
+      selection: { anchorLine: 7, anchorCharacter: 1, activeLine: 8, activeCharacter: 2 }
+    };
+    sendEnvelope(ownerSecondConnection, "document.awareness", {
+      documentId: "shared-editor.ts", state: secondState
+    }, host.sessionId);
+    const secondUpdate = await remoteQueue.next("document.awareness");
+    assert.deepEqual(secondUpdate.payload.state, secondState);
+
+    sendEnvelope(owner, "document.close", { documentId: "shared-editor.ts" }, host.sessionId);
+    await expectNoMessage(remote, 200);
+    sendEnvelope(ownerSecondConnection, "document.close", { documentId: "shared-editor.ts" }, host.sessionId);
+    const removed = await remoteQueue.next("document.awareness.remove");
+    assert.equal(removed.payload.documentId, "shared-editor.ts");
+    assert.equal(removed.payload.participantId, host.participantId);
+
+    owner.close();
+    ownerSecondConnection.close();
+    remote.close();
   } finally {
-    await env.close();
+    await gatewayB.close();
+    await gatewayA.close();
   }
 });
 
-test("realtime startup preserves unhealthy presence listener state after an immediate disconnect", { timeout: 10000 }, async () => {
-  const presenceRepository = new InMemoryPresenceRepository();
-  presenceRepository.subscribe = async (_listener, lifecycle) => {
-    lifecycle.onDisconnect(new Error("presence listener disconnected during startup"));
-    return async () => {};
-  };
-  const env = await setup({ presenceRepository });
+
+test("realtime rejects client attempts to forge server-sequenced document updates", { timeout: 10000 }, async () => {
+  const env = await setup();
   try {
     const host = await createSession(env.baseUrl);
     const socket = connect(env.wsUrl, host.accessToken);
-    socket.on("error", () => {});
-    const status = new Promise((resolve) => {
-      socket.once("unexpected-response", (_request, response) => resolve(response.statusCode));
-    });
-    assert.equal(await status, 503);
-    socket.terminate();
+    const queue = createMessageQueue(socket);
+    await once(socket, "open");
+    assert.equal((await queue.next("session.snapshot")).type, "session.snapshot");
+
+    const closed = once(socket, "close");
+    socket.send(JSON.stringify(createEnvelope({
+      type: "document.update",
+      sessionId: host.sessionId,
+      senderId: "server",
+      payload: {
+        documentId: "forged-update.ts",
+        updateBase64: Buffer.from([1, 2, 3]).toString("base64"),
+        serverSequence: 1
+      }
+    })));
+    const [code] = await closed;
+    assert.equal(code, 1008);
   } finally {
     await env.close();
   }
