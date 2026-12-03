@@ -256,7 +256,7 @@ export function attachRealtime(server, {
     const settled = operation.catch(() => {});
     presenceSyncQueues.set(sessionId, settled);
     try {
-      await operation;
+      return await operation;
     } finally {
       if (presenceSyncQueues.get(sessionId) === settled) presenceSyncQueues.delete(sessionId);
     }
@@ -800,12 +800,6 @@ export function attachRealtime(server, {
         await presenceRepository.leavePresence({ gatewayId, connectionId });
         return;
       }
-      const online = await presenceRepository.listActive({ sessionId: identity.sessionId });
-      if (socket.readyState !== WebSocket.OPEN) {
-        await presenceRepository.leavePresence({ gatewayId, connectionId });
-        return;
-      }
-
       let room = rooms.get(identity.sessionId);
       if (!room) rooms.set(identity.sessionId, room = new Set());
       room.add(socket);
