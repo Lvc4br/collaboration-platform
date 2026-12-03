@@ -192,6 +192,17 @@ class RealtimeConnection {
   }
   publishParticipants() { this.onParticipants([...this.participants.values()]); }
 
+  applyParticipantRoles(sessionParticipants) {
+    for (const participant of sessionParticipants ?? []) {
+      const participantId = participant.participantId ?? participant.id;
+      const current = this.participants.get(participantId);
+      if (current && ["owner", "editor", "viewer"].includes(participant.role)) {
+        this.participants.set(participantId, { ...current, role: participant.role });
+      }
+    }
+    this.publishParticipants();
+  }
+
   stop() {
     this.stopped = true;
     this.transferReceiver.close();
@@ -223,7 +234,8 @@ class SessionsProvider {
 }
 
 class ParticipantsProvider {
-  constructor() {
+  constructor(context) {
+    this.context = context;
     this.items = [];
     this._onDidChangeTreeData = new vscode.EventEmitter();
     this.onDidChangeTreeData = this._onDidChangeTreeData.event;
@@ -235,11 +247,19 @@ class ParticipantsProvider {
   getTreeItem(element) { return element; }
   getChildren() {
     if (this.items.length === 0) return [new vscode.TreeItem("No online participants")];
+    const canManage = this.context.globalState.get(SESSION_KEY)?.role === "owner";
     return this.items.map((participant) => {
       const role = participant.self ? `${participant.role} · you` : participant.role;
       const item = new vscode.TreeItem(`${participant.displayName} · ${role}`);
-      item.description = participant.state ?? "active";
-      item.contextValue = "collaborationParticipant";
+      item.description = participant.connections > 1
+        ? `${participant.state ?? "active"} · ${participant.connections} connections`
+        : participant.state ?? "active";
+      item.contextValue = canManage && !participant.self
+        ? "collaborationManagedParticipant" : "collaborationParticipant";
+      item.participantId = participant.participantId;
+      item.participantRole = participant.role;
+      item.participantName = participant.displayName;
+      item.tooltip = `${participant.displayName} · ${participant.role} · ${participant.state ?? "active"}`;
       return item;
     });
   }
@@ -247,7 +267,7 @@ class ParticipantsProvider {
 
 function activate(context) {
   const sessions = new SessionsProvider(context);
-  const participants = new ParticipantsProvider();
+  const participants = new ParticipantsProvider(context);
   const sessionsView = vscode.window.createTreeView("collaborationPlatform.sessions", { treeDataProvider: sessions });
   const participantsView = vscode.window.createTreeView("collaborationPlatform.participants", { treeDataProvider: participants });
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
@@ -466,6 +486,64 @@ function activate(context) {
       await context.globalState.update(WORKSPACE_SYNC_CONSENT_KEY, { sessionId: session.sessionId, enabled: false });
       void vscode.window.showInformationMessage("Workspace text sharing is disabled.");
     }),
+    vscode.commands.registerCommand("collaborationPlatform.changeParticipantRole", async (selectedParticipant) => {
+      const session = context.globalState.get(SESSION_KEY);
+      const token = await context.secrets.get(TOKEN_KEY);
+      if (!session || !token) {
+        void vscode.window.showInformationMessage("Join a session before managing participant roles.");
+        return;
+      }
+      if (session.role !== "owner") {
+        void vscode.window.showWarningMessage("Only the session owner can change participant roles.");
+        return;
+      }
+
+      const target = selectedParticipant?.participantId
+        ? participants.items.find((item) => item.participantId === selectedParticipant.participantId)
+        : await vscode.window.showQuickPick(
+          participants.items.filter((item) => !item.self).map((item) => ({
+            label: item.displayName,
+            description: item.role,
+            participantId: item.participantId,
+            role: item.role
+          })),
+          { placeHolder: "Choose a participant whose role you want to change", ignoreFocusOut: true }
+        );
+      if (!target || target.self || target.participantId === session.participantId) return;
+
+      const roleChoice = await vscode.window.showQuickPick([
+        { label: "Editor", description: "Can edit shared documents", role: "editor" },
+        { label: "Viewer", description: "Can read but cannot edit shared documents", role: "viewer" }
+      ], {
+        placeHolder: `Choose a role for ${target.displayName ?? target.label}`,
+        ignoreFocusOut: true
+      });
+      if (!roleChoice || roleChoice.role === (target.role ?? target.participantRole)) return;
+
+      const confirmation = await vscode.window.showWarningMessage(
+        `Change ${target.displayName ?? target.label} from ${target.role ?? target.participantRole} to ${roleChoice.role}?`,
+        { modal: true },
+        "Change role"
+      );
+      if (confirmation !== "Change role") return;
+
+      try {
+        const result = await api(
+          `/v1/sessions/${encodeURIComponent(session.sessionId)}/participants/${encodeURIComponent(target.participantId)}`,
+          {
+            method: "PATCH",
+            headers: { authorization: `Bearer ${token}` },
+            body: JSON.stringify({ role: roleChoice.role })
+          }
+        );
+        realtime?.applyParticipantRoles(result.session.participants);
+        void vscode.window.showInformationMessage(
+          `${target.displayName ?? target.label} is now a ${roleChoice.role}. Their permissions are enforced by the server immediately.`
+        );
+      } catch (error) {
+        void vscode.window.showErrorMessage(`Could not change participant role: ${error.message}`);
+      }
+    }),
     vscode.commands.registerCommand("collaborationPlatform.leaveSession", async () => {
       const session = context.globalState.get(SESSION_KEY);
       const token = await context.secrets.get(TOKEN_KEY);
@@ -490,9 +568,17 @@ function activate(context) {
     vscode.commands.registerCommand("collaborationPlatform.refresh", async () => {
       try {
         await api("/health");
-        void vscode.window.showInformationMessage("Collaboration server is reachable.");
+        const session = context.globalState.get(SESSION_KEY);
+        const token = await context.secrets.get(TOKEN_KEY);
+        if (session && token) {
+          const result = await api(`/v1/sessions/${encodeURIComponent(session.sessionId)}`, {
+            headers: { authorization: `Bearer ${token}` }
+          });
+          realtime?.applyParticipantRoles(result.session.participants);
+        }
+        void vscode.window.showInformationMessage("Collaboration server and participant permissions are up to date.");
       } catch (error) {
-        void vscode.window.showErrorMessage(`Server unavailable: ${error.message}`);
+        void vscode.window.showErrorMessage(`Could not refresh collaboration state: ${error.message}`);
       }
       refresh();
     }),
