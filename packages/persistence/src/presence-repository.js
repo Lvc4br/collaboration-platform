@@ -213,34 +213,6 @@ export class PostgresPresenceRepository {
     return result.rows.map((row) => row.connection_id);
   }
 
-  async consumeRateLimit({ sessionId, participantId, eventType, limit }) {
-    validateRateLimitInput({ sessionId, participantId, eventType, limit });
-    const windowStartedAt = Math.floor(Date.now() / 60_000) * 60_000;
-    const key = JSON.stringify([sessionId, participantId, eventType, windowStartedAt]);
-    let bucket = this.#rateLimitBuckets.get(key);
-    if (!bucket) {
-      bucket = { hits: 0, expiresAt: windowStartedAt + 120_000 };
-      this.#rateLimitBuckets.set(key, bucket);
-    }
-    if (bucket.hits >= limit) return false;
-    bucket.hits += 1;
-    return true;
-  }
-
-  async pruneRateLimitBuckets({ limit = DEFAULT_RATE_LIMIT_PRUNE_BATCH_SIZE } = {}) {
-    validateRateLimitPruneBatchSize(limit);
-    const now = Date.now();
-    let removed = 0;
-    for (const [key, bucket] of this.#rateLimitBuckets) {
-      if (removed >= limit) break;
-      if (bucket.expiresAt <= now) {
-        this.#rateLimitBuckets.delete(key);
-        removed += 1;
-      }
-    }
-    return removed;
-  }
-
   async setActivity(input) {
     const cursorJson = validateActivityInput(input);
     return this.#transaction(async (client) => {
@@ -636,6 +608,34 @@ export class InMemoryPresenceRepository {
       }
     }
     return refreshed;
+  }
+
+  async consumeRateLimit({ sessionId, participantId, eventType, limit }) {
+    validateRateLimitInput({ sessionId, participantId, eventType, limit });
+    const windowStartedAt = Math.floor(Date.now() / 60_000) * 60_000;
+    const key = JSON.stringify([sessionId, participantId, eventType, windowStartedAt]);
+    let bucket = this.#rateLimitBuckets.get(key);
+    if (!bucket) {
+      bucket = { hits: 0, expiresAt: windowStartedAt + 120_000 };
+      this.#rateLimitBuckets.set(key, bucket);
+    }
+    if (bucket.hits >= limit) return false;
+    bucket.hits += 1;
+    return true;
+  }
+
+  async pruneRateLimitBuckets({ limit = DEFAULT_RATE_LIMIT_PRUNE_BATCH_SIZE } = {}) {
+    validateRateLimitPruneBatchSize(limit);
+    const now = Date.now();
+    let removed = 0;
+    for (const [key, bucket] of this.#rateLimitBuckets) {
+      if (removed >= limit) break;
+      if (bucket.expiresAt <= now) {
+        this.#rateLimitBuckets.delete(key);
+        removed += 1;
+      }
+    }
+    return removed;
   }
 
   async setActivity(input) {
