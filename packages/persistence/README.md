@@ -71,7 +71,7 @@ Document awareness persistence is ephemeral and tied to a live presence lease:
 Awareness state is limited to 4 KiB, stored as JSONB, and is not part of the
 durable document journal. It is deleted when its exact connection closes or
 when the parent presence lease expires, leaves, or is removed. The repository
-subscribes to both presence and awareness notification channels. PR #55 wires
+subscribes to both presence and awareness notification channels. PR #60 wires
 these leases into document open/close and cross-gateway realtime fan-out.
 
 
