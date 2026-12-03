@@ -499,6 +499,9 @@ test("Postgres participant rate limits use atomic minute buckets and bounded cle
   const calls = [];
   let consumed = 0;
   const pool = {
+    async connect() {
+      return { async query() { return { rows: [], rowCount: 1 }; }, release() {} };
+    },
     async query(sql, values) {
       calls.push({ sql, values });
       if (sql.includes("INSERT INTO collaboration_realtime_rate_limit_buckets")) {
