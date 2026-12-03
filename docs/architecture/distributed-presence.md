@@ -99,6 +99,22 @@ The in-memory adapter implements the same lease and notification contract for
 multi-gateway tests, but it is not shared between separate production
 processes. Cross-gateway presence requires PostgreSQL mode.
 
+## Live participant permission changes
+
+After the session repository commits an owner-authorized role change, the HTTP
+composition root publishes a compact `permission.changed` wake-up event on the
+existing `collaboration_presence_events` channel. Each gateway re-reads the
+authoritative active participant snapshot; notification payloads are not treated
+as a source of role data. The gateway compares the role with its last snapshot
+and broadcasts a validated `permission.changed` protocol envelope to local
+session sockets. The same listener and recovery behavior used for presence is
+therefore reused without adding another dedicated PostgreSQL connection.
+
+Connected VS Code clients update the Participants view and their own local
+read/write mode when their role changes. The server independently revalidates
+participant membership and role on every realtime operation, so the notification
+is a UI synchronization signal rather than an authorization grant.
+
 ## Distributed activity state
 
 Migration 007 adds one ephemeral activity row per presence connection. Each
