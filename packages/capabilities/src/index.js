@@ -373,6 +373,7 @@ export class LocalCapabilityAuthority {
 
   revoke({ grantId, actorParticipantId, reasonCode = "host-revoked" }) {
     this.#assertHost(actorParticipantId);
+    if (reasonCode !== "host-revoked") throw new TypeError("Manual revocation must use the host-revoked reason code.");
     requireIdentifier(grantId, "grantId");
     const grant = this.#grants.get(grantId);
     if (!grant || grant.status !== "active") return false;
@@ -388,6 +389,9 @@ export class LocalCapabilityAuthority {
 
   revokeParticipant({ participantId, actorParticipantId, reasonCode = "participant-left" }) {
     this.#assertHost(actorParticipantId);
+    if (!["participant-left", "role-changed"].includes(reasonCode)) {
+      throw new TypeError("Participant cleanup requires participant-left or role-changed.");
+    }
     requireIdentifier(participantId, "participantId");
     let count = 0;
     for (const [grantId, grant] of this.#grants) {
@@ -406,6 +410,9 @@ export class LocalCapabilityAuthority {
 
   revokeSession({ actorParticipantId, reasonCode = "session-ended" }) {
     this.#assertHost(actorParticipantId);
+    if (!["session-ended", "host-revoked"].includes(reasonCode)) {
+      throw new TypeError("Session cleanup requires session-ended or host-revoked.");
+    }
     let count = 0;
     for (const [grantId, grant] of this.#grants) {
       if (grant.status !== "active") continue;
@@ -444,7 +451,10 @@ export class LocalCapabilityAuthority {
   }
 
   getActiveGrants() {
-    return Object.freeze([...this.#grants.values()].filter((grant) => grant.status === "active"));
+    const now = this.#now();
+    return Object.freeze([...this.#grants.values()].filter((grant) =>
+      grant.status === "active" && Date.parse(grant.expiresAt) > now
+    ));
   }
 
   getAuditEvents() {
