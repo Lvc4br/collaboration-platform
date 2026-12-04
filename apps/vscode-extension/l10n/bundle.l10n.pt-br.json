@@ -67,5 +67,18 @@
   "There is no active invitation to revoke.": "Não há convite ativo para revogar.",
   "Could not revoke invitation: {0}": "Não foi possível revogar o convite: {0}",
   "Session credentials are unavailable. Rejoin with a new invitation.": "As credenciais da sessão não estão disponíveis. Entre novamente usando um novo convite.",
-  "Session credentials could not be renewed. Rejoin with a fresh invitation. Unsent local edits are being kept in memory.": "Não foi possível renovar as credenciais da sessão. Entre novamente com um novo convite. As edições locais ainda não enviadas estão sendo mantidas na memória."
+  "Session credentials could not be renewed. Rejoin with a fresh invitation. Unsent local edits are being kept in memory.": "Não foi possível renovar as credenciais da sessão. Entre novamente com um novo convite. As edições locais ainda não enviadas estão sendo mantidas na memória.",
+  "Only an active editor can request a shared terminal.": "Somente um editor ativo pode solicitar um terminal compartilhado.",
+  "The collaboration connection is not ready.": "A conexão de colaboração não está pronta.",
+  "Terminal request sent to the session owner.": "Solicitação de terminal enviada ao responsável pela sessão.",
+  "Only the session owner can stop shared terminals.": "Somente o responsável pela sessão pode interromper os terminais compartilhados.",
+  "Shared terminals were stopped. Start a new collaboration session to request terminal access again.": "Os terminais compartilhados foram interrompidos. Inicie uma nova sessão de colaboração para solicitar acesso novamente.",
+  "Join a collaboration session first.": "Entre em uma sessão de colaboração primeiro.",
+  "Could not request a shared terminal: {0}": "Não foi possível solicitar um terminal compartilhado: {0}",
+  "Could not stop shared terminals: {0}": "Não foi possível interromper os terminais compartilhados: {0}",
+  "Approve shared terminal": "Aprovar terminal compartilhado",
+  "Shared terminal · host": "Terminal compartilhado · anfitrião",
+  "Shared terminal · {0}": "Terminal compartilhado · {0}",
+  "The session owner did not approve the shared terminal request.": "O responsável pela sessão não aprovou a solicitação de terminal compartilhado.",
+  "{0} requests an interactive shell on this computer. It starts in {1}, but commands run with your OS account's permissions and can access other files outside that folder. Approve only if you trust this participant.": "{0} solicitou um shell interativo neste computador. Ele será iniciado em {1}, mas os comandos serão executados com as permissões da sua conta do sistema e poderão acessar outros arquivos fora dessa pasta. Aprove somente se confiar nesta pessoa."
 }

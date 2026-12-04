@@ -4,6 +4,7 @@ const { createHash, randomUUID } = require("node:crypto");
 const { DocumentSyncManager } = require("./document-sync");
 const { DocumentTransferReceiver } = require("./document-transfer");
 const { applyParticipantRoles } = require("./participant-roles");
+const { SharedTerminalManager } = require("./shared-terminal-manager");
 const { resolveServerUrl } = require("./server-url");
 
 const CREDENTIALS_KEY = "collaborationPlatform.credentials";
@@ -69,7 +70,7 @@ async function api(path, options = {}) {
 }
 
 class RealtimeConnection {
-  constructor({ session, token, onState, onParticipants, onRoleChanged, onDocumentMessage, onDocumentTransfer, onTransferError }) {
+  constructor({ session, token, onState, onParticipants, onRoleChanged, onDocumentMessage, onDocumentTransfer, onTransferError, onTerminalMessage }) {
     this.session = session;
     this.token = token;
     this.onState = onState;
@@ -78,6 +79,7 @@ class RealtimeConnection {
     this.onDocumentMessage = onDocumentMessage;
     this.onDocumentTransfer = onDocumentTransfer;
     this.onTransferError = onTransferError;
+    this.onTerminalMessage = onTerminalMessage;
     this.transferReceiver = new DocumentTransferReceiver();
     this.sendQueue = Promise.resolve();
     this.socket = null;
@@ -176,6 +178,11 @@ class RealtimeConnection {
       } else if (event.type === "document.transfer.abort") {
         try { this.transferReceiver.abort(event.payload); }
         catch (error) { this.onTransferError?.(error); }
+      } else if (event.type.startsWith("terminal.")) {
+        try {
+          const result = this.onTerminalMessage?.(event);
+          result?.catch?.((error) => this.onTransferError?.(error));
+        } catch (error) { this.onTransferError?.(error); }
       } else if (event.type.startsWith("document.") || event.type === "protocol.error") {
         try {
           const result = this.onDocumentMessage?.(event);
@@ -259,6 +266,14 @@ class RealtimeConnection {
     return this.sendMessageAsync("document.transfer.complete", { documentId, transferId }, socket);
   }
   publishParticipants() { this.onParticipants([...this.participants.values()]); }
+
+  getParticipantRole(participantId) {
+    return this.participants.get(participantId)?.role ?? null;
+  }
+
+  getParticipant(participantId) {
+    return this.participants.get(participantId) ?? null;
+  }
 
   applyParticipantRoles(sessionParticipants) {
     this.participants = applyParticipantRoles(this.participants, sessionParticipants);
@@ -364,6 +379,7 @@ function activate(context) {
   const output = vscode.window.createOutputChannel("Collaboration Platform");
   let realtime = null;
   let documentSync = null;
+  let terminalManager = null;
   let connectionState = "offline";
   let presenceFocused = vscode.window.state.focused;
   let presenceActivityTimer = null;
@@ -624,6 +640,10 @@ function activate(context) {
     if (presenceActivityTimer) clearTimeout(presenceActivityTimer);
     presenceActivityTimer = null;
     lastPresenceActivity = null;
+    if (terminalManager) {
+      void terminalManager.stop();
+      terminalManager = null;
+    }
     if (realtime) realtime.stop();
     realtime = null;
     participants.setParticipants([]);
@@ -664,16 +684,26 @@ function activate(context) {
       session, token,
       onState: (state) => {
         setConnectionState(state);
+        if (state === "reconnecting" && terminalManager) {
+          const previous = terminalManager;
+          terminalManager = null;
+          void previous.stop();
+        }
         if (state === "connected") {
           documentSync?.openAll();
           lastPresenceActivity = null;
           publishPresenceActivity();
+          if (!terminalManager) {
+            terminalManager = new SharedTerminalManager({ vscode, session, realtime, output });
+            void terminalManager.start();
+          }
         }
       },
       onParticipants: (items) => {
         participants.setParticipants(items);
         sessions.setParticipants(items);
         documentSync?.setParticipants(items);
+        terminalManager?.updateParticipants(items);
       },
       onRoleChanged: async ({ participantId, role }) => {
         if (participantId !== session.participantId) return;
@@ -686,7 +716,8 @@ function activate(context) {
       },
       onDocumentMessage: (event) => documentSync?.handleMessage(event),
       onDocumentTransfer: (transfer) => documentSync?.handleTransfer(transfer),
-      onTransferError: (error) => output.appendLine("Realtime document error: " + error.message)
+      onTransferError: (error) => output.appendLine("Realtime document error: " + error.message),
+      onTerminalMessage: (event) => terminalManager?.handleMessage(event)
     });
     if (consent.enabled) enableDocumentSync(session);
     realtime.start();
@@ -763,6 +794,23 @@ function activate(context) {
         void vscode.window.showInformationMessage(vscode.l10n.t("Session created. Invitation copied to clipboard. Expires: {0}", expiresAt));
       } catch (error) {
         void vscode.window.showErrorMessage(vscode.l10n.t("Could not start session: {0}", error.message));
+      }
+    }),
+    vscode.commands.registerCommand("collaborationPlatform.requestTerminal", async () => {
+      try {
+        if (!terminalManager) throw new Error(vscode.l10n.t("Join a collaboration session first."));
+        await terminalManager.requestTerminal();
+      } catch (error) {
+        void vscode.window.showErrorMessage(vscode.l10n.t("Could not request a shared terminal: {0}", error.message));
+      }
+    }),
+    vscode.commands.registerCommand("collaborationPlatform.emergencyStopSharedTerminal", async () => {
+      try {
+        if (!terminalManager) throw new Error(vscode.l10n.t("Join a collaboration session first."));
+        await terminalManager.emergencyStop();
+        void vscode.window.showWarningMessage(vscode.l10n.t("Shared terminals were stopped. Start a new collaboration session to request terminal access again."));
+      } catch (error) {
+        void vscode.window.showErrorMessage(vscode.l10n.t("Could not stop shared terminals: {0}", error.message));
       }
     }),
     vscode.commands.registerCommand("collaborationPlatform.joinSession", async () => {

@@ -1,6 +1,6 @@
 # Local agent IPC and execution boundary
 
-**Status:** IPC bootstrap partially implemented on the feature branch; no OS execution is implemented.
+**Status:** A host-approved, pipe-based shared-terminal pilot is implemented on the feature branch. It is not full PTY support or production-ready.
 
 ## Context
 
@@ -53,7 +53,7 @@ Terminal sharing is disabled by default. The local host must explicitly start sh
 - The agent must not inherit the entire extension environment. Construct a minimal environment and an explicit working directory after local approval.
 - Do not claim OS sandboxing where none exists. A child process running as the same OS user can still access that user's resources; this limitation must be visible in the consent UI.
 
-The parent IPC client, child-process handshake, strict sequence envelope, agent-side in-memory grant checks, and a broker that synchronizes host-authority grants with the agent registry are implemented on the feature branch. The agent is not yet connected to VS Code activation or session messages. The exact PTY implementation and native dependency strategy (including packaging for Windows, macOS, and Linux) require a separate implementation review before execution is enabled.
+The parent IPC client, child-process handshake, strict sequence envelope, agent-side in-memory grant checks, broker synchronization, VS Code terminal request flow, host approval prompt, and bounded pipe-based shell lifecycle are implemented on the feature branch. The agent is connected to the authenticated realtime session and VS Code activation. The implementation is deliberately limited: it does not allocate a true PTY, does not support terminal resize or TTY-dependent full-screen programs, and currently relays terminal messages only among participants on the same realtime gateway. The shell runs with the host user's OS privileges; the workspace-directory grant is not an OS sandbox. Native PTY support and stronger process isolation require separate design and review.
 
 ### Revocation and emergency stop
 
@@ -99,7 +99,7 @@ The extension and agent emit structured grant-request, approval, denial, use, re
 3. Implement agent-side grant registration and per-operation validation.
 4. Threat-model and test forged messages, replay, sequence gaps, oversized payloads, role changes, expiry, revoke/use races, parent death, and agent crash.
 5. Select and validate a cross-platform PTY/native dependency strategy and package it reproducibly.
-6. Add terminal-sharing UI with explicit warnings, scope, expiry, revoke, and emergency stop.
-7. Only after security review enable terminal input. Debugging and port forwarding require separate ADRs and consent scopes.
+6. Complete two-computer tests for host approval/denial, both-side input/output, role demotion, expiry, process exit, reconnect, and emergency stop.
+7. Add true PTY support and cross-gateway terminal relay before claiming Live Share parity. Debugging and port forwarding require separate ADRs and consent scopes.
 
-Until all gates are met, no terminal input, remote command execution, debugger control, or port forwarding may be implemented or advertised as available.
+Until the remaining gates are met, advertise this only as an early, host-approved shared-shell pilot. Do not claim full terminal parity, production readiness, debugger control, or port forwarding.

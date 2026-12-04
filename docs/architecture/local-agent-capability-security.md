@@ -2,7 +2,7 @@
 
 ## Status
 
-The `@collaboration-platform/capabilities` package defines and tests the grant policy model and now includes a host-owned in-memory `LocalCapabilityAuthority`. The authority accepts only a narrow remote request shape, resolves the grantee's current role through a trusted local callback, requires an explicit local approval callback, rechecks role at use time, and supports participant/session revocation plus an emergency stop. It is not yet wired into VS Code's network request flow and does not execute local operations. A separate local agent process, parent IPC client, and LocalCapabilityBroker now exist on the feature branch, with a session/host-bound handshake, strict sequence validation, private in-memory grant registry, authority-to-agent grant synchronization, fail-closed revocation, and emergency stop. The agent is not yet wired into VS Code activation or the network request flow and does not execute terminal, filesystem, debugger, or port-forwarding operations. A grant object is authorization data only; it does not perform an operation.
+The `@collaboration-platform/capabilities` package defines and tests the grant policy model and a host-owned in-memory `LocalCapabilityAuthority`. The VS Code extension bundles the same authority source and uses it for an early shared-terminal workflow. The authority accepts only a narrow request shape, resolves the grantee's current role through a trusted local callback, requires a modal approval on the host computer, rechecks role at use time, and supports participant/session revocation plus emergency stop. A separate local agent process, parent IPC client, and `LocalCapabilityBroker` are wired into the VS Code terminal manager on the current feature branch. The agent uses a session/host-bound handshake, strict sequence validation, a private in-memory grant registry, canonical workspace-directory scope, bounded input/output, grant-expiry termination, fail-closed revocation, and emergency stop. It can spawn a pipe-based shell for the explicitly approved workspace directory; it does not provide a true PTY, OS sandbox, arbitrary filesystem API, debugger, or port-forwarding operation. A grant object is authorization data only; it does not perform an operation by itself.
 
 **The low-level grant factory is not an authentication boundary.** Values such as `localConsent: true`, `approvedByParticipantId`, and `grantedByParticipantId` remain caller-supplied assertions when passed directly to `createCapabilityGrant`. They do not prove human approval or local-host identity. The new `LocalCapabilityAuthority` keeps its registry private and does not accept caller-supplied grant objects or consent fields; its trust still depends on the local extension wiring a genuine host-only UI approval callback and a server-backed participant-role resolver. Never pass a remote protocol payload directly to `createCapabilityGrant`, and never treat a grant-shaped JSON object as proof of authorization.
 
@@ -49,7 +49,7 @@ Before an agent is implemented, the current authority must be wired to a trusted
 5. Any persisted or cross-process grant representation must be integrity-protected and bound to the host and session. A random UUID or a JSON shape alone is not an authenticity mechanism.
 6. Revocation, session end, participant departure, role downgrade, and emergency stop must invalidate the registry entry and terminate or cancel associated operations.
 
-The current authority's registry is in-memory and scoped to the extension host. The proposed inherited child-process IPC boundary, strict message protocol, and terminal execution gates are specified in [Local agent IPC and execution boundary](./local-agent-ipc-adr.md). The proposal still requires implementation and security review before a separate agent is enabled. Do not invent a shared secret embedded in the extension or trust environment variables supplied by a remote peer.
+The current authority's registry is in-memory and scoped to the extension host. The inherited child-process IPC boundary and terminal relay are implemented as a pre-alpha pilot, with remaining production gates documented in [Local agent IPC and execution boundary](./local-agent-ipc-adr.md). The pipe-based shell runs with the host user's OS privileges; workspace scoping is an authorization boundary, not an operating-system sandbox. Do not invent a shared secret embedded in the extension or trust environment variables supplied by a remote peer.
 
 ## Audit policy
 
@@ -57,7 +57,7 @@ Capability audit events accept structured IDs, capability/resource identifiers, 
 
 Audit records must distinguish a request, a locally approved grant, an attempted use, a denial, and a revocation. Do not record terminal input, command contents, environment values, file contents, or credentials.
 
-## Requirements before execution is enabled
+## Requirements before broader OS capabilities or production use
 
 1. Wire `LocalCapabilityAuthority` into a host-only VS Code consent flow; no remote handler may call approval methods directly.
 2. Implement the local agent as a separate least-privilege process.

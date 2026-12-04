@@ -245,8 +245,12 @@ function startTerminal(payload, requestId) {
     granteeParticipantId: grant.granteeParticipantId,
     child,
     sequence: 0,
-    terminating: false
+    terminating: false,
+    expiryTimer: null
   };
+  terminal.expiryTimer = setTimeout(() => terminateTerminal(terminal),
+    Math.max(0, Date.parse(grant.expiresAt) - Date.now()));
+  terminal.expiryTimer.unref?.();
   terminals.set(terminal.terminalId, terminal);
   child.stdout.on("data", (chunk) => emitTerminalOutput(terminal, chunk));
   child.stderr.on("data", (chunk) => emitTerminalOutput(terminal, chunk));
@@ -259,6 +263,7 @@ function startTerminal(payload, requestId) {
     });
   });
   child.on("exit", (exitCode, signal) => {
+    if (terminal.expiryTimer) clearTimeout(terminal.expiryTimer);
     terminals.delete(terminal.terminalId);
     if (process.connected) {
       sendEvent("terminal.exit", {
@@ -299,6 +304,29 @@ function writeTerminalInput(payload, requestId) {
     return error(requestId, "TERMINAL_BACKPRESSURE", "The local shell input buffer is full.");
   }
   send(requestId, "agent.ack", { acknowledgedType: "terminal.input", terminalId: terminal.terminalId });
+}
+
+
+function writeHostTerminalInput(payload, requestId) {
+  if (Object.keys(payload).some((key) => !["terminalId", "grantId", "hostParticipantId", "dataBase64"].includes(key)) ||
+      !safeId(payload.terminalId) || !UUID.test(payload.grantId ?? "") ||
+      payload.hostParticipantId !== trustedHostParticipantId ||
+      !isValidBase64(payload.dataBase64, MAX_TERMINAL_INPUT_BYTES)) {
+    return error(requestId, "TERMINAL_HOST_INPUT_INVALID", "Local host terminal input is invalid.");
+  }
+  const grant = grants.get(payload.grantId);
+  const terminal = terminals.get(payload.terminalId);
+  if (!grant || !terminal || terminal.grantId !== payload.grantId ||
+      grant.hostParticipantId !== trustedHostParticipantId ||
+      grant.capability !== "terminal.session" || !grant.actions.includes("input") ||
+      Date.parse(grant.expiresAt) <= Date.now() || emergencyStopped) {
+    return error(requestId, "GRANT_DENIED", "Local host input is outside the active terminal grant.");
+  }
+  const bytes = Buffer.from(payload.dataBase64, "base64");
+  if (!terminal.child.stdin.write(bytes)) {
+    return error(requestId, "TERMINAL_BACKPRESSURE", "The local shell input buffer is full.");
+  }
+  send(requestId, "agent.ack", { acknowledgedType: "terminal.hostInput", terminalId: terminal.terminalId });
 }
 
 function handle(message) {
@@ -415,6 +443,11 @@ function handle(message) {
   if (type === "terminal.input") {
     if (emergencyStopped) return error(requestId, "EMERGENCY_STOP", "Local agent is emergency-stopped.");
     return writeTerminalInput(payload, requestId);
+  }
+
+  if (type === "terminal.hostInput") {
+    if (emergencyStopped) return error(requestId, "EMERGENCY_STOP", "Local agent is emergency-stopped.");
+    return writeHostTerminalInput(payload, requestId);
   }
 
   if (type === "terminal.resize") {

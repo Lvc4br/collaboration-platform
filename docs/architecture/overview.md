@@ -34,9 +34,11 @@ Access credentials are revalidated at realtime authorization checkpoints. When a
 
 ### Execution plane
 
-A future local agent may expose explicitly granted capabilities such as terminal, filesystem operations, debugging, and port forwarding.
+A separate local agent is connected to the VS Code extension through a versioned, bounded child-process IPC channel. The current feature line includes an early shared-shell pilot: an editor requests access, the host approves through a modal local prompt, and a scoped, expiring grant authorizes terminal input/output. The shell starts in the host's selected workspace directory, but it runs with the host user's normal OS permissions; the directory is not a filesystem sandbox.
 
-The current codebase contains a scoped capability-grant domain: local-host consent, editor-only grants, resource/action scopes, expiry, revocation, and structured audit events. These grants are policy-domain functionality only. There is no local agent and no OS-level terminal, filesystem, debugger, or port-forwarding execution path.
+The pilot uses pipes rather than a true PTY. Full-screen terminal applications, terminal resize, and some TTY-dependent programs are unsupported. Terminal relay currently requires participants to connect to the same realtime gateway. The host can revoke access, close the terminal, or use the emergency-stop command. These controls make the pilot suitable only for trusted collaborators and non-production development, not a production execution service.
+
+Filesystem operations, debugging, and port forwarding are not implemented. The capability authority provides local consent, editor-only grants, resource/action scopes, expiry, revocation, and structured audit events for future capabilities.
 
 Any future agent must run with least privilege, validate authorization at the trusted local boundary, require explicit consent for sensitive operations, audit security-relevant actions, support revocation and emergency stop, and never interpret remote messages as shell commands by default.
 
@@ -44,7 +46,7 @@ Any future agent must run with least privilege, validate authorization at the tr
 
 The current product uses a client-to-server WebSocket transport. Cloud-hosted and self-hosted deployments are goals; the repository includes a single-host Docker Compose baseline with PostgreSQL, mounted secrets, loopback binding, container hardening, backup/restore guidance, and a Caddy TLS/reverse-proxy example.
 
-Peer-to-peer connectivity and authenticated relay fallback are not implemented. They must not be represented as current capabilities.
+Peer-to-peer connectivity and authenticated relay fallback are not implemented. Terminal message relay also remains gateway-local. They must not be represented as current capabilities.
 
 ## Initial deployment shape
 
@@ -74,15 +76,15 @@ Split signaling, relay, or execution services only when measured operational or 
 - Resource use is bounded through payload limits, rate limits, timeouts, leases, and backpressure.
 - The core can be tested without a live cloud account.
 - Self-hosting must not require a proprietary control plane.
-- Sensitive local capabilities must require explicit consent, scoped grants, expiry, revocation, and auditable decisions before any OS-level implementation is enabled.
+- Sensitive local capabilities must require explicit consent, scoped grants, expiry, revocation, and auditable decisions; the current shell pilot additionally needs OS-level isolation before production use.
 
 ## Planned work
 
 The roadmap remains the source of truth for milestone tracking. Major areas not yet implemented include:
 - Production account identity, organizations, SSO, and organization-level authentication policies.
-- A local agent wired to OS-level capability execution.
-- Shared/private terminal, debugging, and port forwarding.
-- Local emergency stop and broader capability lifecycle UX.
+- True PTY support, cross-gateway terminal relay, and stronger process isolation for shared terminal.
+- Filesystem operations, debugging, and port forwarding.
+- Broader capability lifecycle UX and production-grade OS-level isolation.
 - Sustained-load, fuzzing, abuse, accessibility, and distributed-failure testing.
 - Production monitoring, disaster-recovery drills, and multi-region deployment.
 - P2P, authenticated relay, public SDK/plugin API, and additional editor adapters.

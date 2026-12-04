@@ -261,6 +261,13 @@ export class LocalAgentClient extends EventEmitter {
     }, "agent.ack");
   }
 
+  async sendHostTerminalInput({ terminalId, grantId, dataBase64 }) {
+    if (!this.ready) throw new Error("Local agent handshake is not complete.");
+    return this.#request("terminal.hostInput", {
+      terminalId, grantId, hostParticipantId: this.#hostParticipantId, dataBase64
+    }, "agent.ack");
+  }
+
   async closeTerminal({ terminalId, grantId }) {
     if (!this.ready) throw new Error("Local agent handshake is not complete.");
     return this.#request("terminal.close", {
