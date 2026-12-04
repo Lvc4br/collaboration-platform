@@ -104,7 +104,7 @@ export class PostgresSessionRepository {
       if (!sessionResult.rows[0] || sessionResult.rows[0].status !== "active") return null;
 
       const inviteResult = await client.query(
-        "SELECT session_id FROM session_invites WHERE session_id = $1 AND token_hash = $2 AND revoked_at IS NULL AND expires_at > NOW() FOR UPDATE",
+        "SELECT session_id FROM session_invites WHERE session_id = $1 AND token_hash = $2 AND revoked_at IS NULL AND expires_at > clock_timestamp() FOR UPDATE",
         [sessionId, inviteTokenHash]
       );
       if (!inviteResult.rows[0]) return null;
