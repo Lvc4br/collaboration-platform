@@ -9,6 +9,42 @@ const TOKEN_KEY = "collaborationPlatform.accessToken";
 const SESSION_KEY = "collaborationPlatform.session";
 const WORKSPACE_SYNC_CONSENT_KEY = "collaborationPlatform.workspaceSyncConsent";
 
+function accessibleTreeItem(label, tooltip = label) {
+  const item = new vscode.TreeItem(label, vscode.TreeItemCollapsibleState.None);
+  item.tooltip = tooltip;
+  item.accessibilityInformation = { label: tooltip, role: "treeitem" };
+  return item;
+}
+
+function localizedRole(role) {
+  const labels = {
+    owner: vscode.l10n.t("Owner"),
+    editor: vscode.l10n.t("Editor"),
+    viewer: vscode.l10n.t("Viewer")
+  };
+  return labels[role] ?? role;
+}
+
+function localizedParticipantState(state) {
+  if (state === "focused") return vscode.l10n.t("Focused");
+  if (state === "idle") return vscode.l10n.t("Idle");
+  return vscode.l10n.t("Active");
+}
+
+function localizedConnectionState(state) {
+  const labels = {
+    connecting: vscode.l10n.t("Connecting"),
+    connected: vscode.l10n.t("Connected"),
+    reconnecting: vscode.l10n.t("Reconnecting"),
+    offline: vscode.l10n.t("Offline")
+  };
+  return labels[state] ?? vscode.l10n.t("Offline");
+}
+
+function localizedConnectionCount(count) {
+  return count === 1 ? vscode.l10n.t("1 connection") : vscode.l10n.t("{0} connections", count);
+}
+
 function serverUrl() {
   return vscode.workspace.getConfiguration("collaborationPlatform").get("serverUrl", "http://127.0.0.1:4317").replace(/\/$/, "");
 }
@@ -244,17 +280,23 @@ class SessionsProvider {
   getTreeItem(element) { return element; }
   getChildren() {
     const session = this.context.globalState.get(SESSION_KEY);
-    if (!session) return [new vscode.TreeItem("No active session", vscode.TreeItemCollapsibleState.None)];
+    if (!session) return [accessibleTreeItem(vscode.l10n.t("No active session"))];
     const summary = summarizeSessionParticipants(this.participants);
     return [
-      new vscode.TreeItem(`Session ${session.sessionId.slice(0, 8)}`, vscode.TreeItemCollapsibleState.None),
-      new vscode.TreeItem(`Connection: ${this.connectionState}`, vscode.TreeItemCollapsibleState.None),
-      new vscode.TreeItem(`Your role: ${session.role}`, vscode.TreeItemCollapsibleState.None),
-      new vscode.TreeItem(`Connected as: ${session.displayName}`, vscode.TreeItemCollapsibleState.None),
-      new vscode.TreeItem(`Participants: ${summary.participants}`, vscode.TreeItemCollapsibleState.None),
-      new vscode.TreeItem(`Roles: ${summary.owners} owners · ${summary.editors} editors · ${summary.viewers} viewers`, vscode.TreeItemCollapsibleState.None),
-      new vscode.TreeItem(`Activity: ${summary.focused} focused · ${summary.idle} idle · ${summary.active} active`, vscode.TreeItemCollapsibleState.None),
-      new vscode.TreeItem(`Connections: ${summary.connections}`, vscode.TreeItemCollapsibleState.None)
+      accessibleTreeItem(vscode.l10n.t("Session {0}", session.sessionId.slice(0, 8))),
+      accessibleTreeItem(vscode.l10n.t("Connection: {0}", localizedConnectionState(this.connectionState))),
+      accessibleTreeItem(vscode.l10n.t("Your role: {0}", localizedRole(session.role))),
+      accessibleTreeItem(vscode.l10n.t("Connected as: {0}", session.displayName)),
+      accessibleTreeItem(vscode.l10n.t("Participants: {0}", summary.participants)),
+      accessibleTreeItem(vscode.l10n.t(
+        "Roles: {0} owners · {1} editors · {2} viewers",
+        summary.owners, summary.editors, summary.viewers
+      )),
+      accessibleTreeItem(vscode.l10n.t(
+        "Activity: {0} focused · {1} idle · {2} active",
+        summary.focused, summary.idle, summary.active
+      )),
+      accessibleTreeItem(vscode.l10n.t("Connections: {0}", summary.connections))
     ];
   }
 }
@@ -272,20 +314,26 @@ class ParticipantsProvider {
   }
   getTreeItem(element) { return element; }
   getChildren() {
-    if (this.items.length === 0) return [new vscode.TreeItem("No online participants")];
+    if (this.items.length === 0) return [accessibleTreeItem(vscode.l10n.t("No online participants"))];
     const canManage = this.context.globalState.get(SESSION_KEY)?.role === "owner";
     return this.items.map((participant) => {
-      const role = participant.self ? `${participant.role} · you` : participant.role;
-      const item = new vscode.TreeItem(`${participant.displayName} · ${role}`);
-      item.description = participant.connections > 1
-        ? `${participant.state ?? "active"} · ${participant.connections} connections`
-        : participant.state ?? "active";
+      const role = localizedRole(participant.role);
+      const selfLabel = participant.self ? ` · ${vscode.l10n.t("you")}` : "";
+      const state = localizedParticipantState(participant.state);
+      const connections = Number.isSafeInteger(participant.connections) && participant.connections > 1
+        ? participant.connections : 1;
+      const item = accessibleTreeItem(
+        `${participant.displayName} · ${role}${selfLabel}`,
+        `${participant.displayName}, ${role}, ${state}, ${localizedConnectionCount(connections)}`
+      );
+      item.description = connections > 1
+        ? `${state} · ${localizedConnectionCount(connections)}`
+        : state;
       item.contextValue = canManage && !participant.self
         ? "collaborationManagedParticipant" : "collaborationParticipant";
       item.participantId = participant.participantId;
       item.participantRole = participant.role;
       item.participantName = participant.displayName;
-      item.tooltip = `${participant.displayName} · ${participant.role} · ${participant.state ?? "active"}`;
       return item;
     });
   }

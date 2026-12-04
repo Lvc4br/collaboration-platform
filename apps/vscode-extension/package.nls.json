@@ -1,0 +1,18 @@
+{
+  "extensionDisplayName": "Collaboration Platform",
+  "extensionDescription": "Collaborate on development sessions from Visual Studio Code.",
+  "activityBarTitle": "Collaboration",
+  "sessionsViewName": "Sessions",
+  "participantsViewName": "Participants",
+  "startSessionCommand": "Collaboration: Start Session",
+  "joinSessionCommand": "Collaboration: Join Session",
+  "refreshCommand": "Collaboration: Refresh",
+  "openSettingsCommand": "Collaboration: Open Settings",
+  "leaveSessionCommand": "Collaboration: Leave Session",
+  "shareWorkspaceFilesCommand": "Collaboration: Share Workspace Files",
+  "stopSharingWorkspaceFilesCommand": "Collaboration: Stop Sharing Workspace Files",
+  "changeParticipantRoleCommand": "Collaboration: Change Participant Role",
+  "configurationTitle": "Collaboration Platform",
+  "serverUrlDescription": "URL of the local Collaboration Platform server.",
+  "displayNameDescription": "Display name shown to other session participants."
+}
