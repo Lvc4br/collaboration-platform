@@ -301,6 +301,29 @@ function writeTerminalInput(payload, requestId) {
   send(requestId, "agent.ack", { acknowledgedType: "terminal.input", terminalId: terminal.terminalId });
 }
 
+
+function writeHostTerminalInput(payload, requestId) {
+  if (Object.keys(payload).some((key) => !["terminalId", "grantId", "hostParticipantId", "dataBase64"].includes(key)) ||
+      !safeId(payload.terminalId) || !UUID.test(payload.grantId ?? "") ||
+      payload.hostParticipantId !== trustedHostParticipantId ||
+      !isValidBase64(payload.dataBase64, MAX_TERMINAL_INPUT_BYTES)) {
+    return error(requestId, "TERMINAL_HOST_INPUT_INVALID", "Local host terminal input is invalid.");
+  }
+  const grant = grants.get(payload.grantId);
+  const terminal = terminals.get(payload.terminalId);
+  if (!grant || !terminal || terminal.grantId !== payload.grantId ||
+      grant.hostParticipantId !== trustedHostParticipantId ||
+      grant.capability !== "terminal.session" || !grant.actions.includes("input") ||
+      Date.parse(grant.expiresAt) <= Date.now() || emergencyStopped) {
+    return error(requestId, "GRANT_DENIED", "Local host input is outside the active terminal grant.");
+  }
+  const bytes = Buffer.from(payload.dataBase64, "base64");
+  if (!terminal.child.stdin.write(bytes)) {
+    return error(requestId, "TERMINAL_BACKPRESSURE", "The local shell input buffer is full.");
+  }
+  send(requestId, "agent.ack", { acknowledgedType: "terminal.hostInput", terminalId: terminal.terminalId });
+}
+
 function handle(message) {
   if (!isRecord(message) || Object.keys(message).some((key) =>
     !["protocolVersion", "sequence", "requestId", "type", "payload"].includes(key)) ||
@@ -415,6 +438,11 @@ function handle(message) {
   if (type === "terminal.input") {
     if (emergencyStopped) return error(requestId, "EMERGENCY_STOP", "Local agent is emergency-stopped.");
     return writeTerminalInput(payload, requestId);
+  }
+
+  if (type === "terminal.hostInput") {
+    if (emergencyStopped) return error(requestId, "EMERGENCY_STOP", "Local agent is emergency-stopped.");
+    return writeHostTerminalInput(payload, requestId);
   }
 
   if (type === "terminal.resize") {
