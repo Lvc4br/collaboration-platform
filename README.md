@@ -2,7 +2,7 @@
 
 > Open-source collaborative development platform for code editors. The first client is Visual Studio Code; the protocol and server are designed to remain editor-independent.
 
-**Project status: pre-alpha / active development.** The current feature branch chain implements real-time collaborative text editing, participant presence, cursor and selection awareness, session roles, PostgreSQL-backed multi-gateway coordination, invitation expiry/rotation/revocation, rotating session credentials, and a VS Code extension. It also contains a non-executing local-agent IPC bootstrap and host-owned capability authority; terminal and other OS operations are not available. Work is developed through stacked draft pull requests; these changes are not yet merged into `main` or declared production-ready.
+**Project status: pre-alpha / active development.** The current feature branch chain implements real-time collaborative text editing, participant presence, cursor and selection awareness, session roles, PostgreSQL-backed multi-gateway coordination, invitation expiry/rotation/revocation, rotating session credentials, a VS Code extension, and an early host-approved shared-terminal workflow. The terminal uses a pipe-based shell rather than a true PTY and is not full Live Share parity. Work is developed through stacked draft pull requests; these changes are not yet merged into `main` or declared production-ready.
 
 ## What works on the current feature line
 
@@ -35,12 +35,12 @@
 ## What is not implemented yet
 
 - Production identity, hardened account authentication, organization management, and SSO.
-- Shared terminal, debugger, port forwarding, and remote execution.
+- Full PTY terminal parity, debugger, port forwarding, and remote execution beyond the explicitly approved shared-terminal pilot.
 - A local execution agent wired to operating-system capabilities.
 - Browser dashboard, public SDK, additional editor clients, P2P transport, and authenticated relay.
 - Production operations, monitoring, disaster-recovery exercises, multi-region guarantees, and Marketplace publication.
 
-The platform does **not** currently provide remote terminal execution or arbitrary filesystem access. Do not expose an unreviewed deployment to untrusted networks.
+The shared-terminal pilot can execute commands on the host only after an explicit local approval prompt, for the approved workspace directory and grant lifetime. It is pipe-based: full-screen interactive programs and TTY-dependent tools are unsupported. Cross-gateway terminal relay is not implemented. Arbitrary filesystem access is not provided. Do not expose an unreviewed deployment to untrusted networks.
 
 ## Architecture
 
