@@ -188,6 +188,11 @@ test("Postgres presence repository writes lease changes and publishes transactio
   assert.equal(await repository.removeGateway({ gatewayId: gatewayA }), 3);
   await repository.notifyParticipantRoleChange({ sessionId, participantId, role: "viewer" });
   assert.ok(calls.some((call) =>
+    call.sql.includes("UPDATE collaboration_presence_leases") &&
+    call.sql.includes("SET role = $3") &&
+    call.values[0] === sessionId && call.values[1] === participantId && call.values[2] === "viewer"
+  ));
+  assert.ok(calls.some((call) =>
     call.sql.includes("pg_notify('collaboration_presence_events'") &&
     JSON.parse(call.values[0]).type === "permission.changed"
   ));
