@@ -139,14 +139,14 @@ export class LocalCapabilityBroker {
     return true;
   }
 
-  async resetEmergencyStop({ locallyApproved } = {}) {
+  async resetEmergencyStop() {
     if (!this.#agent.ready) {
       throw new Error("The local agent must be restarted before capabilities can resume.");
     }
     await this.#authority.resetEmergencyStop({
       actorParticipantId: this.#hostParticipantId
     });
-    await this.#agent.resetEmergencyStop({ locallyApproved });
+    await this.#agent.resetEmergencyStop({ locallyApproved: true });
     this.#stopped = false;
     return true;
   }
