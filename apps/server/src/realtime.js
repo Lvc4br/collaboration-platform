@@ -1079,6 +1079,10 @@ export function attachRealtime(server, {
         socket.close(1008, "Message type is not accepted from clients.");
       }).catch((error) => {
         if (socket.readyState !== WebSocket.OPEN) return;
+        if (message.type.startsWith("terminal.")) {
+          process.stderr.write("Realtime terminal relay failed: " +
+            (error instanceof Error ? error.message : "unknown error") + String.fromCharCode(10));
+        }
         const staleReplica = error instanceof Error &&
           error.message.startsWith("Document replica is stale;");
         sendProtocolError(socket, identity.sessionId,
