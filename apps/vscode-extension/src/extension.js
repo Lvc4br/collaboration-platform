@@ -983,7 +983,7 @@ function activate(context) {
       const expiresAt = Date.parse(credentials.accessExpiresAt ?? session.accessExpiresAt);
       if (Number.isFinite(expiresAt) && expiresAt <= Date.now() + 30_000) {
         try {
-          credentials = await refreshCredentials();
+          credentials = await refreshCredentials(credentials.accessExpiresAt);
           session = context.globalState.get(SESSION_KEY);
         } catch (error) {
           await handleCredentialFailure(error);
