@@ -165,7 +165,7 @@ test("owner approval starts a workspace-scoped shell and relays output to the ed
     assert.equal(terminals.length, 1);
     let hostRendered = "";
     terminals[0].pty.onDidWrite((text) => { hostRendered += text; });
-    terminals[0].pty.handleInput("printf 'HOST_INPUT_OK\\\\n'\\n");
+    terminals[0].pty.handleInput("echo HOST_INPUT_OK\\n");
     const hostDeadline = Date.now() + 5_000;
     while (!hostRendered.includes("HOST_INPUT_OK") && Date.now() < hostDeadline) {
       await new Promise((resolve) => setTimeout(resolve, 25));
