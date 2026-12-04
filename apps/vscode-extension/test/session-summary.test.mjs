@@ -27,6 +27,6 @@ test("session summary handles empty and malformed participant metadata safely", 
     focused: 0, idle: 0, active: 0
   });
   assert.equal(summarizeSessionParticipants([
-    null, {}, { role: "administrator", connections: -4, state: "unknown" }
+    null, {}, { participantId: "unknown-role", role: "administrator", connections: -4, state: "unknown" }
   ]).connections, 1);
 });
