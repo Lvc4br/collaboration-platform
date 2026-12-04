@@ -30,7 +30,9 @@
     "onCommand:collaborationPlatform.joinSession",
     "onCommand:collaborationPlatform.enableWorkspaceSync",
     "onCommand:collaborationPlatform.disableWorkspaceSync",
-    "onCommand:collaborationPlatform.changeParticipantRole"
+    "onCommand:collaborationPlatform.changeParticipantRole",
+    "onCommand:collaborationPlatform.copyInvitation",
+    "onCommand:collaborationPlatform.revokeInvitation"
   ],
   "contributes": {
     "viewsContainers": {
@@ -95,6 +97,16 @@
         "command": "collaborationPlatform.changeParticipantRole",
         "title": "%changeParticipantRoleCommand%",
         "icon": "$(shield)"
+      },
+      {
+        "command": "collaborationPlatform.copyInvitation",
+        "title": "%copyInvitationCommand%",
+        "icon": "$(link)"
+      },
+      {
+        "command": "collaborationPlatform.revokeInvitation",
+        "title": "%revokeInvitationCommand%",
+        "icon": "$(circle-slash)"
       }
     ],
     "menus": {
@@ -126,6 +138,16 @@
         },
         {
           "command": "collaborationPlatform.disableWorkspaceSync",
+          "when": "view == collaborationPlatform.sessions",
+          "group": "navigation"
+        },
+        {
+          "command": "collaborationPlatform.copyInvitation",
+          "when": "view == collaborationPlatform.sessions",
+          "group": "navigation"
+        },
+        {
+          "command": "collaborationPlatform.revokeInvitation",
           "when": "view == collaborationPlatform.sessions",
           "group": "navigation"
         }
