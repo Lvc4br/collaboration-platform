@@ -216,6 +216,25 @@ export class LocalAgentClient extends EventEmitter {
     }, "agent.ack");
   }
 
+  forceTerminate() {
+    const child = this.#child;
+    if (!child) return false;
+    this.#closing = true;
+    const error = new Error("Local agent was force-terminated by the host.");
+    for (const pending of this.#pending.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(error);
+    }
+    this.#pending.clear();
+    this.#child = null;
+    this.#sessionId = null;
+    this.#hostParticipantId = null;
+    this.#handshakeComplete = false;
+    child.kill();
+    this.emit("agentError", error);
+    return true;
+  }
+
   async shutdown() {
     const child = this.#child;
     if (!child) return;
