@@ -29,8 +29,9 @@ test("owner invitation management commands are contributed and activated", () =>
 });
 
 test("extension stores rotating access and refresh credentials in SecretStorage", () => {
-  assert.match(extensionSource, /context\.secrets\.store\(REFRESH_TOKEN_KEY/);
-  assert.match(extensionSource, /context\.secrets\.get\(REFRESH_TOKEN_KEY/);
+  assert.match(extensionSource, /context\.secrets\.store\(CREDENTIALS_KEY/);
+  assert.match(extensionSource, /context\.secrets\.get\(CREDENTIALS_KEY/);
+  assert.match(extensionSource, /operationId: current\.operationId/);
   assert.match(extensionSource, /api\("\/v1\/credentials\/refresh"/);
   assert.match(extensionSource, /realtime\.updateToken\(result\.accessToken\)/);
   assert.match(extensionSource, /scheduleCredentialRefresh\(session\)/);
