@@ -22,7 +22,15 @@ const DEFAULT_EVENT_RATE_LIMITS = Object.freeze({
   "document.close": 60,
   "document.transfer.start": 8,
   "document.transfer.chunk": 400,
-  "document.transfer.control": 32
+  "document.transfer.control": 32,
+  "terminal.request": 6,
+  "terminal.grant": 12,
+  "terminal.deny": 12,
+  "terminal.input": 120,
+  "terminal.output": 240,
+  "terminal.resize": 30,
+  "terminal.close": 12,
+  "terminal.exit": 12
 });
 const hashToken = (token) => createHash("sha256").update(token).digest("hex");
 
@@ -197,6 +205,16 @@ export function attachRealtime(server, {
     for (const peer of rooms.get(sessionId) ?? []) {
       if (peer !== except && !peer.presenceInitializing) safeSend(peer, envelope);
     }
+  }
+
+  function sendToParticipant(sessionId, participantId, envelope) {
+    let delivered = false;
+    for (const peer of rooms.get(sessionId) ?? []) {
+      if (peer.participantId === participantId && !peer.presenceInitializing) {
+        delivered = safeSend(peer, envelope) || delivered;
+      }
+    }
+    return delivered;
   }
 
   function applyPresenceSnapshot(sessionId, online, except) {
@@ -778,6 +796,105 @@ export function attachRealtime(server, {
       socket.documentIds.delete(documentId);
     }
   }
+  function handleTerminalMessage(socket, message, participant, session) {
+    const { type, payload } = message;
+    const owner = session.participants.find((item) => item.role === "owner");
+    if (!owner) {
+      sendProtocolError(socket, socket.sessionId, "TERMINAL_HOST_UNAVAILABLE", "The session owner is unavailable.");
+      return;
+    }
+
+    const sendToOwner = (forwardedType = type, forwardedPayload = payload) => {
+      const envelope = createEnvelope({
+        type: forwardedType,
+        sessionId: socket.sessionId,
+        senderId: participant.id,
+        payload: forwardedPayload
+      });
+      if (!sendToParticipant(socket.sessionId, owner.id, envelope)) {
+        sendProtocolError(socket, socket.sessionId, "TERMINAL_HOST_OFFLINE", "The session owner is not connected.");
+      }
+    };
+    const sendToEditor = (recipientParticipantId) => {
+      const recipient = session.participants.find((item) =>
+        item.id === recipientParticipantId && item.role === "editor"
+      );
+      if (!recipient) {
+        sendProtocolError(socket, socket.sessionId, "TERMINAL_RECIPIENT_INVALID", "Terminal recipient must be an active editor.");
+        return;
+      }
+      const envelope = createEnvelope({
+        type,
+        sessionId: socket.sessionId,
+        senderId: participant.id,
+        payload
+      });
+      if (!sendToParticipant(socket.sessionId, recipient.id, envelope)) {
+        sendProtocolError(socket, socket.sessionId, "TERMINAL_RECIPIENT_OFFLINE", "The terminal recipient is not connected.");
+      }
+    };
+
+    if (type === "terminal.request") {
+      if (participant.role !== "editor") {
+        sendProtocolError(socket, socket.sessionId, "TERMINAL_ROLE_DENIED", "Only editors can request terminal access.");
+        return;
+      }
+      sendToOwner();
+      return;
+    }
+
+    if (["terminal.grant", "terminal.deny", "terminal.output", "terminal.exit"].includes(type)) {
+      if (participant.role !== "owner") {
+        sendProtocolError(socket, socket.sessionId, "TERMINAL_HOST_ONLY", "Only the session owner can send this terminal event.");
+        return;
+      }
+      if (type === "terminal.grant" || type === "terminal.output" || type === "terminal.exit") {
+        if (type === "terminal.grant") {
+          const expiry = Date.parse(payload.expiresAt);
+          if (!Number.isFinite(expiry) || expiry <= Date.now() || expiry - Date.now() > 60 * 60 * 1000) {
+            sendProtocolError(socket, socket.sessionId, "TERMINAL_GRANT_EXPIRY", "Terminal grants must expire within one hour.");
+            return;
+          }
+        }
+        sendToEditor(payload.recipientParticipantId);
+        return;
+      }
+      sendToEditor(payload.recipientParticipantId);
+      return;
+    }
+
+    if (type === "terminal.input" || type === "terminal.resize") {
+      if (participant.role !== "editor") {
+        sendProtocolError(socket, socket.sessionId, "TERMINAL_ROLE_DENIED", "Only editors can send terminal input or resize requests.");
+        return;
+      }
+      sendToOwner();
+      return;
+    }
+
+    if (type === "terminal.close") {
+      if (participant.role === "owner") {
+        if (!payload.recipientParticipantId ||
+            !["host-closed", "session-ended", "revoked"].includes(payload.reasonCode)) {
+          sendProtocolError(socket, socket.sessionId, "TERMINAL_CLOSE_INVALID", "Owner terminal close requires a recipient and host close reason.");
+          return;
+        }
+        sendToEditor(payload.recipientParticipantId);
+        return;
+      }
+      if (participant.role === "editor") {
+        if (payload.recipientParticipantId !== undefined || !payload.grantId ||
+            payload.reasonCode !== "participant-closed") {
+          sendProtocolError(socket, socket.sessionId, "TERMINAL_CLOSE_INVALID", "Participant terminal close must reference its grant.");
+          return;
+        }
+        sendToOwner();
+        return;
+      }
+      sendProtocolError(socket, socket.sessionId, "TERMINAL_ROLE_DENIED", "Viewers cannot close shared terminals.");
+    }
+  }
+
   async function handleConnection(socket, identity, session, accessTokenHash) {
     const participant = session.participants.find((item) => item.id === identity.participantId);
     if (!participant || session.status !== "active") {
@@ -953,6 +1070,10 @@ export function attachRealtime(server, {
             return;
           }
           await handleDocumentMessage(socket, message, currentParticipant);
+          return;
+        }
+        if (message.type.startsWith("terminal.")) {
+          handleTerminalMessage(socket, message, currentParticipant, currentSession);
           return;
         }
         socket.close(1008, "Message type is not accepted from clients.");
