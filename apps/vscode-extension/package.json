@@ -33,7 +33,8 @@
     "onCommand:collaborationPlatform.changeParticipantRole",
     "onCommand:collaborationPlatform.copyInvitation",
     "onCommand:collaborationPlatform.revokeInvitation",
-    "onCommand:collaborationPlatform.requestTerminal"
+    "onCommand:collaborationPlatform.requestTerminal",
+    "onCommand:collaborationPlatform.emergencyStopSharedTerminal"
   ],
   "contributes": {
     "viewsContainers": {
@@ -112,6 +113,10 @@
       {
         "command": "collaborationPlatform.requestTerminal",
         "title": "%requestSharedTerminalCommand%"
+      },
+      {
+        "command": "collaborationPlatform.emergencyStopSharedTerminal",
+        "title": "%emergencyStopSharedTerminalCommand%"
       }
     ],
     "menus": {
