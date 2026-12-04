@@ -1,6 +1,6 @@
 # Invitation Credential Lifecycle
 
-**Status:** Proposed  
+**Status:** Implemented on the feature branch chain in PRs #78 and #79; not merged or released.  
 **Scope:** Session invitation credentials only. This is a design decision proposal; it does not describe implemented protection.
 
 ## Context
