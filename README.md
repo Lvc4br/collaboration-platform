@@ -1,72 +1,97 @@
 # Collaboration Platform
 
-> Temporary codename: `collaboration-platform`
+> Open-source collaborative development platform for code editors. The first client is Visual Studio Code; the protocol and server are designed to remain editor-independent.
 
-An open-source collaborative development platform. The first editor adapter targets Visual Studio Code; protocol and domain packages remain editor-neutral.
+**Project status: pre-alpha / active development.** The current feature branch chain implements real-time collaborative text editing, participant presence, cursor and selection awareness, session roles, PostgreSQL-backed multi-gateway coordination, and a VS Code extension. Work is developed through stacked draft pull requests; these changes are not yet merged into `main` or declared production-ready.
 
-**Status: pre-alpha.** The current feature branch contains authenticated sessions and WebSocket presence, PostgreSQL-backed persistence, Yjs document synchronization, bounded large-document transfers, opt-in VS Code workspace text sharing, and collaborator cursor/selection awareness with Yjs relative anchors. These capabilities are still under draft pull requests (#14–#25); they are not merged into `main` and are not production-ready.
+## What works on the current feature line
 
-## Implemented on the current feature line
+### Collaboration and sessions
+- Create, join, inspect, and leave collaboration sessions.
+- Owner, editor, and viewer roles with server-side authorization.
+- Authenticated WebSocket transport, reconnect handling, presence snapshots, and live participant activity.
+- Live role-change notifications across PostgreSQL-backed gateways.
+- Per-session participant and connection limits, distributed rate limits, and bounded message queues.
 
-- Versioned protocol envelopes and runtime message validation.
-- Session lifecycle with owner/editor/viewer authorization, bearer-token hashing, and per-address HTTP rate limits.
-- In-memory and PostgreSQL repositories, migrations, runtime storage selection, document journal, snapshot compaction, and idempotent transfer receipts.
-- Authenticated WebSocket presence, document subscriptions, Yjs updates, state-vector synchronization, and subscriber-scoped fan-out.
-- Bounded chunked transfers: 16 MiB maximum payload, 48 KiB raw chunks, SHA-256 verification, per-connection transfer limits, timeouts, and outbound backpressure.
-- VS Code Activity Bar, session lifecycle commands, SecretStorage, participant list, and reconnect.
-- Opt-in workspace text synchronization, sensitive-path exclusions, local/remote edits, offline update reconciliation, and viewer read-only behavior.
-- Cursor and first-selection awareness, participant-colored decorations, and Yjs relative cursor anchors.
+### Collaborative editing
+- Yjs-based shared text documents with durable PostgreSQL snapshots and update journal.
+- Cross-gateway document update fan-out and consistent document-state recovery.
+- Chunked large-document transfers with integrity verification and bounded resource use.
+- Offline update reconciliation after reconnect.
+- Participant-colored cursor and selection awareness using Yjs-relative anchors.
 
-## Realtime and document synchronization
+### Visual Studio Code extension
+- Sessions and Participants views, session lifecycle commands, and owner-managed participant roles.
+- Live session summary and connection status.
+- Workspace text sharing only after explicit user consent.
+- VSIX packaging and CI validation artifact.
+- Screen-reader labels and Brazilian Portuguese localization; English is the fallback.
 
-- WebSocket upgrades authenticate from the bearer token in the Authorization header; credentials are never placed in query strings.
-- Session and document broadcasts are scoped to authorized connections.
-- Document updates are validated and persisted before fan-out.
-- Large initial sync, incremental sync, and incoming edits use bounded chunk transfers.
-- Presence and document events have per-connection rate limits; transfer operations have separate chunk/start/control limits, and viewer writes are rejected.
-- Awareness is ephemeral and currently single-process; distributed presence/fan-out is not implemented.
+### Self-hosting foundations
+- Docker Compose deployment baseline with PostgreSQL.
+- Numbered database migrations, backup/restore commands, retention safeguards, and Caddy TLS reverse-proxy example.
+- PostgreSQL-backed leases and notification streams for multi-gateway coordination.
 
-## VS Code workspace sharing
+## What is not implemented yet
 
-Workspace file sharing requires explicit consent. The extension synchronizes eligible text documents from the active workspace and excludes common secret files and directories, binary files, and content outside the workspace. Sharing can be disabled again from the extension. This protection reduces accidental exposure but is not a substitute for reviewing the workspace before sharing.
+- Production identity, hardened account authentication, organization management, and SSO.
+- Shared terminal, debugger, port forwarding, and remote execution.
+- A local execution agent wired to operating-system capabilities.
+- Browser dashboard, public SDK, additional editor clients, P2P transport, and authenticated relay.
+- Production operations, monitoring, disaster-recovery exercises, multi-region guarantees, and Marketplace publication.
 
-## Product direction and remaining work
+The platform does **not** currently provide remote terminal execution or arbitrary filesystem access. Do not expose an unreviewed deployment to untrusted networks.
 
-A scoped local-capability grant model is implemented as policy groundwork, but the local agent and actual shared terminal/debug/port-forwarding operations remain unimplemented. Multi-instance fan-out, P2P/relay connectivity, self-hosted deployment guides, account identity, organizations, operational hardening, and additional editor adapters remain planned. See the [roadmap](docs/roadmap/README.md).
+## Architecture
 
-## Getting started
+The repository is a modular monorepo:
 
-Requirements: Node.js 22+, npm 10+, Git.
+- `apps/server` — HTTP session API and authenticated realtime gateway.
+- `apps/vscode-extension` — initial VS Code client.
+- `packages/protocol` — versioned realtime message contracts and validation.
+- `packages/sessions` — session lifecycle and authorization domain.
+- `packages/persistence` — in-memory and PostgreSQL repository adapters.
+- `packages/documents` — Yjs document engine and durable document state.
+- `packages/permissions` — scoped local capability-grant domain.
+- `docs/architecture`, `docs/security`, `docs/decisions`, and `docs/roadmap` — design and project status.
+
+See [the architecture overview](docs/architecture/README.md), [the roadmap](docs/roadmap/README.md), and [the security policy](SECURITY.md).
+
+## Requirements
+
+- Node.js 22 or newer
+- npm 10 or newer
+- Git
+- Visual Studio Code 1.95 or newer to run the extension
+
+## Run locally
+
+Install dependencies and start the development server from the repository root:
 
 ```bash
 npm install
 npm run validate
 npm test
-npm run test:extension
 npm run start --workspace @collaboration-platform/server
 ```
 
-The development server binds to `127.0.0.1:4317`; the default server still uses in-memory storage in development. To use PostgreSQL, set `COLLABORATION_STORAGE=postgres` and `DATABASE_URL`; migrations run during startup. Production mode requires PostgreSQL and defaults to binding on `0.0.0.0`, so production deployments must be deliberately networked and protected.
+The development server binds to `127.0.0.1:4317` and uses in-memory persistence by default. Read [the server guide](apps/server/README.md) for PostgreSQL configuration and [the VS Code guide](apps/vscode-extension/README.md) to launch two Extension Development Hosts and try a collaboration session.
 
-Open `apps/vscode-extension` in VS Code and press `F5` to launch an Extension Development Host. Start the server, create a session, and invite a second development host. Accept the workspace-sharing consent prompt before sharing file contents.
+To build the VS Code package:
 
-Do not expose this pre-alpha server to untrusted networks or use it with sensitive production workspaces.
+```bash
+npm run package:vsix --workspace collaboration-platform-vscode
+```
 
-## Documentation
-
-- [Architecture overview](docs/architecture/overview.md)
-- [Realtime transport](docs/architecture/realtime-design.md)
-- [Chunked document transfer](docs/architecture/realtime-chunked-document-transfer.md)
-- [VS Code cursor and selection awareness](docs/architecture/vscode-cursor-selection-awareness.md)
-- [Implementation log](docs/status/implementation-log.md)
-- [Visual identity](docs/design/visual-identity.md)
-- [Threat model](docs/security/threat-model.md)
-- [Self-hosting with Docker Compose](docs/deployment/self-hosted-docker.md)
-- [Roadmap](docs/roadmap/README.md)
+The resulting VSIX is a local build artifact. CI artifacts are temporary validation outputs, not Marketplace releases.
 
 ## Development workflow
 
-Use feature branches, Conventional Commits, focused pull requests, tests, and security review. Never commit credentials, tokens, private keys, or user data.
+- Do not commit directly to `main`; use focused feature branches and pull requests.
+- Follow Conventional Commits.
+- Include tests and documentation with behavior changes.
+- Keep security-sensitive functionality opt-in, least-privilege, and auditable.
+- Never commit credentials, access tokens, private keys, or real session data.
 
 ## License
 
