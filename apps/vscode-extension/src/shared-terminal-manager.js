@@ -39,12 +39,12 @@ class SharedTerminalManager {
     try {
       this.workspaceDirectory = realpathSync(workspace.uri.fsPath);
       const [{ LocalAgentClient }, { LocalCapabilityBroker }, { LocalCapabilityAuthority }] = await Promise.all([
-        import("./local-agent-client.js"),
-        import("./local-capability-broker.js"),
+        import("./local-agent-client.mjs"),
+        import("./local-capability-broker.mjs"),
         import("../../../packages/capabilities/src/index.js")
       ]);
       this.agent = new LocalAgentClient({
-        agentPath: path.join(__dirname, "../agent/agent.js")
+        agentPath: path.join(__dirname, "../agent/agent.mjs")
       });
       await this.agent.start({
         sessionId: this.session.sessionId,
