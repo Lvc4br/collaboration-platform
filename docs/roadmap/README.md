@@ -15,6 +15,7 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] PostgreSQL runtime bootstrap and real-database integration tests on the feature line.
 - [ ] Account identity, hardened auth, audit persistence, and organization management.
 - [ ] Automatic expiry and rotation for session credentials. Current access tokens are revoked on leave/session close but do not expire by time; the proposed access/refresh lifecycle is documented in docs/architecture/session-credential-lifecycle.md.
+- [ ] Invitation expiry, owner-controlled rotation/revocation, atomic join semantics, and abuse controls. The design proposal is documented in docs/architecture/invitation-credential-lifecycle.md; current invitations remain reusable until session close.
 - [x] Active socket invalidation on credential revocation and participant role refresh.
 
 ## M2 — Realtime presence and transport
@@ -59,7 +60,7 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] Live session summary with connection, participant, role, activity, and aggregate connection counts.
 - [x] Reproducible VSIX packaging with a downloadable CI artifact (not a Marketplace release).
 - [x] Screen-reader labels for session/participant trees and Brazilian Portuguese localization for manifest and runtime UI.
-- [ ] Broader accessibility audit, additional locales, UX polish, and Marketplace release.
+- [ ] Owner invitation rotation/revocation commands, invitation expiry display, broader accessibility audit, additional locales, UX polish, and Marketplace release.
 
 ## M5 — Secure local capabilities
 - [x] Scoped capability-grant domain with local-host consent, editor-only grants, expiry, resource/action checks, revocation, and structured audit events.
