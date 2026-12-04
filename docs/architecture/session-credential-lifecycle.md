@@ -24,13 +24,13 @@ Adding an expiry timestamp without a renewal protocol would turn a bounded crede
 
 Each participant has one revocable credential family:
 
-1. **Access token:** opaque high-entropy bearer token, short-lived (initial target: 10 minutes). Only its SHA-256 hash is stored. It authenticates HTTP and WebSocket handshakes and is checked for expiry/revocation at each authorization lookup.
+1. **Access token:** opaque high-entropy bearer token. When short-expiry enforcement is enabled, the default lifetime is 10 minutes. During the compatibility rollout, the default feature flag is off and access tokens use the 90-day absolute refresh-family lifetime. Only the SHA-256 hash is stored. It authenticates HTTP and WebSocket handshakes and is checked for expiry/revocation at each authorization lookup.
 2. **Refresh token:** independently generated high-entropy opaque bearer token, longer-lived but bounded (initial target: 30 days inactivity, 90 days absolute family lifetime). Only its hash is stored. It is accepted only by the refresh endpoint, never by ordinary APIs or WebSocket upgrades.
 3. **Credential family:** server-side record tied to exactly one session participant, with creation time, last rotation time, inactivity expiry, absolute expiry, revocation time/reason, and monotonically increasing generation.
 4. **Rotation:** each successful refresh consumes the presented refresh token and atomically issues a new access/refresh pair. The old refresh hash becomes unusable in the same transaction that stores the replacement.
 5. **Reuse detection:** presentation of a consumed refresh token revokes the credential family and its active access credential. The participant must explicitly rejoin with a valid invitation or obtain a new invitation from the owner. Never silently accept an old token to mask races.
 
-The durations above are policy defaults to validate during implementation and threat review; centralize them, constrain configuration to safe bounds, and cover them with tests. Account-backed identity may later require a different policy.
+The 10-minute access lifetime is enforced only when COLLABORATION_CREDENTIAL_REFRESH_ENABLED=true. The flag defaults to false so an older extension can continue during the compatibility rollout; enable it only after all participant machines run a compatible refresh-capable extension. The 30-day inactivity and 90-day absolute family lifetimes are the server defaults. Configuration is centralized, bounded, and covered by tests. Account-backed identity may later require a different policy.
 
 Invitation tokens are a separate credential class. They are never accepted by the refresh endpoint. The invitation lifecycle is implemented separately in PRs #78 and #79: invitations have finite expiry, owner-controlled rotation/revocation, and PostgreSQL join/rotation serialization. Do not imply that access-token expiry secures invitations.
 
@@ -74,7 +74,7 @@ A losing concurrent request must not accidentally revoke a newly issued family u
 - Existing sessions have no refresh credential. Migration must not fabricate refresh tokens or make old tokens appear renewed.
 - Choose an explicit compatibility policy: require existing participants to rejoin after deployment, or use a short bounded transition window with a clear sunset. Never leave legacy tokens indefinitely valid.
 - Gate the feature until both server and extension support refresh. Mixed-version behavior across gateways must fail closed and be documented.
-- Roll out schema first, then server support, then extension support, and finally enforce access expiry. Never enable expiry while clients cannot refresh.
+- Roll out schema and server support with COLLABORATION_CREDENTIAL_REFRESH_ENABLED=false, deploy the refresh-capable extension to every participant, then explicitly enable short access-token expiry. Never enable expiry while any client cannot refresh.
 
 ## Required implementation sequence
 
