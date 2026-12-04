@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 export class LocalCapabilityBroker {
   #authority;
   #agent;
