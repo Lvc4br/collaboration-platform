@@ -12,6 +12,10 @@ Session access tokens are cryptographically random bearer credentials and are st
 
 This is a known pre-alpha limitation, not a production security guarantee. Do not expose tokens in logs, screenshots, issue reports, shell history, or shared files. Short-lived access-token expiry, refresh-token rotation, recovery/revocation controls, and account-backed authentication remain planned. The proposed lifecycle is documented in docs/architecture/session-credential-lifecycle.md; it is a design proposal, not implemented protection.
 
+## Invitation credential limitation
+
+Session invitation tokens are also bearer credentials. The current invitation is reusable while its session remains active and does not have automatic time-based expiry or a dedicated rotation/revocation flow. Anyone who obtains it may attempt to join that session until the invitation is replaced by a future security control or the session is closed. Share invitations only with intended participants and do not publish them in logs, screenshots, issue reports, shell history, or shared files. A separate invitation lifecycle (expiry, owner-controlled rotation/revocation, and abuse controls) is required before production use.
+
 ## Security principles
 
 - Least privilege for every participant and local agent.
