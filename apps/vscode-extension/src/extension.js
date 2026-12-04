@@ -4,6 +4,7 @@ const { createHash, randomUUID } = require("node:crypto");
 const { DocumentSyncManager } = require("./document-sync");
 const { DocumentTransferReceiver } = require("./document-transfer");
 const { applyParticipantRoles } = require("./participant-roles");
+const { resolveServerUrl } = require("./server-url");
 
 const TOKEN_KEY = "collaborationPlatform.accessToken";
 const SESSION_KEY = "collaborationPlatform.session";
@@ -46,7 +47,9 @@ function localizedConnectionCount(count) {
 }
 
 function serverUrl() {
-  return vscode.workspace.getConfiguration("collaborationPlatform").get("serverUrl", "http://127.0.0.1:4317").replace(/\/$/, "");
+  const configured = vscode.workspace.getConfiguration("collaborationPlatform")
+    .get("serverUrl", "http://127.0.0.1:4317");
+  return resolveServerUrl(configured);
 }
 
 async function api(path, options = {}) {
