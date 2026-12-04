@@ -1,35 +1,65 @@
 # @collaboration-platform/server
 
-Initial local-only HTTP API for session lifecycle experiments.
+Pre-alpha collaboration API and realtime gateway.
 
-## Run
+## Run locally
 
 From the repository root:
 
 ```bash
+npm install
 npm run start --workspace @collaboration-platform/server
 ```
 
-The server binds to `127.0.0.1:4317` by default. Set `PORT` to change the port.
+The server binds to 127.0.0.1:4317 by default. Set PORT to change the port.
 
-## Endpoints
+## HTTP endpoints
 
-- `GET /health`
-- `POST /v1/sessions` — JSON: `{ "displayName": "Host" }`
-- `POST /v1/sessions/:id/join` — JSON: `{ "displayName": "Guest", "inviteToken": "..." }`
-- `GET /v1/sessions/:id` — requires `Authorization: Bearer <accessToken>`
-- `PATCH /v1/sessions/:id/participants/:participantId` — owner token; JSON role `editor` or `viewer`
-- `DELETE /v1/sessions/:id/participants/me` — leave session
+- GET /health
+- POST /v1/sessions — create a session
+- POST /v1/sessions/:id/join — join with an unexpired invitation token
+- POST /v1/credentials/refresh — rotate a refresh token and issue a new access/refresh pair
+- POST /v1/sessions/:id/invitation/rotate — owner rotates the invitation; returns the new secret once
+- DELETE /v1/sessions/:id/invitation — owner revokes the current invitation
+- GET /v1/sessions/:id — read session metadata with a bearer token
+- PATCH /v1/sessions/:id/participants/:participantId — owner changes role to editor or viewer
+- DELETE /v1/sessions/:id/participants/me — leave a session
 
-## Persistence boundary
+## WebSocket endpoint
 
-The server accepts a repository implementation through `createCollaborationServer({ repository })`. It defaults to in-memory storage. A PostgreSQL adapter and initial migration are available in `@collaboration-platform/persistence`, but the default bootstrap does not connect to PostgreSQL yet.
+Connect to ws://127.0.0.1:4317/v1/realtime after creating or joining a session. Send the access token in the HTTP Upgrade Authorization: Bearer header; never put tokens in query strings.
 
-## Explicit limitations
+The gateway authenticates each connection, sends a session.snapshot, and broadcasts session.join/session.leave transitions. In PostgreSQL mode, participant snapshots, activity, document awareness, rate limits, and connection admission are shared across gateway instances through per-connection leases, PostgreSQL notifications, and atomic database transactions. In memory mode, these contracts are shared only by gateways using the same in-memory repository instance.
 
-This is a development prototype, not a production service:
-- Default state is in memory and disappears on restart.
-- There is no user account system, durable storage in the default bootstrap, TLS termination, distributed rate limiting, or audit persistence.
-- Invitations are bearer secrets; do not publish them.
-- Bind is loopback-only. Do not expose this server to a network or deploy it publicly.
-- No WebSocket, CRDT sync, terminal, filesystem, or remote execution endpoint exists.
+Collaborative documents use Yjs with durable snapshot-plus-journal storage in PostgreSQL. Committed document updates are fanned out between gateways through PostgreSQL LISTEN/NOTIFY. The VS Code extension handles document synchronization and bounded reconnect.
+
+## Persistence and deployment
+
+Local development defaults to in-memory persistence. Production requires PostgreSQL and automatically applies pending numbered SQL migrations before the HTTP listener opens.
+
+Important configuration:
+
+- COLLABORATION_STORAGE=postgres in production
+- DATABASE_URL or DATABASE_URL_FILE for the PostgreSQL connection
+- DATABASE_POOL_MAX (3–100; default 10; reserves two dedicated notification clients)
+- COLLABORATION_ALLOWED_ORIGINS for exact browser origins
+- COLLABORATION_MAX_PENDING_UPGRADES (1–1000; default 64)
+- COLLABORATION_PRESENCE_LEASE_MS (10,000–600,000; default 90,000)
+- COLLABORATION_INVITATION_LIFETIME_MS (300,000–604,800,000; default 86,400,000 / 24 hours)
+- COLLABORATION_ACCESS_TOKEN_LIFETIME_MS (60,000–3,600,000; default 600,000 / 10 minutes)
+- COLLABORATION_REFRESH_IDLE_LIFETIME_MS (86,400,000–2,592,000,000; default 2,592,000,000 / 30 days)
+- COLLABORATION_REFRESH_ABSOLUTE_LIFETIME_MS (at least the inactivity lifetime, up to 7,776,000,000 / 90 days; default 7,776,000,000)
+- COLLABORATION_MAX_CONNECTIONS_PER_SESSION (1–1,000; default 32; cluster-wide in PostgreSQL mode)
+- COLLABORATION_MAX_TOTAL_CONNECTIONS (1–5,000; default 500; cluster-wide in PostgreSQL mode)
+
+Do not commit database credentials. Use a secret manager or deployment environment.
+
+## Current limitations
+
+- Cluster-wide presence and connection admission require PostgreSQL mode; in-memory mode is process-local.
+- The cluster-wide limits use PostgreSQL advisory locks and active connection leases; they do not provide a multi-region global consensus system.
+- Participant role changes are fanned out to connected gateways through the PostgreSQL presence notification stream; authorization is still revalidated on every realtime operation.
+- Invitation credentials are finite-lived and owner-rotatable/revocable on this feature line; existing invitations are backfilled with their original creation time plus 24 hours, so invitations older than that expire at migration time.
+- Access credentials use a 10-minute default access-token lifetime and a rotating refresh-token family (30-day inactivity, 90-day absolute lifetime). Migration 010 invalidates legacy access tokens immediately; participants must rejoin with a valid invitation after deployment.
+- Workspace file writes, path authorization, terminal, debugger, and remote execution are not implemented.
+- This remains pre-alpha software; do not expose an unreviewed deployment publicly.

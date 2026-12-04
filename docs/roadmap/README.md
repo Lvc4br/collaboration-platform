@@ -1,50 +1,85 @@
 # Roadmap
 
-This roadmap is directional. Milestones must be decomposed into reviewed issues before implementation.
+This roadmap distinguishes delivered work on the current feature line from planned work. A checked item means implementation and tests exist in the draft feature-branch chain; it does not mean the work has been merged into `main` or is production-ready.
 
 ## M0 — Foundation
-- [x] Repository governance and Apache-2.0 license.
-- [x] Initial architecture boundaries and ADRs.
-- [x] Security and contribution policies.
-- [x] Minimal CI validation.
+- [x] Public repository and Apache-2.0 license.
+- [x] Architecture boundaries, ADRs, security and contribution policies.
+- [x] CI foundation validation.
 
-## M1 — Session protocol, API, and persistence
-- [x] Versioned message envelope and runtime validation.
-- [x] Session lifecycle domain operations.
-- [x] Owner/editor/viewer authorization rules.
-- [x] Local-only HTTP session API.
-- [x] Repository contract and in-memory adapter.
-- [x] PostgreSQL relational schema and transactional adapter.
-- [x] Persistence adapter tests for token revocation and access control.
-- [ ] PostgreSQL driver/bootstrap integration and migration runner.
-- [ ] Durable integration tests against PostgreSQL.
-- [ ] Hardened account authentication and rate limiting.
-- [ ] WebSocket transport, presence fan-out, and CRDT synchronization.
-- [ ] Reconnect and state recovery tests.
+## M1 — Session lifecycle and persistence
+- [x] Versioned protocol envelope and runtime validation.
+- [x] Session lifecycle domain and owner/editor/viewer authorization.
+- [x] Local HTTP API: create, join, read, change role, leave.
+- [x] In-memory and PostgreSQL repositories and migrations.
+- [x] PostgreSQL runtime bootstrap and real-database integration tests on the feature line.
+- [ ] Account identity, hardened account auth, audit persistence, and organization management.
+- [x] Refresh-token families, atomic rotation, operation-ID duplicate handling, reuse detection, and leave/close revocation (PRs #80/#81). Defaults: 30-day inactivity and 90-day absolute lifetime. Short access-token expiry (10-minute default) is opt-in after compatible clients are deployed; migration 010 invalidates legacy access tokens and participants must rejoin after rollout.
+- [x] Invitation expiry, owner-only rotation/revocation, database-time validation, and PostgreSQL cross-gateway integration coverage (PRs #78/#79). Default lifetime is 24 hours, configurable from 5 minutes to 7 days.
+- [x] Active socket invalidation on credential revocation and participant role refresh.
 
-## M2 — Secure local capabilities
-- Local agent bootstrap and identity.
-- Explicit per-session capability grants.
-- Private and shared terminal modes.
-- Port forwarding with consent and audit.
-- Revocation and local emergency stop.
+## M2 — Realtime presence and transport
+- [x] Authenticated WebSocket upgrade using bearer authorization header.
+- [x] Server-side token-to-session/participant resolution.
+- [x] In-process session rooms and online participant snapshots.
+- [x] Join/leave presence fan-out, including multi-connection counting.
+- [x] Ping/pong heartbeat and bounded frame sizes.
+- [x] Transfer rate limits, per-connection memory bounds, timeouts, and outbound backpressure.
+- [x] Per-address HTTP rate limits for session creation, join, read, role change, leave, and credential refresh.
+- [x] VS Code connection status, participant list, and bounded reconnect.
+- [x] Per-connection rate limits for presence and document events, plus bounded pending-message queues.
+- [ ] Broader abuse, load, and distributed-rate-limit testing.
+- [x] PostgreSQL-backed cross-gateway participant presence snapshots, join/leave fan-out, per-connection leases, bounded expiry, and listener recovery.
+- [x] Cross-gateway generic `presence.update` activity-state fan-out with PostgreSQL-backed per-connection activity leases and VS Code focus/cursor hints.
+- [x] PostgreSQL-backed participant rate limits shared across gateways for presence, document operations, and chunked transfers.
+- [x] PostgreSQL-backed cluster-wide connection admission with serialized session/global capacity checks and lease-coordinated heartbeats.
+- [x] Concurrent PostgreSQL admission/rate-limit contention tests and real two-gateway rate-limit enforcement coverage.
+- [ ] Broader abuse, sustained-load, and distributed failure testing.
 
-## M3 — Developer workflow
-- Git status and collaborative review.
-- Collaborative debugging.
-- Session history and audit views.
+## M3 — Collaborative document editing
+- [x] Adopt Yjs for shared text documents.
+- [x] Document update authorization and schema/size validation.
+- [x] CRDT update transport, durable journal, snapshots, and compaction.
+- [x] Large initial/incremental sync and large updates through chunked transfers.
+- [x] VS Code local/remote text synchronization and viewer read-only behavior.
+- [x] Offline local update reconciliation and reconnect tests.
+- [x] Remote cursors/selections with Yjs relative cursor anchors.
+- [x] Multi-instance durable document update fan-out through PostgreSQL notifications and consistent snapshot/journal reads.
+- [x] Cross-gateway cursor/selection awareness leases, fan-out, removal, and recovery from listener interruption.
+- [x] Real PostgreSQL two-gateway integration coverage for document updates and awareness.
+- [ ] Broader concurrency, fuzzing, and long-running session tests.
 
-## M4 — Communication
-- Text chat and presence enhancements.
-- Voice/video and screen sharing after privacy and abuse controls.
+## M4 — VS Code product experience
+- [x] Activity Bar, Sessions and Participants views.
+- [x] Start/join/leave commands and SecretStorage.
+- [x] Initial visual identity and status states.
+- [x] Explicit workspace-sharing consent and sensitive-path exclusions.
+- [x] Participant-colored cursor and selection decorations.
+- [x] Owner-managed participant editor/viewer roles from the VS Code Participants view, backed by server-side authorization.
+- [x] Live cross-gateway participant role-change notifications and local VS Code permission-state reconciliation.
+- [x] Live session summary with connection, participant, role, activity, and aggregate connection counts.
+- [x] Reproducible VSIX packaging with a downloadable CI artifact (not a Marketplace release).
+- [x] Screen-reader labels for session/participant trees and Brazilian Portuguese localization for manifest and runtime UI.
+- [x] Owner-only invitation rotation/revocation commands, expiry display, and pt-BR localization.
+- [x] Atomic SecretStorage credential pair, proactive refresh, cross-window operation coordination, realtime reconnect with rotated access token, and rejoin recovery that preserves unsent local edits in memory.
+- [ ] Broader accessibility audit, additional locales, UX polish, and Marketplace release.
 
-## M5 — Deployment and ecosystem
-- Self-hosted deployment.
-- P2P with authenticated relay fallback.
-- SDK and plugin API.
-- Additional editor adapters.
+## M5 — Secure local capabilities
+- [x] Scoped capability-grant domain with local-host consent, editor-only grants, expiry, resource/action checks, revocation, and structured audit events.
+- [x] Host-owned in-memory LocalCapabilityAuthority with private grant registry, local approval callback, current-role rechecks, participant/session revocation, structured audit, and emergency stop.
+- [x] Implement an isolated child-process IPC bootstrap with session/host-bound handshake, strict sequence validation, private in-memory grant registry, per-action authorization, revocation, and emergency stop.
+- [x] Add a LocalCapabilityBroker that synchronizes the host consent authority and agent registry, rolling back grants or force-stopping the agent on IPC failures.
+- [ ] Wire LocalCapabilityAuthority and LocalAgentClient into VS Code host-consent UI and authenticated session request flow.
+- [ ] Local agent and explicit capability grants wired to OS-level operations.
+- [x] Early host-approved shared-shell pilot with editor-only grants, bounded IPC, expiry/revocation, and emergency stop. Limitations: pipe-based (not PTY), same-gateway relay, host-user OS permissions; workspace is only the initial working directory.
+- [ ] True PTY terminal parity, cross-gateway terminal relay, and OS-level process isolation.
+- [ ] Debugging and port forwarding with consent and audit.
+- [ ] Revocation and local emergency stop.
 
-## M6 — Professional and enterprise capabilities
-- Organization administration and SSO.
-- Retention policies, audit export, and policy controls.
-- Operational observability and deployment hardening.
+## M6 — Deployment and ecosystem
+- [x] Single-host Docker Compose self-hosting baseline with PostgreSQL, mounted secrets, loopback binding, and container hardening.
+- [x] PostgreSQL backup/restore, safe backup retention, Caddy TLS/reverse-proxy baseline, and self-hosted restart/persistence CI verification.
+- [ ] Broader production operations, monitoring, disaster-recovery drills, and multi-region deployment.
+- [ ] P2P and authenticated relay fallback.
+- [ ] Public SDK, plugin API, and additional editor adapters.
+- [ ] Organizations, SSO, retention, audit export, and operational hardening.

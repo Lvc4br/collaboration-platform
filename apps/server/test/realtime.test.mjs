@@ -1,0 +1,1834 @@
+import test from "node:test";
+import { createHash, randomUUID } from "node:crypto";
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { WebSocket } from "ws";
+import { createCollaborationServer } from "../src/index.js";
+import { attachRealtime } from "../src/realtime.js";
+import {
+  InMemorySessionRepository,
+  InMemoryDocumentRepository,
+  InMemoryPresenceRepository
+} from "../../../packages/persistence/src/index.js";
+
+async function setup({
+  repository = new InMemorySessionRepository(),
+  documentRepository = new InMemoryDocumentRepository(),
+  presenceRepository,
+  gatewayId,
+  presenceLeaseMs,
+  eventRateLimits = {},
+  maxConnectionsPerSession,
+  maxTotalConnections,
+  allowedOrigins,
+  maxPendingUpgrades,
+  invitationLifetimeMs,
+  accessTokenLifetimeMs,
+  refreshIdleLifetimeMs,
+  refreshAbsoluteLifetimeMs,
+  now
+} = {}) {
+  const activePresenceRepository = presenceRepository ?? new InMemoryPresenceRepository();
+  const server = createCollaborationServer({
+    repository,
+    ...(invitationLifetimeMs === undefined ? {} : { invitationLifetimeMs }),
+    ...(accessTokenLifetimeMs === undefined ? {} : { accessTokenLifetimeMs }),
+    ...(refreshIdleLifetimeMs === undefined ? {} : { refreshIdleLifetimeMs }),
+    ...(refreshAbsoluteLifetimeMs === undefined ? {} : { refreshAbsoluteLifetimeMs }),
+    ...(now === undefined ? {} : { now }),
+    onParticipantRoleChanged: (event) => activePresenceRepository.notifyParticipantRoleChange(event)
+  });
+  const realtime = attachRealtime(server, {
+    repository,
+    documentRepository,
+    presenceRepository: activePresenceRepository,
+    ...(gatewayId === undefined ? {} : { gatewayId }),
+    ...(presenceLeaseMs === undefined ? {} : { presenceLeaseMs }),
+    eventRateLimits,
+    ...(maxConnectionsPerSession === undefined ? {} : { maxConnectionsPerSession }),
+    ...(maxTotalConnections === undefined ? {} : { maxTotalConnections }),
+    ...(allowedOrigins === undefined ? {} : { allowedOrigins }),
+    ...(maxPendingUpgrades === undefined ? {} : { maxPendingUpgrades })
+  });
+  await realtime.ready;
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+  const wsUrl = `ws://127.0.0.1:${address.port}/v1/realtime`;
+  return {
+    repository, server, realtime, baseUrl, wsUrl,
+    async close() {
+      await realtime.close();
+      for (const client of realtimeClients) client.terminate();
+      await new Promise((resolve) => {
+        server.close(resolve);
+        server.closeAllConnections();
+      });
+    }
+  };
+}
+const realtimeClients = new Set();
+
+function connect(url, token, extraHeaders = {}) {
+  const socket = new WebSocket(url, {
+    headers: { authorization: `Bearer ${token}`, ...extraHeaders }
+  });
+  realtimeClients.add(socket);
+  socket.once("close", () => realtimeClients.delete(socket));
+  return socket;
+}
+
+async function createSession(baseUrl) {
+  const response = await fetch(`${baseUrl}/v1/sessions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ displayName: "Host" })
+  });
+  assert.equal(response.status, 201);
+  return response.json();
+}
+
+test("access tokens expire and refresh rotates both credentials", async () => {
+  let currentTime = Date.now();
+  const now = () => currentTime;
+  const repository = new InMemorySessionRepository({ now });
+  const env = await setup({
+    repository, now,
+    accessTokenLifetimeMs: 60_000,
+    refreshIdleLifetimeMs: 24 * 60 * 60 * 1000,
+    refreshAbsoluteLifetimeMs: 24 * 60 * 60 * 1000
+  });
+  try {
+    const host = await createSession(env.baseUrl);
+    assert.ok(host.refreshToken);
+    assert.equal(host.accessExpiresAt, new Date(currentTime + 60_000).toISOString());
+
+    currentTime += 60_000;
+    const expiredAccess = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}`, {
+      headers: { authorization: `Bearer ${host.accessToken}` }
+    });
+    assert.equal(expiredAccess.status, 401);
+
+    const operationId = randomUUID();
+    const refreshedResponse = await fetch(`${env.baseUrl}/v1/credentials/refresh`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ refreshToken: host.refreshToken, operationId })
+    });
+    assert.equal(refreshedResponse.status, 200);
+    const refreshed = await refreshedResponse.json();
+    assert.ok(refreshed.accessToken);
+    assert.ok(refreshed.refreshToken);
+    assert.notEqual(refreshed.accessToken, host.accessToken);
+    assert.notEqual(refreshed.refreshToken, host.refreshToken);
+
+    const validAccess = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}`, {
+      headers: { authorization: `Bearer ${refreshed.accessToken}` }
+    });
+    assert.equal(validAccess.status, 200);
+
+    const duplicate = await fetch(`${env.baseUrl}/v1/credentials/refresh`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ refreshToken: host.refreshToken, operationId })
+    });
+    assert.equal(duplicate.status, 409);
+
+    const stillValid = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}`, {
+      headers: { authorization: `Bearer ${refreshed.accessToken}` }
+    });
+    assert.equal(stillValid.status, 200);
+  } finally {
+    await env.close();
+  }
+});
+
+test("refresh token reuse from a different operation revokes the credential family", async () => {
+  const env = await setup();
+  try {
+    const host = await createSession(env.baseUrl);
+    const firstOperation = await fetch(`${env.baseUrl}/v1/credentials/refresh`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ refreshToken: host.refreshToken, operationId: randomUUID() })
+    });
+    assert.equal(firstOperation.status, 200);
+    const refreshed = await firstOperation.json();
+
+    const replay = await fetch(`${env.baseUrl}/v1/credentials/refresh`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ refreshToken: host.refreshToken, operationId: randomUUID() })
+    });
+    assert.equal(replay.status, 401);
+
+    const invalidatedAccess = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}`, {
+      headers: { authorization: `Bearer ${refreshed.accessToken}` }
+    });
+    assert.equal(invalidatedAccess.status, 401);
+  } finally {
+    await env.close();
+  }
+});
+
+test("session invitations expire and cannot be used after their expiry timestamp", async () => {
+  let currentTime = Date.now();
+  const now = () => currentTime;
+  const repository = new InMemorySessionRepository({ now });
+  const env = await setup({
+    repository,
+    now,
+    invitationLifetimeMs: 5 * 60 * 1000
+  });
+  try {
+    const host = await createSession(env.baseUrl);
+    assert.equal(host.inviteExpiresAt, new Date(currentTime + 5 * 60 * 1000).toISOString());
+
+    const validJoin = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Before expiry", inviteToken: host.inviteToken })
+    });
+    assert.equal(validJoin.status, 201);
+
+    const secondHost = await createSession(env.baseUrl);
+    currentTime += 5 * 60 * 1000;
+    const expiredJoin = await fetch(`${env.baseUrl}/v1/sessions/${secondHost.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "After expiry", inviteToken: secondHost.inviteToken })
+    });
+    assert.equal(expiredJoin.status, 404);
+    assert.match((await expiredJoin.json()).error, /invitation not found/i);
+  } finally {
+    await env.close();
+  }
+});
+
+test("only the owner can rotate or revoke a session invitation", async () => {
+  const env = await setup();
+  try {
+    const host = await createSession(env.baseUrl);
+    const invitationUrl = `${env.baseUrl}/v1/sessions/${host.sessionId}/invitation`;
+    const rotateUrl = `${invitationUrl}/rotate`;
+    const rotate = await fetch(rotateUrl, {
+      method: "POST",
+      headers: { authorization: `Bearer ${host.accessToken}` }
+    });
+    assert.equal(rotate.status, 200);
+    const rotated = await rotate.json();
+    assert.ok(rotated.inviteToken);
+    assert.notEqual(rotated.inviteToken, host.inviteToken);
+    assert.ok(Date.parse(rotated.inviteExpiresAt) > Date.now());
+
+    const oldInviteJoin = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Old invitation", inviteToken: host.inviteToken })
+    });
+    assert.equal(oldInviteJoin.status, 404);
+
+    const guestJoin = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Guest", inviteToken: rotated.inviteToken })
+    });
+    assert.equal(guestJoin.status, 201);
+    const guest = await guestJoin.json();
+
+    const guestRotate = await fetch(rotateUrl, {
+      method: "POST",
+      headers: { authorization: `Bearer ${guest.accessToken}` }
+    });
+    assert.equal(guestRotate.status, 403);
+
+    const revoke = await fetch(invitationUrl, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${host.accessToken}` }
+    });
+    assert.equal(revoke.status, 200);
+    assert.deepEqual(await revoke.json(), { revoked: true });
+
+    const revokedJoin = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Revoked invitation", inviteToken: rotated.inviteToken })
+    });
+    assert.equal(revokedJoin.status, 404);
+
+    const guestRevoke = await fetch(invitationUrl, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${guest.accessToken}` }
+    });
+    assert.equal(guestRevoke.status, 403);
+  } finally {
+    await env.close();
+  }
+});
+
+test("realtime bounds concurrent websocket authorization lookups", { timeout: 10000 }, async () => {
+  const env = await setup({ maxPendingUpgrades: 1 });
+  try {
+    const host = await createSession(env.baseUrl);
+    const originalLookup = env.repository.getAccessIdentity.bind(env.repository);
+    let releaseLookup;
+    let enteredLookup;
+    const lookupGate = new Promise((resolve) => { releaseLookup = resolve; });
+    const lookupEntered = new Promise((resolve) => { enteredLookup = resolve; });
+    env.repository.getAccessIdentity = async (...args) => {
+      enteredLookup();
+      await lookupGate;
+      return originalLookup(...args);
+    };
+
+    const first = connect(env.wsUrl, host.accessToken);
+    first.on("error", () => {});
+    await lookupEntered;
+
+    const second = connect(env.wsUrl, host.accessToken);
+    second.on("error", () => {});
+    const rejected = new Promise((resolve) => {
+      second.once("unexpected-response", (_request, response) => resolve(response.statusCode));
+    });
+    assert.equal(await rejected, 503);
+
+    releaseLookup();
+    const snapshot = nextMessage(first, "admitted websocket snapshot");
+    await once(first, "open");
+    assert.equal((await snapshot).type, "session.snapshot");
+    first.close();
+    second.terminate();
+  } finally {
+    await env.close();
+  }
+});
+
+test("realtime shutdown closes pending websocket authorization handshakes", { timeout: 10000 }, async () => {
+  const env = await setup({ maxPendingUpgrades: 1 });
+  try {
+    const host = await createSession(env.baseUrl);
+    const originalLookup = env.repository.getAccessIdentity.bind(env.repository);
+    let releaseLookup;
+    let enteredLookup;
+    const lookupGate = new Promise((resolve) => { releaseLookup = resolve; });
+    const lookupEntered = new Promise((resolve) => { enteredLookup = resolve; });
+    env.repository.getAccessIdentity = async (...args) => {
+      enteredLookup();
+      await lookupGate;
+      return originalLookup(...args);
+    };
+
+    const client = connect(env.wsUrl, host.accessToken);
+    client.on("error", () => {});
+    let opened = false;
+    client.once("open", () => { opened = true; });
+    await lookupEntered;
+
+    const handshakeAborted = new Promise((resolve) => client.once("error", resolve));
+    env.realtime.close();
+    releaseLookup();
+    const error = await handshakeAborted;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(error.code, "ECONNRESET");
+    assert.equal(opened, false, "a pending handshake must not complete after shutdown");
+    assert.equal(client.readyState, WebSocket.CLOSED);
+  } finally {
+    await env.close();
+  }
+});
+
+test("realtime rejects untrusted websocket origins and accepts configured origins", { timeout: 10000 }, async () => {
+  const env = await setup({ allowedOrigins: ["https://editor.example"] });
+  try {
+    const host = await createSession(env.baseUrl);
+    const rejected = connect(env.wsUrl, host.accessToken, { origin: "https://attacker.example" });
+    rejected.on("error", () => {});
+    const denied = new Promise((resolve) => {
+      rejected.once("unexpected-response", (_request, response) => resolve(response.statusCode));
+    });
+    assert.equal(await denied, 403);
+    rejected.terminate();
+
+    const trusted = connect(env.wsUrl, host.accessToken, { origin: "https://editor.example" });
+    const snapshot = nextMessage(trusted, "trusted-origin snapshot");
+    await once(trusted, "open");
+    assert.equal((await snapshot).type, "session.snapshot");
+    trusted.close();
+  } finally {
+    await env.close();
+  }
+});
+
+test("authenticated websocket receives snapshot and presence join is session scoped", { timeout: 15000 }, async () => {
+  const env = await setup();
+  try {
+    const host = await createSession(env.baseUrl);
+    const ownerSocket = connect(env.wsUrl, host.accessToken);
+    const ownerSnapshot = once(ownerSocket, "message");
+    await once(ownerSocket, "open");
+    const [snapshot] = await ownerSnapshot;
+    const ownerSnapshotData = JSON.parse(snapshot.toString());
+    assert.equal(ownerSnapshotData.type, "session.snapshot");
+    assert.equal(ownerSnapshotData.participants[0].role, "owner");
+
+    const join = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Guest", inviteToken: host.inviteToken })
+    });
+    assert.equal(join.status, 201);
+    const guest = await join.json();
+    const ownerPresence = once(ownerSocket, "message");
+    const guestSocket = connect(env.wsUrl, guest.accessToken);
+    const guestSnapshotPromise = once(guestSocket, "message");
+    await once(guestSocket, "open");
+    const [guestSnapshot] = await guestSnapshotPromise;
+    const guestSnapshotData = JSON.parse(guestSnapshot.toString());
+    assert.equal(guestSnapshotData.type, "session.snapshot");
+    assert.equal(guestSnapshotData.participants.find((item) => item.displayName === "Guest").role, "viewer");
+
+    const [presence] = await ownerPresence;
+    const event = JSON.parse(presence.toString());
+    assert.equal(event.type, "session.join");
+    assert.equal(event.payload.displayName, "Guest");
+    ownerSocket.close();
+    guestSocket.close();
+  } finally {
+    await env.close();
+  }
+});
+
+test("websocket upgrade rejects missing bearer credentials", { timeout: 10000 }, async () => {
+  const env = await setup();
+  try {
+    const socket = new WebSocket(env.wsUrl);
+    // The server rejects the HTTP upgrade while ws is still CONNECTING.
+    // Register the expected socket error before awaiting the response event.
+    socket.on("error", () => {});
+    const [, response] = await once(socket, "unexpected-response");
+    assert.equal(response.statusCode, 401);
+  } finally {
+    await env.close();
+  }
+});
+
+import { createEnvelope } from "../../../packages/protocol/src/index.js";
+import { createSharedDocument } from "../../../packages/documents/src/index.js";
+
+function nextMessage(socket, label = "unspecified message") {
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      clearTimeout(timer);
+      socket.off("message", onMessage);
+      socket.off("close", onClose);
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error(`Timed out waiting for websocket message: ${label}.`));
+    }, 3000);
+    const onMessage = (data) => {
+      cleanup();
+      resolve(JSON.parse(data.toString()));
+    };
+    const onClose = (code, reason) => {
+      cleanup();
+      reject(new Error(`WebSocket closed before expected message (code ${code}): ${reason.toString()}`));
+    };
+    socket.once("message", onMessage);
+    socket.once("close", onClose);
+  });
+}
+
+function createMessageQueue(socket) {
+  const buffered = [];
+  const waiters = [];
+  socket.on("message", (data) => {
+    const message = JSON.parse(data.toString());
+    const index = waiters.findIndex((waiter) => waiter.type === message.type);
+    if (index >= 0) {
+      const [waiter] = waiters.splice(index, 1);
+      clearTimeout(waiter.timer);
+      waiter.resolve(message);
+    } else {
+      buffered.push(message);
+    }
+  });
+  socket.on("close", (code, reason) => {
+    for (const waiter of waiters.splice(0)) {
+      clearTimeout(waiter.timer);
+      waiter.reject(new Error(`WebSocket closed before ${waiter.type} (code ${code}): ${reason.toString()}`));
+    }
+  });
+  return {
+    next(type) {
+      const index = buffered.findIndex((message) => message.type === type);
+      if (index >= 0) return Promise.resolve(buffered.splice(index, 1)[0]);
+      return new Promise((resolve, reject) => {
+        const waiter = { type, resolve, reject, timer: null };
+        waiter.timer = setTimeout(() => {
+          const position = waiters.indexOf(waiter);
+          if (position >= 0) waiters.splice(position, 1);
+          reject(new Error(`Timed out waiting for queued websocket message type: ${type}.`));
+        }, 5000);
+        waiters.push(waiter);
+      });
+    }
+  };
+}
+
+function nextMessageType(socket, type, label = type) {
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      clearTimeout(timer);
+      socket.off("message", onMessage);
+      socket.off("close", onClose);
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error(`Timed out waiting for websocket message type: ${label}.`));
+    }, 5000);
+    const onMessage = (data) => {
+      const message = JSON.parse(data.toString());
+      if (message.type !== type) return;
+      cleanup();
+      resolve(message);
+    };
+    const onClose = (code, reason) => {
+      cleanup();
+      reject(new Error(`WebSocket closed before expected message (code ${code}): ${reason.toString()}`));
+    };
+    socket.on("message", onMessage);
+    socket.once("close", onClose);
+  });
+}
+
+function expectNoMessage(socket, durationMs = 150) {
+  return new Promise((resolve, reject) => {
+    const onMessage = (data) => {
+      clearTimeout(timer);
+      reject(new Error(`Unexpected websocket message: ${data.toString()}`));
+    };
+    const timer = setTimeout(() => {
+      socket.off("message", onMessage);
+      resolve();
+    }, durationMs);
+    socket.once("message", onMessage);
+  });
+}
+
+function sendEnvelope(socket, type, payload, sessionId, senderId = "client") {
+  socket.send(JSON.stringify(createEnvelope({ type, payload, sessionId, senderId })));
+}
+
+test("Yjs document sync is session-scoped and viewer writes are rejected", { timeout: 15000 }, async () => {
+  const env = await setup();
+  const source = createSharedDocument();
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const ownerSessionSnapshot = nextMessage(owner, "owner session snapshot");
+    await once(owner, "open");
+    await ownerSessionSnapshot;
+
+    const join = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Viewer", inviteToken: host.inviteToken })
+    });
+    const guest = await join.json();
+    const viewer = connect(env.wsUrl, guest.accessToken);
+    const viewerSessionSnapshot = nextMessage(viewer, "viewer session snapshot");
+    await once(viewer, "open");
+    await viewerSessionSnapshot;
+
+    const observer = connect(env.wsUrl, host.accessToken);
+    const observerSessionSnapshot = nextMessage(observer, "observer session snapshot");
+    await once(observer, "open");
+    await observerSessionSnapshot;
+
+    sendEnvelope(owner, "document.open", { documentId: "doc-main" }, host.sessionId);
+    const ownerInitialSync = await nextMessage(owner, "owner document open response");
+    assert.equal(ownerInitialSync.type, "document.sync.response");
+
+    sendEnvelope(viewer, "document.open", { documentId: "doc-main" }, host.sessionId);
+    const viewerInitialSync = await nextMessage(viewer, "viewer document open response");
+    assert.equal(viewerInitialSync.type, "document.sync.response");
+
+    source.getText().insert(0, "shared state");
+    sendEnvelope(owner, "document.update", {
+      documentId: "doc-main",
+      updateBase64: Buffer.from(source.encodeState()).toString("base64"),
+      clientSequence: 1
+    }, host.sessionId);
+    const forwarded = await nextMessage(viewer, "forwarded document update");
+    assert.equal(forwarded.type, "document.update");
+    await expectNoMessage(observer);
+    const replica = createSharedDocument();
+    try {
+      replica.applyUpdate(new Uint8Array(Buffer.from(forwarded.payload.updateBase64, "base64")));
+      assert.equal(replica.getText().toString(), "shared state");
+    } finally {
+      replica.destroy();
+    }
+
+    sendEnvelope(viewer, "document.update", {
+      documentId: "doc-main", updateBase64: "AQ==", clientSequence: 1
+    }, host.sessionId);
+    const rejected = await nextMessage(viewer, "viewer read-only rejection");
+    assert.equal(rejected.type, "protocol.error");
+    assert.equal(rejected.payload.code, "READ_ONLY");
+
+    owner.close();
+    viewer.close();
+    observer.close();
+  } finally {
+    source.destroy();
+    await env.close();
+  }
+});
+
+test("document updates are replayed after the realtime gateway restarts", { timeout: 15000 }, async () => {
+  const sessionRepository = new InMemorySessionRepository();
+  const documentRepository = new InMemoryDocumentRepository();
+  let env = await setup({ repository: sessionRepository, documentRepository });
+  const source = createSharedDocument();
+  let host;
+
+  try {
+    host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const ownerSessionSnapshot = nextMessage(owner, "restart test owner session snapshot");
+    await once(owner, "open");
+    await ownerSessionSnapshot;
+
+    sendEnvelope(owner, "document.open", { documentId: "restart-doc" }, host.sessionId);
+    const initial = await nextMessage(owner, "restart test initial document response");
+    assert.equal(initial.type, "document.sync.response");
+
+    source.getText().insert(0, "survives restart");
+    sendEnvelope(owner, "document.update", {
+      documentId: "restart-doc",
+      updateBase64: Buffer.from(source.encodeState()).toString("base64"),
+      clientSequence: 1
+    }, host.sessionId);
+
+    let persisted = [];
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      persisted = await documentRepository.getUpdates({
+        sessionId: host.sessionId,
+        documentId: "restart-doc"
+      });
+      if (persisted.length === 1) break;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.equal(persisted.length, 1, "update must be committed before the gateway shuts down");
+
+    const compactedState = createSharedDocument();
+    try {
+      for (const record of persisted) compactedState.applyUpdate(record.update);
+      const compacted = await documentRepository.compactDocument({
+        sessionId: host.sessionId,
+        documentId: "restart-doc",
+        snapshot: compactedState.encodeState(),
+        throughSequence: persisted.at(-1).sequence
+      });
+      assert.equal(compacted.removedUpdates, 1);
+      assert.deepEqual(await documentRepository.getUpdates({
+        sessionId: host.sessionId,
+        documentId: "restart-doc"
+      }), []);
+    } finally {
+      compactedState.destroy();
+    }
+  } finally {
+    await env.close();
+  }
+
+  try {
+    env = await setup({ repository: sessionRepository, documentRepository });
+    const reconnected = connect(env.wsUrl, host.accessToken);
+    const reconnectSnapshot = nextMessage(reconnected, "reconnected session snapshot");
+    await once(reconnected, "open");
+    await reconnectSnapshot;
+
+    sendEnvelope(reconnected, "document.open", { documentId: "restart-doc" }, host.sessionId);
+    const restored = await nextMessage(reconnected, "restored snapshot response");
+    assert.equal(restored.type, "document.sync.response");
+
+    const replica = createSharedDocument();
+    try {
+      replica.applyUpdate(new Uint8Array(Buffer.from(restored.payload.updateBase64, "base64")));
+      assert.equal(replica.getText().toString(), "survives restart");
+    } finally {
+      replica.destroy();
+    }
+  } finally {
+    source.destroy();
+    await env.close();
+  }
+});
+
+test("stale durable replicas receive a resynchronization error and are not broadcast", { timeout: 15000 }, async () => {
+  const backing = new InMemoryDocumentRepository();
+  const documentRepository = {
+    ensureDocument: (input) => backing.ensureDocument(input),
+    getDocumentSnapshot: (input) => backing.getDocumentSnapshot(input),
+    getDocumentState: (input) => backing.getDocumentState(input),
+    getUpdates: (input) => backing.getUpdates(input),
+    compactDocument: (input) => backing.compactDocument(input),
+    storeSnapshot: (input) => backing.storeSnapshot(input),
+    appendUpdate: async () => {
+      throw new Error("Document replica is stale; reopen and synchronize before writing.");
+    }
+  };
+  const env = await setup({ documentRepository });
+  const source = createSharedDocument();
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const ownerSessionSnapshot = nextMessage(owner, "failed-append owner session snapshot");
+    await once(owner, "open");
+    await ownerSessionSnapshot;
+    const secondConnection = connect(env.wsUrl, host.accessToken);
+    const secondSessionSnapshot = nextMessage(secondConnection, "failed-append second session snapshot");
+    await once(secondConnection, "open");
+    await secondSessionSnapshot;
+
+    sendEnvelope(owner, "document.open", { documentId: "fail-closed-doc" }, host.sessionId);
+    assert.equal((await nextMessage(owner)).type, "document.sync.response");
+    sendEnvelope(secondConnection, "document.open", { documentId: "fail-closed-doc" }, host.sessionId);
+    assert.equal((await nextMessage(secondConnection)).type, "document.sync.response");
+
+    source.getText().insert(0, "must not be broadcast");
+    sendEnvelope(owner, "document.update", {
+      documentId: "fail-closed-doc",
+      updateBase64: Buffer.from(source.encodeState()).toString("base64"),
+      clientSequence: 1
+    }, host.sessionId);
+
+    const error = await nextMessage(owner, "stale replica protocol error");
+    assert.equal(error.type, "protocol.error");
+    assert.equal(error.payload.code, "DOCUMENT_STALE");
+    assert.match(error.payload.message, /newer document version/);
+    await expectNoMessage(secondConnection);
+    assert.equal((await backing.getUpdates({
+      sessionId: host.sessionId,
+      documentId: "fail-closed-doc"
+    })).length, 0);
+    owner.close();
+    secondConnection.close();
+  } finally {
+    source.destroy();
+    await env.close();
+  }
+});
+
+
+test("chunked Yjs updates are permission-checked, persisted as snapshots, and relayed in bounded chunks", { timeout: 20000 }, async () => {
+  const documentRepository = new InMemoryDocumentRepository();
+  const env = await setup({ documentRepository });
+  const source = createSharedDocument();
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const ownerSnapshot = nextMessage(owner, "chunk transfer owner snapshot");
+    await once(owner, "open");
+    await ownerSnapshot;
+
+    const join = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Read only", inviteToken: host.inviteToken })
+    });
+    const viewerIdentity = await join.json();
+    const viewer = connect(env.wsUrl, viewerIdentity.accessToken);
+    const viewerSnapshot = nextMessage(viewer, "chunk transfer viewer snapshot");
+    await once(viewer, "open");
+    await viewerSnapshot;
+
+    const observer = connect(env.wsUrl, host.accessToken);
+    const observerSnapshot = nextMessage(observer, "chunk transfer observer snapshot");
+    await once(observer, "open");
+    await observerSnapshot;
+
+    for (const socket of [owner, viewer, observer]) {
+      sendEnvelope(socket, "document.open", { documentId: "large-doc" }, host.sessionId);
+      assert.equal((await nextMessage(socket, "large document open")).type, "document.sync.response");
+    }
+
+    source.getText().insert(0, "large collaborative payload ".repeat(5000));
+    const update = Buffer.from(source.encodeState());
+    assert.ok(update.byteLength > 64 * 1024);
+    const outboundStartPromise = nextMessage(observer, "outbound transfer start");
+    const outboundCompletePromise = nextMessageType(observer, "document.transfer.complete", "outbound transfer complete");
+    const ownerTransferErrorPromise = nextMessage(owner, "owner transfer error");
+    const transferId = randomUUID();
+    const chunkSize = 48 * 1024;
+    sendEnvelope(owner, "document.transfer.start", {
+      documentId: "large-doc", transferId, totalBytes: update.byteLength,
+      chunkSize, sha256: createHash("sha256").update(update).digest("hex")
+    }, host.sessionId);
+    const totalChunks = Math.ceil(update.byteLength / chunkSize);
+    for (let index = 0; index < totalChunks; index += 1) {
+      const chunk = update.subarray(index * chunkSize, (index + 1) * chunkSize);
+      sendEnvelope(owner, "document.transfer.chunk", {
+        documentId: "large-doc", transferId, chunkIndex: index, dataBase64: chunk.toString("base64")
+      }, host.sessionId);
+    }
+    sendEnvelope(owner, "document.transfer.complete", { documentId: "large-doc", transferId }, host.sessionId);
+
+    const outcome = await Promise.race([
+      outboundStartPromise.then((value) => ({ kind: "outbound", value })),
+      ownerTransferErrorPromise.then((value) => ({ kind: "error", value }))
+    ]);
+    assert.equal(outcome.kind, "outbound", JSON.stringify(outcome.value));
+    const start = outcome.value;
+    assert.equal(start.type, "document.transfer.start");
+    const received = Buffer.alloc(start.payload.totalBytes);
+    const chunkCount = Math.ceil(start.payload.totalBytes / start.payload.chunkSize);
+    for (let index = 0; index < chunkCount; index += 1) {
+      const chunkMessage = await nextMessage(observer, "outbound transfer chunk");
+      assert.equal(chunkMessage.type, "document.transfer.chunk");
+      const chunk = Buffer.from(chunkMessage.payload.dataBase64, "base64");
+      chunk.copy(received, chunkMessage.payload.chunkIndex * start.payload.chunkSize);
+    }
+    const complete = await outboundCompletePromise;
+    assert.equal(complete.type, "document.transfer.complete");
+    assert.equal(createHash("sha256").update(received).digest("hex"), start.payload.sha256);
+
+    const stored = await documentRepository.getDocumentSnapshot({
+      sessionId: host.sessionId, documentId: "large-doc"
+    });
+    assert.ok(stored.snapshot.byteLength > 64 * 1024);
+    assert.deepEqual(await documentRepository.getUpdates({
+      sessionId: host.sessionId, documentId: "large-doc"
+    }), []);
+
+    const replica = createSharedDocument();
+    try {
+      replica.applySnapshot(received);
+      assert.equal(replica.getText().toString(), source.getText().toString());
+    } finally {
+      replica.destroy();
+    }
+
+    const forbiddenTransferId = randomUUID();
+    sendEnvelope(viewer, "document.transfer.start", {
+      documentId: "large-doc", transferId: forbiddenTransferId,
+      totalBytes: 1, chunkSize: 1, sha256: createHash("sha256").update(Buffer.from([1])).digest("hex")
+    }, host.sessionId);
+    const denied = await nextMessage(viewer, "viewer chunk transfer denial");
+    assert.equal(denied.type, "protocol.error");
+    assert.equal(denied.payload.code, "READ_ONLY");
+
+    owner.close();
+    viewer.close();
+    observer.close();
+  } finally {
+    source.destroy();
+    await env.close();
+  }
+});
+
+
+test("large documents use chunked initial open and incremental sync responses", { timeout: 30000 }, async () => {
+  const documentRepository = new InMemoryDocumentRepository();
+  const env = await setup({ documentRepository });
+  const source = createSharedDocument();
+  const empty = createSharedDocument();
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const ownerSnapshot = nextMessage(owner, "large sync owner session snapshot");
+    await once(owner, "open");
+    await ownerSnapshot;
+    sendEnvelope(owner, "document.open", { documentId: "initial-large-sync" }, host.sessionId);
+    assert.equal((await nextMessage(owner, "owner small initial sync")).type, "document.sync.response");
+
+    source.getText().insert(0, "large initial document state ".repeat(5000));
+    const update = Buffer.from(source.encodeState());
+    const transferId = randomUUID();
+    const chunkSize = 48 * 1024;
+    sendEnvelope(owner, "document.transfer.start", {
+      documentId: "initial-large-sync", transferId, totalBytes: update.byteLength, chunkSize,
+      sha256: createHash("sha256").update(update).digest("hex")
+    }, host.sessionId);
+    for (let index = 0; index < Math.ceil(update.byteLength / chunkSize); index += 1) {
+      const chunk = update.subarray(index * chunkSize, (index + 1) * chunkSize);
+      sendEnvelope(owner, "document.transfer.chunk", {
+        documentId: "initial-large-sync", transferId, chunkIndex: index, dataBase64: chunk.toString("base64")
+      }, host.sessionId);
+    }
+    sendEnvelope(owner, "document.transfer.complete", { documentId: "initial-large-sync", transferId }, host.sessionId);
+
+    let persisted = null;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      persisted = await documentRepository.getDocumentSnapshot({
+        sessionId: host.sessionId, documentId: "initial-large-sync"
+      });
+      if (persisted?.snapshot?.byteLength > 64 * 1024) break;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.ok(persisted?.snapshot?.byteLength > 64 * 1024, "large document must be durably stored");
+
+    const join = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Late joiner", inviteToken: host.inviteToken })
+    });
+    const guest = await join.json();
+    const viewer = connect(env.wsUrl, guest.accessToken);
+    const viewerSnapshot = nextMessage(viewer, "late joiner session snapshot");
+    await once(viewer, "open");
+    await viewerSnapshot;
+    const queue = createMessageQueue(viewer);
+
+    sendEnvelope(viewer, "document.open", { documentId: "initial-large-sync" }, host.sessionId);
+    const openStart = await queue.next("document.transfer.start");
+    assert.equal(typeof openStart.payload.syncStateVectorBase64, "string");
+    const openBytes = Buffer.alloc(openStart.payload.totalBytes);
+    for (let index = 0; index < Math.ceil(openStart.payload.totalBytes / openStart.payload.chunkSize); index += 1) {
+      const chunkMessage = await queue.next("document.transfer.chunk");
+      Buffer.from(chunkMessage.payload.dataBase64, "base64")
+        .copy(openBytes, chunkMessage.payload.chunkIndex * openStart.payload.chunkSize);
+    }
+    const openComplete = await queue.next("document.transfer.complete");
+    assert.equal(openComplete.payload.transferId, openStart.payload.transferId);
+    assert.equal(createHash("sha256").update(openBytes).digest("hex"), openStart.payload.sha256);
+
+    const replica = createSharedDocument();
+    try {
+      replica.applySnapshot(openBytes);
+      assert.equal(replica.getText().toString(), source.getText().toString());
+
+      sendEnvelope(viewer, "document.sync.request", {
+        documentId: "initial-large-sync",
+        stateVectorBase64: Buffer.from(empty.encodeStateVector()).toString("base64")
+      }, host.sessionId);
+      const syncStart = await queue.next("document.transfer.start");
+      assert.equal(typeof syncStart.payload.syncStateVectorBase64, "string");
+      const syncBytes = Buffer.alloc(syncStart.payload.totalBytes);
+      for (let index = 0; index < Math.ceil(syncStart.payload.totalBytes / syncStart.payload.chunkSize); index += 1) {
+        const chunkMessage = await queue.next("document.transfer.chunk");
+        Buffer.from(chunkMessage.payload.dataBase64, "base64")
+          .copy(syncBytes, chunkMessage.payload.chunkIndex * syncStart.payload.chunkSize);
+      }
+      const syncComplete = await queue.next("document.transfer.complete");
+      assert.equal(syncComplete.payload.transferId, syncStart.payload.transferId);
+      assert.equal(createHash("sha256").update(syncBytes).digest("hex"), syncStart.payload.sha256);
+      const synced = createSharedDocument();
+      try {
+        synced.applySnapshot(syncBytes);
+        assert.equal(synced.getText().toString(), source.getText().toString());
+      } finally {
+        synced.destroy();
+      }
+    } finally {
+      replica.destroy();
+    }
+    owner.close();
+    viewer.close();
+  } finally {
+    source.destroy();
+    empty.destroy();
+    await env.close();
+  }
+});
+
+
+test("new document subscribers receive cached awareness and stale cursors are removed", { timeout: 15000 }, async () => {
+  const env = await setup();
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const ownerSnapshot = nextMessage(owner, "awareness owner session snapshot");
+    await once(owner, "open");
+    await ownerSnapshot;
+    sendEnvelope(owner, "document.open", { documentId: "awareness-doc" }, host.sessionId);
+    assert.equal((await nextMessage(owner, "awareness owner initial sync")).type, "document.sync.response");
+
+    const state = {
+      cursor: { line: 2, character: 4 },
+      selection: { anchorLine: 2, anchorCharacter: 1, activeLine: 2, activeCharacter: 4 }
+    };
+    sendEnvelope(owner, "document.awareness", { documentId: "awareness-doc", state }, host.sessionId);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    const join = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Late viewer", inviteToken: host.inviteToken })
+    });
+    const guest = await join.json();
+    const viewer = connect(env.wsUrl, guest.accessToken);
+    const viewerSnapshot = nextMessage(viewer, "awareness viewer session snapshot");
+    await once(viewer, "open");
+    await viewerSnapshot;
+    const cachedAwarenessPromise = nextMessageType(viewer, "document.awareness", "cached awareness state");
+    sendEnvelope(viewer, "document.open", { documentId: "awareness-doc" }, host.sessionId);
+    assert.equal((await nextMessage(viewer, "late viewer document sync")).type, "document.sync.response");
+    const cached = await cachedAwarenessPromise;
+    assert.equal(cached.type, "document.awareness");
+    assert.equal(cached.senderId, host.participantId);
+    assert.deepEqual(cached.payload.state, state);
+
+    const removal = nextMessage(viewer, "awareness removal after owner closes document");
+    sendEnvelope(owner, "document.close", { documentId: "awareness-doc" }, host.sessionId);
+    const removed = await removal;
+    assert.equal(removed.type, "document.awareness.remove");
+    assert.equal(removed.payload.participantId, host.participantId);
+    owner.close();
+    viewer.close();
+  } finally {
+    await env.close();
+  }
+});
+
+
+test("active websocket connections use the latest owner-assigned participant role", { timeout: 20000 }, async () => {
+  const env = await setup();
+  const source = createSharedDocument();
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const ownerSnapshot = nextMessage(owner, "role-refresh owner snapshot");
+    await once(owner, "open");
+    await ownerSnapshot;
+
+    const join = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Role changes", inviteToken: host.inviteToken })
+    });
+    const guest = await join.json();
+    const editor = connect(env.wsUrl, guest.accessToken);
+    const editorSnapshot = nextMessage(editor, "role-refresh editor snapshot");
+    await once(editor, "open");
+    await editorSnapshot;
+    assert.equal((await nextMessage(owner, "guest join presence")).type, "session.join");
+
+    sendEnvelope(owner, "document.open", { documentId: "role-refresh-doc" }, host.sessionId);
+    assert.equal((await nextMessage(owner, "owner role-refresh document open")).type, "document.sync.response");
+    sendEnvelope(editor, "document.open", { documentId: "role-refresh-doc" }, host.sessionId);
+    assert.equal((await nextMessage(editor, "editor role-refresh document open")).type, "document.sync.response");
+
+    const promote = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/participants/${guest.participantId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", authorization: `Bearer ${host.accessToken}` },
+      body: JSON.stringify({ role: "editor" })
+    });
+    assert.equal(promote.status, 200);
+    const promotedEvent = await nextMessage(owner, "participant promotion event");
+    assert.deepEqual(promotedEvent.payload, { participantId: guest.participantId, role: "editor" });
+
+    source.getText().insert(0, "editor write");
+    sendEnvelope(editor, "document.update", {
+      documentId: "role-refresh-doc",
+      updateBase64: Buffer.from(source.encodeState()).toString("base64"),
+      clientSequence: 1
+    }, host.sessionId);
+    const accepted = await nextMessage(owner, "write after editor promotion");
+    assert.equal(accepted.type, "document.update");
+
+    const ownerDemotionEvent = nextMessage(owner, "participant demotion event for owner");
+    const editorDemotionEvent = nextMessage(editor, "participant demotion event for editor");
+    const demote = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/participants/${guest.participantId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", authorization: `Bearer ${host.accessToken}` },
+      body: JSON.stringify({ role: "viewer" })
+    });
+    assert.equal(demote.status, 200);
+    for (const event of await Promise.all([ownerDemotionEvent, editorDemotionEvent])) {
+      assert.deepEqual(event.payload, { participantId: guest.participantId, role: "viewer" });
+    }
+
+    source.getText().insert(source.getText().length, " forbidden");
+    sendEnvelope(editor, "document.update", {
+      documentId: "role-refresh-doc",
+      updateBase64: Buffer.from(source.encodeState()).toString("base64"),
+      clientSequence: 2
+    }, host.sessionId);
+    const denied = await nextMessage(editor, "write after viewer demotion");
+    assert.equal(denied.type, "protocol.error");
+    assert.equal(denied.payload.code, "READ_ONLY");
+    await expectNoMessage(owner);
+    owner.close();
+    editor.close();
+  } finally {
+    source.destroy();
+    await env.close();
+  }
+});
+
+test("shared-terminal messages are routed to the owner or authorized editor by role", { timeout: 20000 }, async () => {
+  const env = await setup();
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const ownerMessages = createMessageQueue(owner);
+    await once(owner, "open");
+    await ownerMessages.next("session.snapshot");
+
+    const join = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Terminal editor", inviteToken: host.inviteToken })
+    });
+    assert.equal(join.status, 201);
+    const guest = await join.json();
+    const editor = connect(env.wsUrl, guest.accessToken);
+    const editorMessages = createMessageQueue(editor);
+    await once(editor, "open");
+    await editorMessages.next("session.snapshot");
+    await ownerMessages.next("session.join");
+
+    const promote = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/participants/${guest.participantId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", authorization: `Bearer ${host.accessToken}` },
+      body: JSON.stringify({ role: "editor" })
+    });
+    assert.equal(promote.status, 200);
+    await ownerMessages.next("permission.changed");
+    await editorMessages.next("permission.changed");
+
+    const requestId = randomUUID();
+    sendEnvelope(editor, "terminal.request", {
+      requestId, requestedActions: ["input", "readOutput"], requestedTtlMs: 900_000
+    }, host.sessionId);
+    const request = await ownerMessages.next("terminal.request");
+    assert.equal(request.senderId, guest.participantId);
+    assert.equal(request.payload.requestId, requestId);
+
+    const terminalId = "terminal-1";
+    const grantId = randomUUID();
+    sendEnvelope(owner, "terminal.grant", {
+      requestId, terminalId, grantId, recipientParticipantId: guest.participantId,
+      actions: ["input", "readOutput"], expiresAt: new Date(Date.now() + 600_000).toISOString()
+    }, host.sessionId);
+    const grant = await editorMessages.next("terminal.grant");
+    assert.equal(grant.senderId, host.participantId);
+    assert.equal(grant.payload.grantId, grantId);
+
+    sendEnvelope(editor, "terminal.input", {
+      terminalId, grantId, dataBase64: Buffer.from("npm test\r").toString("base64")
+    }, host.sessionId);
+    const input = await ownerMessages.next("terminal.input");
+    assert.equal(input.senderId, guest.participantId);
+    assert.equal(input.payload.grantId, grantId);
+
+    sendEnvelope(editor, "terminal.resize", { terminalId, grantId, cols: 120, rows: 40 }, host.sessionId);
+    assert.equal((await ownerMessages.next("terminal.resize")).payload.cols, 120);
+
+    sendEnvelope(owner, "terminal.output", {
+      terminalId, recipientParticipantId: guest.participantId, sequence: 0,
+      dataBase64: Buffer.from("all tests passed\r\n").toString("base64")
+    }, host.sessionId);
+    assert.equal((await editorMessages.next("terminal.output")).payload.sequence, 0);
+
+    sendEnvelope(editor, "terminal.close", {
+      terminalId, grantId, reasonCode: "participant-closed"
+    }, host.sessionId);
+    assert.equal((await ownerMessages.next("terminal.close")).payload.reasonCode, "participant-closed");
+
+    sendEnvelope(owner, "terminal.exit", {
+      terminalId, recipientParticipantId: guest.participantId, exitCode: 0
+    }, host.sessionId);
+    assert.equal((await editorMessages.next("terminal.exit")).payload.exitCode, 0);
+
+    const demote = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/participants/${guest.participantId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", authorization: `Bearer ${host.accessToken}` },
+      body: JSON.stringify({ role: "viewer" })
+    });
+    assert.equal(demote.status, 200);
+    await ownerMessages.next("permission.changed");
+    await editorMessages.next("permission.changed");
+
+    sendEnvelope(editor, "terminal.request", {
+      requestId: randomUUID(), requestedActions: ["input"], requestedTtlMs: 60_000
+    }, host.sessionId);
+    const deniedRequest = await editorMessages.next("protocol.error");
+    assert.equal(deniedRequest.payload.code, "TERMINAL_ROLE_DENIED");
+    await expectNoMessage(owner);
+
+    sendEnvelope(owner, "terminal.output", {
+      terminalId, recipientParticipantId: guest.participantId, sequence: 1,
+      dataBase64: Buffer.from("must not reach viewer").toString("base64")
+    }, host.sessionId);
+    const invalidRecipient = await ownerMessages.next("protocol.error");
+    assert.equal(invalidRecipient.payload.code, "TERMINAL_RECIPIENT_INVALID");
+
+    sendEnvelope(editor, "terminal.input", {
+      terminalId, grantId, dataBase64: Buffer.from("whoami\r").toString("base64")
+    }, host.sessionId);
+    const deniedInput = await editorMessages.next("protocol.error");
+    assert.equal(deniedInput.payload.code, "TERMINAL_ROLE_DENIED");
+
+    owner.close();
+    editor.close();
+  } finally {
+    await env.close();
+  }
+});
+
+test("revoked participant access closes an already-established websocket on its next message", { timeout: 15000 }, async () => {
+  const env = await setup();
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const ownerSnapshot = nextMessage(owner, "revocation owner snapshot");
+    await once(owner, "open");
+    await ownerSnapshot;
+
+    const join = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Will leave", inviteToken: host.inviteToken })
+    });
+    const guest = await join.json();
+    const guestSocket = connect(env.wsUrl, guest.accessToken);
+    const guestSnapshot = nextMessage(guestSocket, "revocation guest snapshot");
+    await once(guestSocket, "open");
+    await guestSnapshot;
+    assert.equal((await nextMessage(owner, "revocation guest join")).type, "session.join");
+
+    const leave = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/participants/me`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${guest.accessToken}` }
+    });
+    assert.equal(leave.status, 200);
+
+    const closed = once(guestSocket, "close");
+    sendEnvelope(guestSocket, "presence.update", { state: "active" }, host.sessionId);
+    const [code] = await closed;
+    assert.equal(code, 1008);
+    const departure = await nextMessage(owner, "revoked participant leave event");
+    assert.equal(departure.type, "session.leave");
+    owner.close();
+  } finally {
+    await env.close();
+  }
+});
+
+
+test("realtime document updates are rate limited per connection", { timeout: 15000 }, async () => {
+  const env = await setup({ eventRateLimits: { "document.update": 1 } });
+  const source = createSharedDocument();
+  try {
+    const host = await createSession(env.baseUrl);
+    const sender = connect(env.wsUrl, host.accessToken);
+    const senderSnapshot = nextMessage(sender, "rate limit sender snapshot");
+    await once(sender, "open");
+    await senderSnapshot;
+    const observer = connect(env.wsUrl, host.accessToken);
+    const observerSnapshot = nextMessage(observer, "rate limit observer snapshot");
+    await once(observer, "open");
+    await observerSnapshot;
+
+    sendEnvelope(sender, "document.open", { documentId: "rate-limit-doc" }, host.sessionId);
+    assert.equal((await nextMessage(sender, "rate limit sender document open")).type, "document.sync.response");
+    sendEnvelope(observer, "document.open", { documentId: "rate-limit-doc" }, host.sessionId);
+    assert.equal((await nextMessage(observer, "rate limit observer document open")).type, "document.sync.response");
+
+    source.getText().insert(0, "first update");
+    sendEnvelope(sender, "document.update", {
+      documentId: "rate-limit-doc",
+      updateBase64: Buffer.from(source.encodeState()).toString("base64"),
+      clientSequence: 1
+    }, host.sessionId);
+    assert.equal((await nextMessage(observer, "first accepted document update")).type, "document.update");
+
+    source.getText().insert(source.getText().length, " second update");
+    sendEnvelope(sender, "document.update", {
+      documentId: "rate-limit-doc",
+      updateBase64: Buffer.from(source.encodeState()).toString("base64"),
+      clientSequence: 2
+    }, host.sessionId);
+    const limited = await nextMessage(sender, "realtime document update rate limit");
+    assert.equal(limited.type, "protocol.error");
+    assert.equal(limited.payload.code, "RATE_LIMITED");
+    await expectNoMessage(observer);
+    sender.close();
+    observer.close();
+  } finally {
+    source.destroy();
+    await env.close();
+  }
+});
+
+
+test("realtime rate limits a participant across separate gateways", { timeout: 15000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const documentRepository = new InMemoryDocumentRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  const eventRateLimits = { "document.update": 1 };
+  const gatewayA = await setup({ repository, documentRepository, presenceRepository, eventRateLimits });
+  const gatewayB = await setup({ repository, documentRepository, presenceRepository, eventRateLimits });
+  const source = createSharedDocument();
+
+  try {
+    const host = await createSession(gatewayA.baseUrl);
+    const sender = connect(gatewayA.wsUrl, host.accessToken);
+    const senderSnapshot = nextMessage(sender, "distributed limiter sender snapshot");
+    await once(sender, "open");
+    await senderSnapshot;
+
+    const observer = connect(gatewayA.wsUrl, host.accessToken);
+    const observerSnapshot = nextMessage(observer, "distributed limiter observer snapshot");
+    await once(observer, "open");
+    await observerSnapshot;
+
+    const remote = connect(gatewayB.wsUrl, host.accessToken);
+    const remoteSnapshot = nextMessage(remote, "distributed limiter remote snapshot");
+    await once(remote, "open");
+    await remoteSnapshot;
+
+    for (const socket of [sender, observer, remote]) {
+      sendEnvelope(socket, "document.open", { documentId: "distributed-rate-limit-doc" }, host.sessionId);
+      assert.equal((await nextMessage(socket, "distributed limiter document open")).type, "document.sync.response");
+    }
+
+    source.getText().insert(0, "accepted on gateway A");
+    sendEnvelope(sender, "document.update", {
+      documentId: "distributed-rate-limit-doc",
+      updateBase64: Buffer.from(source.encodeState()).toString("base64"),
+      clientSequence: 1
+    }, host.sessionId);
+    assert.equal((await nextMessage(observer, "accepted cross-socket update")).type, "document.update");
+
+    source.getText().insert(source.getText().length, " rejected on gateway B");
+    sendEnvelope(remote, "document.update", {
+      documentId: "distributed-rate-limit-doc",
+      updateBase64: Buffer.from(source.encodeState()).toString("base64"),
+      clientSequence: 2
+    }, host.sessionId);
+    const limited = await nextMessage(remote, "cross-gateway rate limit response");
+    assert.equal(limited.type, "protocol.error");
+    assert.equal(limited.payload.code, "RATE_LIMITED");
+    await expectNoMessage(observer);
+    sender.close();
+    observer.close();
+    remote.close();
+  } finally {
+    source.destroy();
+    await gatewayB.close();
+    await gatewayA.close();
+  }
+});
+
+
+test("realtime enforces a configurable per-session concurrent connection limit", { timeout: 10000 }, async () => {
+  const env = await setup({ maxConnectionsPerSession: 1 });
+  try {
+    const host = await createSession(env.baseUrl);
+    const first = connect(env.wsUrl, host.accessToken);
+    const firstSnapshot = nextMessage(first, "connection limit snapshot");
+    await once(first, "open");
+    await firstSnapshot;
+    const second = connect(env.wsUrl, host.accessToken);
+    second.on("error", () => {});
+    const closePromise = once(second, "close");
+    await once(second, "open");
+    const [code] = await closePromise;
+    assert.equal(code, 1013);
+    first.close();
+  } finally { await env.close(); }
+});
+
+
+test("realtime enforces a configurable gateway-wide connection limit", { timeout: 10000 }, async () => {
+  const env = await setup({ maxTotalConnections: 1 });
+  try {
+    const host = await createSession(env.baseUrl);
+    const first = connect(env.wsUrl, host.accessToken);
+    const firstSnapshot = nextMessage(first, "gateway limit snapshot");
+    await once(first, "open");
+    await firstSnapshot;
+    const otherSession = await createSession(env.baseUrl);
+    const second = connect(env.wsUrl, otherSession.accessToken);
+    second.on("error", () => {});
+    const closePromise = once(second, "close");
+    await once(second, "open");
+    const [code] = await closePromise;
+    assert.equal(code, 1013);
+    first.close();
+  } finally { await env.close(); }
+});
+
+
+test("realtime gateway fails closed while PostgreSQL document notifications are disconnected", { timeout: 10000 }, async () => {
+  const documentRepository = new InMemoryDocumentRepository();
+  let lifecycle;
+  documentRepository.subscribe = async (_listener, callbacks) => {
+    lifecycle = callbacks;
+    return async () => {};
+  };
+  const env = await setup({ documentRepository });
+  try {
+    const host = await createSession(env.baseUrl);
+    const first = connect(env.wsUrl, host.accessToken);
+    const firstSnapshot = nextMessage(first, "initial snapshot before listener loss");
+    await once(first, "open");
+    assert.equal((await firstSnapshot).type, "session.snapshot");
+
+    lifecycle.onDisconnect(new Error("database connection lost"));
+    await once(first, "close");
+
+    const rejected = connect(env.wsUrl, host.accessToken);
+    rejected.on("error", () => {});
+    const denied = new Promise((resolve) => {
+      rejected.once("unexpected-response", (_request, response) => resolve(response.statusCode));
+    });
+    assert.equal(await denied, 503);
+    rejected.terminate();
+
+    lifecycle.onReconnect();
+    const recovered = connect(env.wsUrl, host.accessToken);
+    const recoveredSnapshot = nextMessage(recovered, "snapshot after listener recovery");
+    await once(recovered, "open");
+    assert.equal((await recoveredSnapshot).type, "session.snapshot");
+    recovered.close();
+  } finally {
+    await env.close();
+  }
+});
+
+
+test("presence snapshots and participant transitions synchronize across gateways", { timeout: 15000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  const gatewayA = await setup({ repository, presenceRepository });
+  const gatewayB = await setup({ repository, presenceRepository });
+  try {
+    const host = await createSession(gatewayA.baseUrl);
+    const owner = connect(gatewayA.wsUrl, host.accessToken);
+    const ownerSnapshot = nextMessage(owner, "owner initial snapshot");
+    await once(owner, "open");
+    assert.equal((await ownerSnapshot).type, "session.snapshot");
+
+    const joinResponse = await fetch(`${gatewayA.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Remote guest", inviteToken: host.inviteToken })
+    });
+    assert.equal(joinResponse.status, 201);
+    const guest = await joinResponse.json();
+
+    const ownerJoin = nextMessage(owner, "cross-gateway participant join");
+    const guestOne = connect(gatewayB.wsUrl, guest.accessToken);
+    const guestOneSnapshot = nextMessage(guestOne, "remote guest snapshot");
+    await once(guestOne, "open");
+    const snapshotOne = await guestOneSnapshot;
+    assert.equal(snapshotOne.type, "session.snapshot");
+    assert.deepEqual(snapshotOne.participants.map((item) => item.participantId).sort(), [
+      host.participantId, guest.participantId
+    ].sort());
+    const joinEvent = await ownerJoin;
+    assert.equal(joinEvent.type, "session.join");
+    assert.equal(joinEvent.payload.participantId, guest.participantId);
+
+    const guestTwo = connect(gatewayB.wsUrl, guest.accessToken);
+    const guestTwoSnapshot = nextMessage(guestTwo, "second connection snapshot");
+    await once(guestTwo, "open");
+    const snapshotTwo = await guestTwoSnapshot;
+    const guestPresence = snapshotTwo.participants.find((item) => item.participantId === guest.participantId);
+    assert.equal(guestPresence.connections, 2);
+
+    guestOne.close();
+    guestTwo.close();
+    const leaveEvent = await nextMessage(owner, "cross-gateway participant leave");
+    assert.equal(leaveEvent.type, "session.leave");
+    assert.equal(leaveEvent.senderId, guest.participantId);
+    owner.close();
+  } finally {
+    await gatewayB.close();
+    await gatewayA.close();
+  }
+});
+
+
+test("global connection admission is enforced across separate realtime gateways", { timeout: 15000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  const gatewayA = await setup({
+    repository, presenceRepository, maxConnectionsPerSession: 10, maxTotalConnections: 1
+  });
+  const gatewayB = await setup({
+    repository, presenceRepository, maxConnectionsPerSession: 10, maxTotalConnections: 1
+  });
+  let first;
+  let rejected;
+  try {
+    const firstSession = await createSession(gatewayA.baseUrl);
+    first = connect(gatewayA.wsUrl, firstSession.accessToken);
+    const firstSnapshot = nextMessage(first, "global admission first gateway snapshot");
+    await once(first, "open");
+    assert.equal((await firstSnapshot).type, "session.snapshot");
+
+    const secondSession = await createSession(gatewayA.baseUrl);
+    rejected = connect(gatewayB.wsUrl, secondSession.accessToken);
+    const closePromise = once(rejected, "close");
+    await once(rejected, "open");
+    const [code, reason] = await closePromise;
+    assert.equal(code, 1013);
+    assert.equal(reason.toString(), "Global connection limit reached.");
+  } finally {
+    rejected?.terminate();
+    first?.terminate();
+    await gatewayB.close();
+    await gatewayA.close();
+  }
+});
+
+
+test("realtime gateway fails closed while PostgreSQL presence notifications are disconnected", { timeout: 10000 }, async () => {
+  const presenceRepository = new InMemoryPresenceRepository();
+  let lifecycle;
+  presenceRepository.subscribe = async (_listener, callbacks) => {
+    lifecycle = callbacks;
+    return async () => {};
+  };
+  const env = await setup({ presenceRepository });
+  try {
+    const host = await createSession(env.baseUrl);
+    const first = connect(env.wsUrl, host.accessToken);
+    const firstSnapshot = nextMessage(first, "initial snapshot before presence listener loss");
+    await once(first, "open");
+    assert.equal((await firstSnapshot).type, "session.snapshot");
+
+    lifecycle.onDisconnect(new Error("presence listener connection lost"));
+    await once(first, "close");
+
+    const rejected = connect(env.wsUrl, host.accessToken);
+    rejected.on("error", () => {});
+    const denied = new Promise((resolve) => {
+      rejected.once("unexpected-response", (_request, response) => resolve(response.statusCode));
+    });
+    assert.equal(await denied, 503);
+    rejected.terminate();
+
+    await lifecycle.onReconnect();
+    const recovered = connect(env.wsUrl, host.accessToken);
+    const recoveredSnapshot = nextMessage(recovered, "snapshot after presence listener recovery");
+    await once(recovered, "open");
+    assert.equal((await recoveredSnapshot).type, "session.snapshot");
+    recovered.close();
+  } finally {
+    await env.close();
+  }
+});
+
+
+test("realtime startup releases a healthy document listener when presence listener setup fails", async () => {
+  const repository = new InMemorySessionRepository();
+  const documentRepository = new InMemoryDocumentRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  let documentListenerReleased = false;
+  documentRepository.subscribe = async () => async () => { documentListenerReleased = true; };
+  presenceRepository.subscribe = async () => { throw new Error("presence listener unavailable"); };
+  const server = createCollaborationServer({ repository });
+  const realtime = attachRealtime(server, { repository, documentRepository, presenceRepository });
+
+  await assert.rejects(realtime.ready, /presence listener unavailable/);
+  await realtime.close();
+  assert.equal(documentListenerReleased, true);
+});
+
+
+test("document awareness updates and removals synchronize across realtime gateways", { timeout: 15000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const documentRepository = new InMemoryDocumentRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  const gatewayA = await setup({ repository, documentRepository, presenceRepository });
+  const gatewayB = await setup({ repository, documentRepository, presenceRepository });
+
+  try {
+    const host = await createSession(gatewayA.baseUrl);
+    const owner = connect(gatewayA.wsUrl, host.accessToken);
+    const ownerQueue = createMessageQueue(owner);
+    await once(owner, "open");
+    assert.equal((await ownerQueue.next("session.snapshot")).type, "session.snapshot");
+
+    const join = await fetch(`${gatewayA.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Remote editor", inviteToken: host.inviteToken })
+    });
+    assert.equal(join.status, 201);
+    const guest = await join.json();
+
+    const ownerSecondConnection = connect(gatewayB.wsUrl, host.accessToken);
+    const ownerSecondQueue = createMessageQueue(ownerSecondConnection);
+    await once(ownerSecondConnection, "open");
+    assert.equal((await ownerSecondQueue.next("session.snapshot")).type, "session.snapshot");
+
+    const remote = connect(gatewayB.wsUrl, guest.accessToken);
+    const remoteQueue = createMessageQueue(remote);
+    await once(remote, "open");
+    assert.equal((await remoteQueue.next("session.snapshot")).type, "session.snapshot");
+
+    sendEnvelope(owner, "document.open", { documentId: "shared-editor.ts" }, host.sessionId);
+    assert.equal((await ownerQueue.next("document.sync.response")).type, "document.sync.response");
+    sendEnvelope(ownerSecondConnection, "document.open", { documentId: "shared-editor.ts" }, host.sessionId);
+    assert.equal((await ownerSecondQueue.next("document.sync.response")).type, "document.sync.response");
+    sendEnvelope(remote, "document.open", { documentId: "shared-editor.ts" }, host.sessionId);
+    assert.equal((await remoteQueue.next("document.sync.response")).type, "document.sync.response");
+
+    const firstState = { cursor: { line: 4, character: 9 } };
+    sendEnvelope(owner, "document.awareness", {
+      documentId: "shared-editor.ts", state: firstState
+    }, host.sessionId);
+    const firstUpdate = await remoteQueue.next("document.awareness");
+    assert.equal(firstUpdate.senderId, host.participantId);
+    assert.deepEqual(firstUpdate.payload.state, firstState);
+
+    const secondState = {
+      cursor: { line: 8, character: 2 },
+      selection: { anchorLine: 7, anchorCharacter: 1, activeLine: 8, activeCharacter: 2 }
+    };
+    sendEnvelope(ownerSecondConnection, "document.awareness", {
+      documentId: "shared-editor.ts", state: secondState
+    }, host.sessionId);
+    const secondUpdate = await remoteQueue.next("document.awareness");
+    assert.deepEqual(secondUpdate.payload.state, secondState);
+
+    sendEnvelope(owner, "document.close", { documentId: "shared-editor.ts" }, host.sessionId);
+    await expectNoMessage(remote, 200);
+    sendEnvelope(ownerSecondConnection, "document.close", { documentId: "shared-editor.ts" }, host.sessionId);
+    const removed = await remoteQueue.next("document.awareness.remove");
+    assert.equal(removed.payload.documentId, "shared-editor.ts");
+    assert.equal(removed.payload.participantId, host.participantId);
+
+    owner.close();
+    ownerSecondConnection.close();
+    remote.close();
+  } finally {
+    await gatewayB.close();
+    await gatewayA.close();
+  }
+});
+
+
+test("realtime rejects client attempts to forge server-sequenced document updates", { timeout: 10000 }, async () => {
+  const env = await setup();
+  try {
+    const host = await createSession(env.baseUrl);
+    const socket = connect(env.wsUrl, host.accessToken);
+    const queue = createMessageQueue(socket);
+    await once(socket, "open");
+    assert.equal((await queue.next("session.snapshot")).type, "session.snapshot");
+
+    const closed = once(socket, "close");
+    socket.send(JSON.stringify(createEnvelope({
+      type: "document.update",
+      sessionId: host.sessionId,
+      senderId: "server",
+      payload: {
+        documentId: "forged-update.ts",
+        updateBase64: Buffer.from([1, 2, 3]).toString("base64"),
+        serverSequence: 1
+      }
+    })));
+    const [code] = await closed;
+    assert.equal(code, 1008);
+  } finally {
+    await env.close();
+  }
+});
+
+
+test("presence activity updates and cursor metadata synchronize across realtime gateways", { timeout: 15000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const documentRepository = new InMemoryDocumentRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  const gatewayA = await setup({ repository, documentRepository, presenceRepository });
+  const gatewayB = await setup({ repository, documentRepository, presenceRepository });
+
+  try {
+    const host = await createSession(gatewayA.baseUrl);
+    const owner = connect(gatewayA.wsUrl, host.accessToken);
+    const ownerQueue = createMessageQueue(owner);
+    await once(owner, "open");
+    assert.equal((await ownerQueue.next("session.snapshot")).type, "session.snapshot");
+
+    const join = await fetch(`${gatewayA.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Remote viewer", inviteToken: host.inviteToken })
+    });
+    assert.equal(join.status, 201);
+    const guest = await join.json();
+
+    const remote = connect(gatewayB.wsUrl, guest.accessToken);
+    const remoteQueue = createMessageQueue(remote);
+    await once(remote, "open");
+    const snapshot = await remoteQueue.next("session.snapshot");
+    assert.equal(snapshot.participants.find((item) => item.participantId === host.participantId).state, "active");
+
+    const cursor = {
+      documentUri: "file:///workspace/src/main.ts",
+      line: 17,
+      character: 6
+    };
+    owner.send(JSON.stringify(createEnvelope({
+      type: "presence.update",
+      sessionId: host.sessionId,
+      senderId: host.participantId,
+      payload: { state: "idle", cursor }
+    })));
+
+    const update = await remoteQueue.next("presence.update");
+    assert.equal(update.senderId, host.participantId);
+    assert.deepEqual(update.payload, { state: "idle", cursor });
+
+    owner.close();
+    const leave = await remoteQueue.next("session.leave");
+    assert.equal(leave.senderId, host.participantId);
+    remote.close();
+  } finally {
+    await gatewayB.close();
+    await gatewayA.close();
+  }
+});
+
+
+test("participant realtime rate limits are shared across gateway connections", { timeout: 15000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const documentRepository = new InMemoryDocumentRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  const eventRateLimits = { "presence.update": 1 };
+  const gatewayA = await setup({ repository, documentRepository, presenceRepository, eventRateLimits });
+  const gatewayB = await setup({ repository, documentRepository, presenceRepository, eventRateLimits });
+
+  try {
+    const host = await createSession(gatewayA.baseUrl);
+    const first = connect(gatewayA.wsUrl, host.accessToken);
+    const firstQueue = createMessageQueue(first);
+    const second = connect(gatewayB.wsUrl, host.accessToken);
+    const secondQueue = createMessageQueue(second);
+    await Promise.all([once(first, "open"), once(second, "open")]);
+    await Promise.all([
+      firstQueue.next("session.snapshot"),
+      secondQueue.next("session.snapshot")
+    ]);
+
+    first.send(JSON.stringify(createEnvelope({
+      type: "presence.update",
+      sessionId: host.sessionId,
+      senderId: host.participantId,
+      payload: { state: "idle" }
+    })));
+    const synchronized = await secondQueue.next("presence.update");
+    assert.equal(synchronized.payload.state, "idle");
+
+    second.send(JSON.stringify(createEnvelope({
+      type: "presence.update",
+      sessionId: host.sessionId,
+      senderId: host.participantId,
+      payload: { state: "focused" }
+    })));
+    const rejected = await secondQueue.next("protocol.error");
+    assert.equal(rejected.payload.code, "RATE_LIMITED");
+  } finally {
+    await gatewayB.close();
+    await gatewayA.close();
+  }
+});
+
+
+test("session connection admission is enforced across separate realtime gateways", { timeout: 15000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  const gatewayA = await setup({
+    repository, presenceRepository, maxConnectionsPerSession: 1, maxTotalConnections: 10
+  });
+  const gatewayB = await setup({
+    repository, presenceRepository, maxConnectionsPerSession: 1, maxTotalConnections: 10
+  });
+  let owner;
+  let rejected;
+  try {
+    const host = await createSession(gatewayA.baseUrl);
+    owner = connect(gatewayA.wsUrl, host.accessToken);
+    const ownerSnapshot = nextMessage(owner, "owner snapshot");
+    await once(owner, "open");
+    assert.equal((await ownerSnapshot).type, "session.snapshot");
+
+    const guestResponse = await fetch(`${gatewayA.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Second gateway", inviteToken: host.inviteToken })
+    });
+    assert.equal(guestResponse.status, 201);
+    const guest = await guestResponse.json();
+    rejected = connect(gatewayB.wsUrl, guest.accessToken);
+    const closePromise = once(rejected, "close");
+    await once(rejected, "open");
+    const [code, reason] = await closePromise;
+    assert.equal(code, 1013);
+    assert.equal(reason.toString(), "Session connection limit reached.");
+  } finally {
+    rejected?.terminate();
+    owner?.terminate();
+    await gatewayB.close();
+    await gatewayA.close();
+  }
+});
+
+
+
+test("participant role changes are broadcast to sockets on every realtime gateway", { timeout: 15000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  const gatewayA = await setup({ repository, presenceRepository });
+  const gatewayB = await setup({ repository, presenceRepository });
+  let owner;
+  let guestSocket;
+  try {
+    const host = await createSession(gatewayA.baseUrl);
+    owner = connect(gatewayA.wsUrl, host.accessToken);
+    const ownerSnapshot = nextMessage(owner, "permission fan-out owner snapshot");
+    await once(owner, "open");
+    assert.equal((await ownerSnapshot).type, "session.snapshot");
+
+    const joinResponse = await fetch(`${gatewayA.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Role target", inviteToken: host.inviteToken })
+    });
+    assert.equal(joinResponse.status, 201);
+    const guest = await joinResponse.json();
+
+    const ownerJoinEvent = nextMessage(owner, "permission fan-out guest join");
+    guestSocket = connect(gatewayB.wsUrl, guest.accessToken);
+    const guestSnapshot = nextMessage(guestSocket, "permission fan-out guest snapshot");
+    await once(guestSocket, "open");
+    assert.equal((await guestSnapshot).type, "session.snapshot");
+    assert.equal((await ownerJoinEvent).type, "session.join");
+
+    const ownerPermissionChange = nextMessage(owner, "owner permission change event");
+    const guestPermissionChange = nextMessage(guestSocket, "guest permission change event");
+    const response = await fetch(`${gatewayA.baseUrl}/v1/sessions/${host.sessionId}/participants/${guest.participantId}`, {
+      method: "PATCH",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${host.accessToken}`
+      },
+      body: JSON.stringify({ role: "editor" })
+    });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.session.participants.find((item) => item.id === guest.participantId).role, "editor");
+
+    const [ownerEvent, guestEvent] = await Promise.all([ownerPermissionChange, guestPermissionChange]);
+    for (const event of [ownerEvent, guestEvent]) {
+      assert.equal(event.type, "permission.changed");
+      assert.equal(event.senderId, "server");
+      assert.deepEqual(event.payload, { participantId: guest.participantId, role: "editor" });
+    }
+  } finally {
+    guestSocket?.terminate();
+    owner?.terminate();
+    await gatewayB.close();
+    await gatewayA.close();
+  }
+});

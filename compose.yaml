@@ -1,0 +1,80 @@
+name: collaboration-platform
+
+services:
+  database:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: collaboration
+      POSTGRES_USER: collaboration
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets:
+      - db_password
+    volumes:
+      - collaboration-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U collaboration -d collaboration"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks:
+      - collaboration-backend
+
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      NODE_ENV: production
+      COLLABORATION_STORAGE: postgres
+      HOST: 0.0.0.0
+      PORT: 4317
+      DATABASE_POOL_MAX: 10
+      DATABASE_URL_FILE: /run/secrets/database_url
+      COLLABORATION_ALLOWED_ORIGINS: ${COLLABORATION_ALLOWED_ORIGINS:-}
+      COLLABORATION_MAX_PENDING_UPGRADES: ${COLLABORATION_MAX_PENDING_UPGRADES:-64}
+      COLLABORATION_MAX_CONNECTIONS_PER_SESSION: ${COLLABORATION_MAX_CONNECTIONS_PER_SESSION:-32}
+      COLLABORATION_MAX_TOTAL_CONNECTIONS: ${COLLABORATION_MAX_TOTAL_CONNECTIONS:-500}
+      COLLABORATION_INVITATION_LIFETIME_MS: ${COLLABORATION_INVITATION_LIFETIME_MS:-86400000}
+      COLLABORATION_CREDENTIAL_REFRESH_ENABLED: ${COLLABORATION_CREDENTIAL_REFRESH_ENABLED:-false}
+      COLLABORATION_ACCESS_TOKEN_LIFETIME_MS: ${COLLABORATION_ACCESS_TOKEN_LIFETIME_MS:-600000}
+      COLLABORATION_REFRESH_IDLE_LIFETIME_MS: ${COLLABORATION_REFRESH_IDLE_LIFETIME_MS:-2592000000}
+      COLLABORATION_REFRESH_ABSOLUTE_LIFETIME_MS: ${COLLABORATION_REFRESH_ABSOLUTE_LIFETIME_MS:-7776000000}
+      NPM_CONFIG_CACHE: /tmp/npm-cache
+    secrets:
+      - database_url
+    ports:
+      - "127.0.0.1:4317:4317"
+    depends_on:
+      database:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4317/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 20s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    networks:
+      - collaboration-backend
+
+secrets:
+  db_password:
+    file: ${POSTGRES_PASSWORD_FILE:-./secrets/postgres_password}
+  database_url:
+    file: ${DATABASE_URL_FILE:-./secrets/database_url}
+
+volumes:
+  collaboration-postgres:
+
+networks:
+  collaboration-backend:
+    driver: bridge
