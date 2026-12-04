@@ -17,6 +17,7 @@ class SharedTerminalManager {
     this.workspaceDirectory = null;
     this.activeHostTerminals = new Map();
     this.remoteTerminals = new Map();
+    this.pendingRequests = new Set();
     this.stopped = false;
     this.startPromise = null;
   }
@@ -156,12 +157,16 @@ class SharedTerminalManager {
   }
 
   async #handleRequest(event) {
+    const requestId = event.payload?.requestId;
+    if (!requestId || this.pendingRequests.has(requestId) || this.pendingRequests.size >= 2) return;
+    this.pendingRequests.add(requestId);
     if (!this.broker || !this.agent?.ready || event.payload?.requestedActions?.includes("input") !== true) {
       this.realtime.sendMessage("terminal.deny", {
-        requestId: event.payload?.requestId,
+        requestId,
         recipientParticipantId: event.senderId,
         reasonCode: "not-available"
       });
+      this.pendingRequests.delete(requestId);
       return;
     }
     const terminalId = randomUUID();
@@ -188,7 +193,7 @@ class SharedTerminalManager {
       active.hostTerminalState = this.#createHostTerminal(terminalId, grant.id);
       this.realtime.sendMessage("terminal.grant", {
         terminalId,
-        requestId: event.payload.requestId,
+        requestId,
         grantId: grant.id,
         recipientParticipantId: event.senderId,
         actions: ["input", "readOutput"],
@@ -202,6 +207,8 @@ class SharedTerminalManager {
         reasonCode: error.code === "LOCAL_CONSENT_REQUIRED" ? "host-denied" : "not-available"
       });
       this.output.appendLine("Shared terminal request rejected: " + error.message);
+    } finally {
+      this.pendingRequests.delete(requestId);
     }
   }
 
@@ -211,7 +218,6 @@ class SharedTerminalManager {
     const state = { writeEmitter, closeEmitter, closed: false, terminal: null };
     const close = () => {
       if (state.closed) return;
-      state.closed = true;
       void this.#closeHostTerminal(terminalId, "host-closed");
     };
     const pty = {
