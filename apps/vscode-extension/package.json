@@ -162,7 +162,7 @@
   "scripts": {
     "lint": "node --check src/extension.js && node --check src/participant-roles.js && node --check src/session-summary.js && node --check src/document-transfer.js && node --check src/document-sync.js",
     "test": "node --test test/*.test.mjs",
-    "package:vsix": "npx --yes @vscode/vsce package --out collaboration-platform.vsix"
+    "package:vsix": "node ../../scripts/package-vsix.mjs"
   },
   "dependencies": {
     "ws": "^8.18.3",
