@@ -89,6 +89,7 @@ export class LocalCapabilityBroker extends EventEmitter {
     } catch {}
     this.#knownGrants.clear();
     this.#agent.forceTerminate?.();
+    this.emit("stopped", { reasonCode: "agent-unavailable" });
   }
 
   async requestGrant(request) {
@@ -242,6 +243,7 @@ export class LocalCapabilityBroker extends EventEmitter {
       await this.#agent.emergencyStop();
       this.#stopped = true;
       this.#stoppedReason = "EMERGENCY_STOP";
+      this.emit("stopped", { reasonCode: "emergency-stop" });
     } catch {
       this.#forceStop();
     }
