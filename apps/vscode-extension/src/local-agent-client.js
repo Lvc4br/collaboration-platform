@@ -66,7 +66,9 @@ export class LocalAgentClient extends EventEmitter {
     const child = this.#spawn(this.#agentPath, [], {
       stdio: ["ignore", "ignore", "ignore", "ipc"],
       env: safeEnvironment(),
-      serialization: "json"
+      execArgv: process.execArgv.filter((argument) => argument === "--ms-enable-electron-run-as-node"),
+      serialization: "json",
+      windowsHide: true
     });
     this.#child = child;
     child.on("message", (message) => {
