@@ -14,5 +14,7 @@
   "changeParticipantRoleCommand": "Colaboração: Alterar papel do participante",
   "configurationTitle": "Plataforma de Colaboração",
   "serverUrlDescription": "Endereço do servidor local da Plataforma de Colaboração.",
-  "displayNameDescription": "Nome exibido aos outros participantes da sessão."
+  "displayNameDescription": "Nome exibido aos outros participantes da sessão.",
+  "copyInvitationCommand": "Colaboração: Copiar novo convite",
+  "revokeInvitationCommand": "Colaboração: Revogar convite"
 }
