@@ -66,7 +66,8 @@ This roadmap distinguishes delivered work on the current feature line from plann
 
 ## M5 — Secure local capabilities
 - [x] Scoped capability-grant domain with local-host consent, editor-only grants, expiry, resource/action checks, revocation, and structured audit events.
-- [ ] Trusted local consent authority, host-owned grant registry, and authenticated local IPC.
+- [x] Host-owned in-memory LocalCapabilityAuthority with private grant registry, local approval callback, current-role rechecks, participant/session revocation, structured audit, and emergency stop.
+- [ ] Wire the authority to a native VS Code host-consent UI and implement authenticated IPC for a separate local agent.
 - [ ] Local agent and explicit capability grants wired to OS-level operations.
 - [ ] Private/shared terminal with command consent and audit.
 - [ ] Debugging and port forwarding with consent and audit.
