@@ -14,7 +14,7 @@ This guide targets a small ETEC TCC team using the VS Code extension for shared 
 - Owner invitation rotation/revocation and finite invitation expiry.
 - PostgreSQL persistence and HTTPS through the supplied Caddy overlay.
 
-Not available in this pilot: shared terminal input, remote command execution, debugging, port forwarding, P2P relay, account identity, SSO, organizations, browser dashboard, and public SDK. The local agent bootstrap is not yet wired to terminal or OS operations.
+Not available in this pilot: full PTY terminal parity, interactive full-screen terminal applications, terminal resize, debugging, port forwarding, P2P relay, account identity, SSO, organizations, browser dashboard, and public SDK. Shared shell commands execute on the host computer only after a local approval prompt; the relay is currently limited to participants on the same realtime gateway.
 
 ## 1. Server prerequisites
 
@@ -118,6 +118,15 @@ Run this checklist before relying on the platform for TCC work. Use two differen
 - [ ] Owner revokes an invitation; it can no longer be used to join.
 - [ ] Owner ends the session; connected participants are notified and the session cannot be rejoined.
 - [ ] Sensitive paths and files not explicitly shared remain unavailable to other participants.
+- [ ] An editor requests a shared terminal and the host sees a local approval prompt naming the participant and workspace directory.
+- [ ] Host denial prevents shell creation and returns a denial to the requester.
+- [ ] Host approval creates a shell scoped to the approved workspace directory; both host and editor can see output.
+- [ ] A simple command entered by the editor appears in the host shell and its output appears on both computers.
+- [ ] A simple command entered by the host appears in the editor's shared terminal.
+- [ ] A viewer cannot request a shared terminal.
+- [ ] Demoting the editor to viewer closes the shell and revokes the grant.
+- [ ] Closing the terminal on either computer closes the host shell and the remote view.
+- [ ] Grant expiry terminates the host shell.
 
 Record the tested extension version, server commit, operating systems, network conditions, and any failure. Do not mark a failed item as passed because CI is green; this checklist validates the real multi-computer workflow.
 
@@ -131,7 +140,9 @@ Keep COLLABORATION_CREDENTIAL_REFRESH_ENABLED=false until all participant comput
 
 - The platform is pre-alpha. Keep a normal Git remote and commit frequently; do not use a collaboration session as the only copy of TCC work.
 - The server uses invitation bearer credentials, not personal accounts. Treat invitations as passwords.
-- Terminal sharing, remote command execution, debugging, and port forwarding are not available. Do not improvise them through protocol messages or remote shell scripts.
+- Shared terminal is an early pipe-based pilot, not a true PTY. Full-screen tools such as editors or process monitors that require a TTY, terminal resize, and some interactive programs are unsupported. Do not use it for destructive commands or sensitive production operations.
+- Terminal relay currently requires participants to connect through the same realtime gateway; multi-gateway terminal relay is not implemented.
+- Debugging and port forwarding are not available. Do not improvise them through protocol messages or remote shell scripts.
 - The pilot does not provide a browser dashboard, SSO, organization controls, or a Marketplace update channel.
 - If the extension reports that credentials cannot be renewed, rejoin using a current invitation. Preserve local work and commit it before reconnecting.
 - Keep PostgreSQL backups and test restore before the TCC deadline.
