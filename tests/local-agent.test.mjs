@@ -228,6 +228,7 @@ test("local capability broker propagates participant revocation and emergency st
     assert.equal(await broker.revokeParticipant("editor-1"), 1);
     assert.equal(agent.ready, true);
     assert.equal(broker.stopped, false);
+    await agent.ping();
     await assert.rejects(broker.authorize({
       grantId: first.id, participantId: "editor-1", capability: "terminal.session",
       resourceId: "terminal-1", action: "input"
