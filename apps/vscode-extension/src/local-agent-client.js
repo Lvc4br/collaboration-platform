@@ -124,7 +124,8 @@ export class LocalAgentClient extends EventEmitter {
   }
 
   #request(type, payload, expectedType) {
-    if (!this.#child?.connected) return Promise.reject(new Error("Local agent is not connected."));
+    const child = this.#child;
+    if (!child?.connected) return Promise.reject(new Error("Local agent is not connected."));
     const envelope = {
       protocolVersion: IPC_VERSION,
       sequence: ++this.#nextSequence,
@@ -142,7 +143,7 @@ export class LocalAgentClient extends EventEmitter {
         this.#fail(new Error("Local agent did not respond within the timeout."));
       }, this.#timeoutMs);
       this.#pending.set(envelope.requestId, { resolve, reject, expectedType, timer });
-      this.#child.send(envelope, (error) => {
+      child.send(envelope, (error) => {
         if (!error) return;
         const pending = this.#pending.get(envelope.requestId);
         if (!pending) return;
@@ -207,14 +208,15 @@ export class LocalAgentClient extends EventEmitter {
   }
 
   async shutdown() {
-    if (!this.#child) return;
+    const child = this.#child;
+    if (!child) return;
     this.#closing = true;
     try {
       await this.#request("agent.shutdown", {}, "agent.ack");
     } finally {
-      this.#child.disconnect?.();
-      this.#child.kill();
-      this.#child = null;
+      child.disconnect?.();
+      child.kill();
+      if (this.#child === child) this.#child = null;
       this.#sessionId = null;
       this.#hostParticipantId = null;
       this.#handshakeComplete = false;
