@@ -202,7 +202,7 @@ function startTerminal(payload, requestId) {
   if (!grant || grant.sessionId !== activeSessionId ||
       grant.hostParticipantId !== trustedHostParticipantId ||
       grant.capability !== "terminal.session" ||
-      !grant.actions.includes("input") || !grant.actions.includes("readOutput") ||
+      !grant.actions.includes("start") || !grant.actions.includes("input") || !grant.actions.includes("readOutput") ||
       Date.parse(grant.expiresAt) <= Date.now()) {
     return error(requestId, "GRANT_DENIED", "An active terminal grant is required to start a shared shell.");
   }
