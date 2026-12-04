@@ -55,7 +55,7 @@ The repository is a modular monorepo:
 - `packages/permissions` — scoped local capability-grant domain.
 - `docs/architecture`, `docs/security`, `docs/decisions`, and `docs/roadmap` — design and project status.
 
-See [the architecture overview](docs/architecture/README.md), [the roadmap](docs/roadmap/README.md), and [the security policy](SECURITY.md).
+See [the architecture overview](docs/architecture/overview.md), [the roadmap](docs/roadmap/README.md), and [the security policy](SECURITY.md).
 
 ## Requirements
 
