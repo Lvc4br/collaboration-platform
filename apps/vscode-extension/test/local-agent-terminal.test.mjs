@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 import { LocalAgentClient } from "../src/local-agent-client.mjs";
 
 test("local agent binds shell startup to a registered grant and emits bounded output", {
-  skip: process.platform === "win32",
   timeout: 15_000
 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "collaboration-agent-"));
@@ -23,7 +22,7 @@ test("local agent binds shell startup to a registered grant and emits bounded ou
   const grantId = randomUUID();
   const resourceId = createHash("sha256").update(canonicalWorkspace).digest("hex");
   const client = new LocalAgentClient({
-    agentPath: fileURLToPath(new URL("../agent/agent.js", import.meta.url))
+    agentPath: fileURLToPath(new URL("../agent/agent.mjs", import.meta.url))
   });
   let output = "";
   const onOutput = (event) => {
@@ -48,7 +47,14 @@ test("local agent binds shell startup to a registered grant and emits bounded ou
     await client.startTerminal({ terminalId: "terminal-allowed", grantId, cwd: workspace });
     await client.sendTerminalInput({
       terminalId: "terminal-allowed", grantId, participantId: granteeParticipantId,
-      dataBase64: Buffer.from("printf 'COLLABORATION_AGENT_OK\\n'; exit\n").toString("base64")
+    const lineEnding = process.platform === "win32" ? String.fromCharCode(13, 10) : String.fromCharCode(10);
+    const command = process.platform === "win32"
+      ? "echo COLLABORATION_AGENT_OK" + lineEnding + "exit" + lineEnding
+      : "printf 'COLLABORATION_AGENT_OK\\n'; exit" + lineEnding;
+    await client.sendTerminalInput({
+      terminalId: "terminal-allowed", grantId, participantId: granteeParticipantId,
+      dataBase64: Buffer.from(command).toString("base64")
+    });
     });
 
     const deadline = Date.now() + 5_000;
@@ -64,7 +70,6 @@ test("local agent binds shell startup to a registered grant and emits bounded ou
 });
 
 test("local agent terminates a shared shell when its grant expires", {
-  skip: process.platform === "win32",
   timeout: 10_000
 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "collaboration-agent-expiry-"));
