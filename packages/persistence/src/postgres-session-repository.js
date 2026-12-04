@@ -64,8 +64,8 @@ export class PostgresSessionRepository {
         [accessTokenHash, session.id, owner.id]
       );
       await client.query(
-        "INSERT INTO session_invites (session_id, token_hash, expires_at) VALUES ($1, $2, $3)",
-        [session.id, inviteTokenHash, inviteExpiresAt]
+        "INSERT INTO session_invites (session_id, token_hash, expires_at) VALUES ($1, $2, COALESCE($3::timestamptz, NOW() + INTERVAL '24 hours'))",
+        [session.id, inviteTokenHash, inviteExpiresAt ?? null]
       );
     });
   }
