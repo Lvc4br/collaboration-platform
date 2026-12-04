@@ -49,7 +49,7 @@ Before an agent is implemented, the current authority must be wired to a trusted
 5. Any persisted or cross-process grant representation must be integrity-protected and bound to the host and session. A random UUID or a JSON shape alone is not an authenticity mechanism.
 6. Revocation, session end, participant departure, role downgrade, and emergency stop must invalidate the registry entry and terminate or cancel associated operations.
 
-The current authority's registry is in-memory and scoped to the extension host. The exact IPC authentication and integrity mechanism must be selected per supported operating system and threat model before a separate agent is implemented. Do not invent a shared secret embedded in the extension or trust environment variables supplied by a remote peer.
+The current authority's registry is in-memory and scoped to the extension host. The proposed inherited child-process IPC boundary, strict message protocol, and terminal execution gates are specified in [Local agent IPC and execution boundary](./local-agent-ipc-adr.md). The proposal still requires implementation and security review before a separate agent is enabled. Do not invent a shared secret embedded in the extension or trust environment variables supplied by a remote peer.
 
 ## Audit policy
 
