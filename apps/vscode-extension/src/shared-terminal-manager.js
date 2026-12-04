@@ -417,9 +417,15 @@ class SharedTerminalManager {
       terminal.terminal?.dispose();
     }
     this.remoteTerminals.clear();
-    if (this.broker) await this.broker.revokeSession("session-ended").catch(() => {});
-    if (this.agent) await this.agent.shutdown().catch(() => this.agent.forceTerminate());
+    for (const active of this.activeHostTerminals.values()) {
+      this.#disposeHostTerminal(active.hostTerminalState);
+    }
     this.activeHostTerminals.clear();
+    if (this.broker) {
+      await this.broker.emergencyStop().catch(() => {});
+      await this.broker.revokeSession("session-ended").catch(() => {});
+    }
+    if (this.agent) await this.agent.shutdown().catch(() => this.agent.forceTerminate());
     this.broker = null;
     this.authority = null;
     this.agent = null;
