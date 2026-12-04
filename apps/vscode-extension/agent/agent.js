@@ -79,7 +79,9 @@ function handle(message) {
   const { requestId, type, payload } = message;
 
   if (!ready) {
-    if (type !== "agent.hello" || Object.keys(payload).length !== 1 || !UUID.test(payload.nonce ?? "")) {
+    if (type !== "agent.hello" || Object.keys(payload).length !== 3 ||
+        !UUID.test(payload.nonce ?? "") || !safeId(payload.sessionId) ||
+        !safeId(payload.hostParticipantId)) {
       error(requestId, "HANDSHAKE_REQUIRED", "Agent handshake is required.");
       process.disconnect?.();
       return;
