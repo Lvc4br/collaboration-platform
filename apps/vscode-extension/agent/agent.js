@@ -1,8 +1,15 @@
 import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { statSync } from "node:fs";
+import path from "node:path";
 
 const IPC_VERSION = 1;
 const MAX_IPC_MESSAGE_BYTES = 64 * 1024;
 const MAX_GRANT_TTL_MS = 60 * 60 * 1000;
+const MAX_TERMINAL_INPUT_BYTES = 4 * 1024;
+const MAX_TERMINAL_OUTPUT_CHUNK_BYTES = 16 * 1024;
+const MAX_TERMINALS = 4;
+const MAX_QUEUED_OUTPUT_BYTES = 256 * 1024;
 const CAPABILITY_ACTIONS = Object.freeze({
   "workspace.file": ["read", "write"],
   "terminal.session": ["start", "input", "resize", "readOutput", "terminate"],
@@ -20,6 +27,10 @@ let emergencyStopped = false;
 let activeSessionId = null;
 let trustedHostParticipantId = null;
 const grants = new Map();
+const terminals = new Map();
+let queuedOutputBytes = 0;
+let shutdownRequested = false;
+let shutdownTimer = null;
 
 function send(requestId, type, payload) {
   if (typeof process.send !== "function" || !process.connected) return;
@@ -63,6 +74,225 @@ function validateGrant(payload) {
       payload.actions.some((action) => !CAPABILITY_ACTIONS[payload.capability].includes(action))) return false;
   const expiry = Date.parse(payload.expiresAt);
   return Number.isFinite(expiry) && expiry > Date.now() && expiry - Date.now() <= MAX_GRANT_TTL_MS;
+}
+
+
+function sendEvent(eventType, payload) {
+  if (typeof process.send !== "function" || !process.connected) return false;
+  const envelope = {
+    protocolVersion: IPC_VERSION,
+    sequence: ++outgoingSequence,
+    requestId: randomUUID(),
+    type: "agent.event",
+    payload: { eventType, ...payload }
+  };
+  const serialized = JSON.stringify(envelope);
+  const bytes = Buffer.byteLength(serialized, "utf8");
+  if (bytes > MAX_IPC_MESSAGE_BYTES || queuedOutputBytes + bytes > MAX_QUEUED_OUTPUT_BYTES) {
+    return false;
+  }
+  queuedOutputBytes += bytes;
+  const accepted = process.send(envelope, (sendError) => {
+    queuedOutputBytes = Math.max(0, queuedOutputBytes - bytes);
+    if (sendError) {
+      for (const terminal of terminals.values()) terminateTerminal(terminal);
+    }
+  });
+  if (!accepted) return false;
+  return true;
+}
+
+function safeShellEnvironment() {
+  const allowed = ["PATH", "HOME", "USERPROFILE", "TMP", "TEMP", "SystemRoot", "WINDIR"];
+  return Object.fromEntries(allowed.filter((key) => typeof process.env[key] === "string")
+    .map((key) => [key, process.env[key]]));
+}
+
+function maybeFinishShutdown() {
+  if (!shutdownRequested || terminals.size > 0) return;
+  if (shutdownTimer) clearTimeout(shutdownTimer);
+  process.exit(0);
+}
+
+function requestShutdown() {
+  if (shutdownRequested) return;
+  shutdownRequested = true;
+  terminateAllTerminals();
+  shutdownTimer = setTimeout(() => {
+    for (const terminal of terminals.values()) terminal.child.kill();
+    process.exit(1);
+  }, 3_000);
+  shutdownTimer.unref?.();
+  maybeFinishShutdown();
+}
+
+function terminateTerminal(terminal) {
+  if (!terminal || terminal.terminating || terminal.child.exitCode !== null) return;
+  terminal.terminating = true;
+  const pid = terminal.child.pid;
+  if (!pid) {
+    terminal.child.kill();
+    return;
+  }
+  if (process.platform === "win32") {
+    const killer = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
+      windowsHide: true,
+      stdio: "ignore"
+    });
+    killer.on("error", () => terminal.child.kill());
+    killer.on("exit", (code) => {
+      if (code !== 0) terminal.child.kill();
+    });
+    return;
+  }
+  try {
+    process.kill(-pid, "SIGTERM");
+  } catch {
+    terminal.child.kill("SIGTERM");
+  }
+  const forceTimer = setTimeout(() => {
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      terminal.child.kill("SIGKILL");
+    }
+  }, 1_500);
+  forceTimer.unref?.();
+}
+
+function terminateAllTerminals() {
+  for (const terminal of terminals.values()) terminateTerminal(terminal);
+}
+
+function isValidBase64(value, maxBytes) {
+  if (typeof value !== "string" || value.length === 0 || value.length > Math.ceil(maxBytes / 3) * 4 + 4) {
+    return false;
+  }
+  const bytes = Buffer.from(value, "base64");
+  return bytes.length <= maxBytes && bytes.toString("base64") === value;
+}
+
+function emitTerminalOutput(terminal, chunk) {
+  for (let offset = 0; offset < chunk.length; offset += MAX_TERMINAL_OUTPUT_CHUNK_BYTES) {
+    const part = chunk.subarray(offset, offset + MAX_TERMINAL_OUTPUT_CHUNK_BYTES);
+    const sent = sendEvent("terminal.output", {
+      terminalId: terminal.terminalId,
+      grantId: terminal.grantId,
+      recipientParticipantId: terminal.granteeParticipantId,
+      sequence: terminal.sequence++,
+      dataBase64: part.toString("base64")
+    });
+    if (!sent) {
+      terminateTerminal(terminal);
+      return;
+    }
+  }
+}
+
+function startTerminal(payload, requestId) {
+  const allowedKeys = ["terminalId", "grantId", "hostParticipantId", "cwd"];
+  if (Object.keys(payload).some((key) => !allowedKeys.includes(key)) ||
+      !safeId(payload.terminalId) || !UUID.test(payload.grantId ?? "") ||
+      payload.hostParticipantId !== trustedHostParticipantId ||
+      typeof payload.cwd !== "string" || payload.cwd.length > 2048 ||
+      !path.isAbsolute(payload.cwd)) {
+    return error(requestId, "TERMINAL_START_INVALID", "Terminal start request is invalid.");
+  }
+  const grant = grants.get(payload.grantId);
+  if (!grant || grant.sessionId !== activeSessionId ||
+      grant.hostParticipantId !== trustedHostParticipantId ||
+      grant.capability !== "terminal.session" ||
+      !grant.actions.includes("input") || !grant.actions.includes("readOutput") ||
+      Date.parse(grant.expiresAt) <= Date.now()) {
+    return error(requestId, "GRANT_DENIED", "An active terminal grant is required to start a shared shell.");
+  }
+  if (terminals.size >= MAX_TERMINALS || terminals.has(payload.terminalId) ||
+      [...terminals.values()].some((terminal) => terminal.grantId === payload.grantId)) {
+    return error(requestId, "TERMINAL_LIMIT", "A terminal already exists for this grant or the local limit was reached.");
+  }
+  try {
+    if (!statSync(payload.cwd).isDirectory()) {
+      return error(requestId, "TERMINAL_CWD_INVALID", "The approved working directory is not a directory.");
+    }
+  } catch {
+    return error(requestId, "TERMINAL_CWD_INVALID", "The approved working directory is unavailable.");
+  }
+
+  const shell = process.platform === "win32" ? (process.env.ComSpec || "cmd.exe") : (process.env.SHELL || "/bin/sh");
+  const args = process.platform === "win32" ? ["/Q"] : ["-i"];
+  let child;
+  try {
+    child = spawn(shell, args, {
+      cwd: payload.cwd,
+      env: safeShellEnvironment(),
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+      detached: process.platform !== "win32"
+    });
+  } catch {
+    return error(requestId, "TERMINAL_SPAWN_FAILED", "The local shell could not be started.");
+  }
+
+  const terminal = {
+    terminalId: payload.terminalId,
+    grantId: payload.grantId,
+    granteeParticipantId: grant.granteeParticipantId,
+    child,
+    sequence: 0,
+    terminating: false
+  };
+  terminals.set(terminal.terminalId, terminal);
+  child.stdout.on("data", (chunk) => emitTerminalOutput(terminal, chunk));
+  child.stderr.on("data", (chunk) => emitTerminalOutput(terminal, chunk));
+  child.on("error", () => {
+    sendEvent("terminal.error", {
+      terminalId: terminal.terminalId,
+      grantId: terminal.grantId,
+      recipientParticipantId: terminal.granteeParticipantId,
+      reasonCode: "shell-error"
+    });
+  });
+  child.on("exit", (exitCode, signal) => {
+    terminals.delete(terminal.terminalId);
+    if (process.connected) {
+      sendEvent("terminal.exit", {
+        terminalId: terminal.terminalId,
+        grantId: terminal.grantId,
+        recipientParticipantId: terminal.granteeParticipantId,
+        ...(exitCode === null ? {} : { exitCode }),
+        ...(signal ? { signal } : {})
+      });
+    }
+    maybeFinishShutdown();
+  });
+  send(requestId, "agent.ack", {
+    acknowledgedType: "terminal.start",
+    terminalId: terminal.terminalId,
+    shellKind: process.platform === "win32" ? "cmd" : "posix-shell",
+    pty: false
+  });
+}
+
+function writeTerminalInput(payload, requestId) {
+  if (Object.keys(payload).some((key) => !["terminalId", "grantId", "participantId", "dataBase64"].includes(key)) ||
+      !safeId(payload.terminalId) || !UUID.test(payload.grantId ?? "") ||
+      !safeId(payload.participantId) || !isValidBase64(payload.dataBase64, MAX_TERMINAL_INPUT_BYTES)) {
+    return error(requestId, "TERMINAL_INPUT_INVALID", "Terminal input request is invalid.");
+  }
+  const grant = grants.get(payload.grantId);
+  const terminal = terminals.get(payload.terminalId);
+  if (!grant || !terminal || terminal.grantId !== payload.grantId ||
+      grant.granteeParticipantId !== payload.participantId ||
+      terminal.granteeParticipantId !== payload.participantId ||
+      grant.capability !== "terminal.session" || !grant.actions.includes("input") ||
+      Date.parse(grant.expiresAt) <= Date.now() || emergencyStopped) {
+    return error(requestId, "GRANT_DENIED", "Terminal input is outside the active local grant.");
+  }
+  const bytes = Buffer.from(payload.dataBase64, "base64");
+  if (!terminal.child.stdin.write(bytes)) {
+    return error(requestId, "TERMINAL_BACKPRESSURE", "The local shell input buffer is full.");
+  }
+  send(requestId, "agent.ack", { acknowledgedType: "terminal.input", terminalId: terminal.terminalId });
 }
 
 function handle(message) {
@@ -139,6 +369,9 @@ function handle(message) {
         payload.hostParticipantId !== trustedHostParticipantId) {
       return error(requestId, "HOST_APPROVAL_REQUIRED", "Only the registered local host can revoke this grant.");
     }
+    for (const terminal of terminals.values()) {
+      if (terminal.grantId === payload.grantId) terminateTerminal(terminal);
+    }
     grants.delete(payload.grantId);
     return send(requestId, "agent.ack", { acknowledgedType: type, grantId: payload.grantId });
   }
@@ -153,6 +386,7 @@ function handle(message) {
         return error(requestId, "HOST_APPROVAL_REQUIRED", "Host identity does not match registered grants.");
       }
     }
+    terminateAllTerminals();
     grants.clear();
     emergencyStopped = true;
     return send(requestId, "agent.ack", { acknowledgedType: type, stopped: true });
@@ -167,8 +401,37 @@ function handle(message) {
     return send(requestId, "agent.ack", { acknowledgedType: type, stopped: false });
   }
 
+  if (type === "terminal.start") {
+    if (emergencyStopped) return error(requestId, "EMERGENCY_STOP", "Local agent is emergency-stopped.");
+    return startTerminal(payload, requestId);
+  }
+
+  if (type === "terminal.input") {
+    if (emergencyStopped) return error(requestId, "EMERGENCY_STOP", "Local agent is emergency-stopped.");
+    return writeTerminalInput(payload, requestId);
+  }
+
+  if (type === "terminal.resize") {
+    return error(requestId, "TERMINAL_PTY_UNAVAILABLE", "This agent currently provides a pipe-based shell, not a resize-capable PTY.");
+  }
+
+  if (type === "terminal.close") {
+    if (Object.keys(payload).some((key) => !["terminalId", "grantId", "hostParticipantId"].includes(key)) ||
+        !safeId(payload.terminalId) || !UUID.test(payload.grantId ?? "") ||
+        payload.hostParticipantId !== trustedHostParticipantId) {
+      return error(requestId, "TERMINAL_CLOSE_INVALID", "Terminal close request is invalid.");
+    }
+    const terminal = terminals.get(payload.terminalId);
+    if (!terminal || terminal.grantId !== payload.grantId) {
+      return error(requestId, "TERMINAL_NOT_FOUND", "The local terminal does not exist.");
+    }
+    terminateTerminal(terminal);
+    return send(requestId, "agent.ack", { acknowledgedType: type, terminalId: terminal.terminalId });
+  }
+
   if (type === "agent.shutdown") {
     if (Object.keys(payload).length !== 0) return error(requestId, "INVALID_PAYLOAD", "Shutdown payload must be empty.");
+    terminateAllTerminals();
     grants.clear();
     emergencyStopped = true;
     send(requestId, "agent.ack", { acknowledgedType: type, stopped: true });
@@ -183,5 +446,13 @@ process.on("message", handle);
 process.channel?.ref();
 process.on("disconnect", () => {
   grants.clear();
-  process.exit(0);
+  requestShutdown();
+});
+process.on("SIGTERM", () => {
+  grants.clear();
+  requestShutdown();
+});
+process.on("SIGINT", () => {
+  grants.clear();
+  requestShutdown();
 });
