@@ -437,6 +437,11 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       await once(ownerSocket, "open");
       assert.equal((await ownerSnapshotPromise).type, "session.snapshot");
 
+      const ownerJoinPromise = new Promise((resolve, reject) => {
+        ownerSocket.once("message", (data) => resolve(JSON.parse(data.toString())));
+        ownerSocket.once("error", reject);
+      });
+
       const guestResponse = await fetch(`${gatewayOne.baseUrl}/v1/sessions/${host.sessionId}/join`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -471,6 +476,12 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
         }
       );
       assert.equal(crossGatewayJoin.status, 201);
+      const rotatedGuest = await crossGatewayJoin.json();
+      const rotatedGuestLeave = await fetch(
+        `${gatewayTwo.baseUrl}/v1/sessions/${host.sessionId}/participants/me`,
+        { method: "DELETE", headers: { authorization: `Bearer ${rotatedGuest.accessToken}` } }
+      );
+      assert.equal(rotatedGuestLeave.status, 200);
 
       const revokeInvitationResponse = await fetch(
         `${gatewayOne.baseUrl}/v1/sessions/${host.sessionId}/invitation`,
@@ -488,10 +499,6 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       );
       assert.equal(revokedCrossGatewayJoin.status, 404);
 
-      const ownerJoinPromise = new Promise((resolve, reject) => {
-        ownerSocket.once("message", (data) => resolve(JSON.parse(data.toString())));
-        ownerSocket.once("error", reject);
-      });
       guestSocket = new WebSocket(gatewayTwo.wsUrl, {
         headers: { authorization: `Bearer ${guest.accessToken}` }
       });
