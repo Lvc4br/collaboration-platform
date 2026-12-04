@@ -14,6 +14,7 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] In-memory and PostgreSQL repositories and migrations.
 - [x] PostgreSQL runtime bootstrap and real-database integration tests on the feature line.
 - [ ] Account identity, hardened auth, audit persistence, and organization management.
+- [ ] Automatic expiry and rotation for session access tokens (current tokens are revoked on leave/session close but do not expire by time).
 - [x] Active socket invalidation on credential revocation and participant role refresh.
 
 ## M2 — Realtime presence and transport
@@ -34,7 +35,6 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] Concurrent PostgreSQL admission/rate-limit contention tests and real two-gateway rate-limit enforcement coverage.
 - [ ] Broader abuse, sustained-load, and distributed failure testing.
 
-
 ## M3 — Collaborative document editing
 - [x] Adopt Yjs for shared text documents.
 - [x] Document update authorization and schema/size validation.
@@ -47,7 +47,6 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] Cross-gateway cursor/selection awareness leases, fan-out, removal, and recovery from listener interruption.
 - [x] Real PostgreSQL two-gateway integration coverage for document updates and awareness.
 - [ ] Broader concurrency, fuzzing, and long-running session tests.
-
 
 ## M4 — VS Code product experience
 - [x] Activity Bar, Sessions and Participants views.
@@ -64,6 +63,7 @@ This roadmap distinguishes delivered work on the current feature line from plann
 
 ## M5 — Secure local capabilities
 - [x] Scoped capability-grant domain with local-host consent, editor-only grants, expiry, resource/action checks, revocation, and structured audit events.
+- [ ] Trusted local consent authority, host-owned grant registry, and authenticated local IPC.
 - [ ] Local agent and explicit capability grants wired to OS-level operations.
 - [ ] Private/shared terminal with command consent and audit.
 - [ ] Debugging and port forwarding with consent and audit.
@@ -73,7 +73,6 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] Single-host Docker Compose self-hosting baseline with PostgreSQL, mounted secrets, loopback binding, and container hardening.
 - [x] PostgreSQL backup/restore, safe backup retention, Caddy TLS/reverse-proxy baseline, and self-hosted restart/persistence CI verification.
 - [ ] Broader production operations, monitoring, disaster-recovery drills, and multi-region deployment.
-
 - [ ] P2P and authenticated relay fallback.
 - [ ] Public SDK, plugin API, and additional editor adapters.
 - [ ] Organizations, SSO, retention, audit export, and operational hardening.
