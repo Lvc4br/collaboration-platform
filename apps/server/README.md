@@ -46,7 +46,8 @@ Important configuration:
 - COLLABORATION_MAX_PENDING_UPGRADES (1–1000; default 64)
 - COLLABORATION_PRESENCE_LEASE_MS (10,000–600,000; default 90,000)
 - COLLABORATION_INVITATION_LIFETIME_MS (300,000–604,800,000; default 86,400,000 / 24 hours)
-- COLLABORATION_ACCESS_TOKEN_LIFETIME_MS (60,000–3,600,000; default 600,000 / 10 minutes)
+- COLLABORATION_CREDENTIAL_REFRESH_ENABLED (true/false; default false). Keep false until every VS Code client supports refresh; when false, access tokens use the configured absolute refresh lifetime as a compatibility window.
+- COLLABORATION_ACCESS_TOKEN_LIFETIME_MS (60,000–3,600,000; default 600,000 / 10 minutes; enforced when credential refresh is enabled)
 - COLLABORATION_REFRESH_IDLE_LIFETIME_MS (86,400,000–2,592,000,000; default 2,592,000,000 / 30 days)
 - COLLABORATION_REFRESH_ABSOLUTE_LIFETIME_MS (at least the inactivity lifetime, up to 7,776,000,000 / 90 days; default 7,776,000,000)
 - COLLABORATION_MAX_CONNECTIONS_PER_SESSION (1–1,000; default 32; cluster-wide in PostgreSQL mode)
@@ -60,6 +61,6 @@ Do not commit database credentials. Use a secret manager or deployment environme
 - The cluster-wide limits use PostgreSQL advisory locks and active connection leases; they do not provide a multi-region global consensus system.
 - Participant role changes are fanned out to connected gateways through the PostgreSQL presence notification stream; authorization is still revalidated on every realtime operation.
 - Invitation credentials are finite-lived and owner-rotatable/revocable on this feature line; existing invitations are backfilled with their original creation time plus 24 hours, so invitations older than that expire at migration time.
-- Access credentials use a 10-minute default access-token lifetime and a rotating refresh-token family (30-day inactivity, 90-day absolute lifetime). Migration 010 invalidates legacy access tokens immediately; participants must rejoin with a valid invitation after deployment.
+- Access credentials use a rotating refresh-token family (30-day inactivity, 90-day absolute lifetime). Short access-token expiry (10-minute default) is opt-in through COLLABORATION_CREDENTIAL_REFRESH_ENABLED and must not be enabled until the compatible VS Code client is deployed. Migration 010 invalidates legacy access tokens immediately; participants must rejoin with a valid invitation after deployment.
 - Workspace file writes, path authorization, terminal, debugger, and remote execution are not implemented.
 - This remains pre-alpha software; do not expose an unreviewed deployment publicly.
