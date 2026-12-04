@@ -170,7 +170,7 @@ test("owner approval starts a workspace-scoped shell and relays output to the ed
     while (!hostRendered.includes("HOST_INPUT_OK") && Date.now() < hostDeadline) {
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
-    assert.match(hostRendered, /HOST_INPUT_OK/);
+    assert.match(hostRendered, /HOST_INPUT_OK/, outputLines.join("\\n"));
 
     await manager.handleMessage({
       type: "terminal.input",
