@@ -4,6 +4,7 @@ export class LocalCapabilityBroker extends EventEmitter {
   #authority;
   #agent;
   #hostParticipantId;
+  #knownGrants = new Map();
   #stopped = false;
   #stoppedReason = null;
 
@@ -82,6 +83,7 @@ export class LocalCapabilityBroker extends EventEmitter {
         reasonCode: "host-revoked"
       });
     } catch {}
+    this.#knownGrants.clear();
     this.#agent.forceTerminate?.();
   }
 
@@ -90,6 +92,7 @@ export class LocalCapabilityBroker extends EventEmitter {
     const grant = await this.#authority.requestGrant(request);
     try {
       await this.#agent.registerGrant(grant);
+      this.#knownGrants.set(grant.id, grant);
     } catch (error) {
       try {
         this.#authority.revoke({
@@ -126,7 +129,7 @@ export class LocalCapabilityBroker extends EventEmitter {
   }
 
   async revokeGrant(grantId) {
-    const grant = this.#authority.getActiveGrants().find((item) => item.id === grantId);
+    const grant = this.#knownGrants.get(grantId);
     if (!grant) return false;
     this.#authority.revoke({
       grantId,
@@ -135,6 +138,7 @@ export class LocalCapabilityBroker extends EventEmitter {
     });
     try {
       await this.#agent.revokeGrant(grantId);
+      this.#knownGrants.delete(grantId);
     } catch (error) {
       this.#forceStop();
       throw error;
@@ -143,7 +147,7 @@ export class LocalCapabilityBroker extends EventEmitter {
   }
 
   async revokeParticipant(participantId, reasonCode = "participant-left") {
-    const affected = this.#authority.getActiveGrants()
+    const affected = [...this.#knownGrants.values()]
       .filter((grant) => grant.granteeParticipantId === participantId);
     const count = this.#authority.revokeParticipant({
       participantId,
@@ -151,7 +155,10 @@ export class LocalCapabilityBroker extends EventEmitter {
       reasonCode
     });
     try {
-      for (const grant of affected) await this.#agent.revokeGrant(grant.id);
+      for (const grant of affected) {
+        await this.#agent.revokeGrant(grant.id);
+        this.#knownGrants.delete(grant.id);
+      }
     } catch (error) {
       this.#forceStop();
       throw error;
@@ -160,13 +167,16 @@ export class LocalCapabilityBroker extends EventEmitter {
   }
 
   async revokeSession(reasonCode = "session-ended") {
-    const affected = this.#authority.getActiveGrants();
+    const affected = [...this.#knownGrants.values()];
     const count = this.#authority.revokeSession({
       actorParticipantId: this.#hostParticipantId,
       reasonCode
     });
     try {
-      for (const grant of affected) await this.#agent.revokeGrant(grant.id);
+      for (const grant of affected) {
+        await this.#agent.revokeGrant(grant.id);
+        this.#knownGrants.delete(grant.id);
+      }
     } catch (error) {
       this.#forceStop();
       throw error;
