@@ -158,7 +158,13 @@ class SharedTerminalManager {
 
   async #handleRequest(event) {
     const requestId = event.payload?.requestId;
-    if (!requestId || this.pendingRequests.has(requestId) || this.pendingRequests.size >= 2) return;
+    if (!requestId) return;
+    if (this.pendingRequests.has(requestId) || this.pendingRequests.size >= 2) {
+      this.realtime.sendMessage("terminal.deny", {
+        requestId, recipientParticipantId: event.senderId, reasonCode: "not-available"
+      });
+      return;
+    }
     this.pendingRequests.add(requestId);
     if (!this.broker || !this.agent?.ready || event.payload?.requestedActions?.includes("input") !== true) {
       this.realtime.sendMessage("terminal.deny", {
