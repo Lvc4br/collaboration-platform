@@ -25,6 +25,9 @@ export class LocalCapabilityBroker {
     this.#agent.on?.("agentError", () => {
       this.#forceStop();
     });
+    this.#agent.on?.("exit", () => {
+      this.#forceStop();
+    });
   }
 
   #assertAvailable() {
