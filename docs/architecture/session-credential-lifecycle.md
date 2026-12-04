@@ -32,6 +32,8 @@ Each participant has one revocable credential family:
 
 The durations above are policy defaults to validate during implementation and threat review; centralize them, constrain configuration to safe bounds, and cover them with tests. Account-backed identity may later require a different policy.
 
+Invitation tokens are a separate credential class. The current invitation token is reusable for the lifetime of an active session and has no automatic expiry or dedicated owner-controlled rotation/revocation endpoint. It must never be accepted by the refresh endpoint. Design and implement invitation expiry, owner rotation/revocation, and join-abuse controls as a separate workstream; do not imply that access-token expiry secures invitations.
+
 ## Persistence and transaction requirements
 
 - Add a migration for credential families and refresh-token hashes; never store raw token material.
@@ -98,7 +100,7 @@ A losing concurrent request must not accidentally revoke a newly issued family u
 
 - Confirm exact access, inactivity, and absolute lifetime defaults through threat review and UX testing.
 - Select an idempotent refresh strategy that handles legitimate concurrent extension requests without weakening replay detection.
-- Decide whether invitation tokens receive a separate expiry and rotation policy.
+- Implement a separate invitation-token lifecycle: expiry, owner-controlled rotation/revocation, and join-abuse controls.
 - Define recovery UX when a refresh family is revoked or expires.
 - Define legacy-session migration behavior and minimum compatible extension/server versions.
 
