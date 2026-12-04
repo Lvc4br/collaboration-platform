@@ -17,5 +17,6 @@
   "displayNameDescription": "Display name shown to other session participants.",
   "copyInvitationCommand": "Collaboration: Copy New Invitation",
   "revokeInvitationCommand": "Collaboration: Revoke Invitation",
-  "requestSharedTerminalCommand": "Request Shared Terminal"
+  "requestSharedTerminalCommand": "Request Shared Terminal",
+  "emergencyStopSharedTerminalCommand": "Emergency Stop Shared Terminals"
 }
