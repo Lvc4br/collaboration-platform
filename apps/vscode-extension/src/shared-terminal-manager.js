@@ -95,12 +95,15 @@ class SharedTerminalManager {
         if (hostTerminal && !hostTerminal.closed) {
           hostTerminal.writeEmitter.fire(Buffer.from(event.dataBase64, "base64").toString("utf8"));
         }
-        this.realtime.sendMessage("terminal.output", {
+        const delivered = this.realtime.sendMessage("terminal.output", {
           terminalId: event.terminalId,
           recipientParticipantId: event.recipientParticipantId,
           sequence: event.sequence,
           dataBase64: event.dataBase64
         });
+        if (!delivered) {
+          void this.#closeHostTerminal(event.terminalId, "revoked");
+        }
       });
       this.broker.on("terminalExit", (event) => {
         const active = this.activeHostTerminals.get(event.terminalId);
