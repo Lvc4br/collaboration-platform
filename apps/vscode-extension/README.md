@@ -15,6 +15,8 @@ The first VS Code extension for the Collaboration Platform.
 - Manual refresh of participant permissions from the authoritative session API.
 - Connection status: connecting, connected, reconnecting, offline.
 - Live Sessions summary with participant and role counts, focus/activity counts, and aggregate connection count.
+- Screen-reader labels and tooltips for session and participant tree items.
+- Brazilian Portuguese localization for extension views, commands, settings, and live session/participant labels; English remains the fallback.
 - Bounded exponential reconnect.
 - Bounded chunked document-transfer receiver with SHA-256 verification and timeout cleanup.
 - Large sync transfer metadata is preserved and transfer completion is verified before Yjs application.
