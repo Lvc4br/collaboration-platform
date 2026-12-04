@@ -32,7 +32,7 @@ test("runtime session and participant labels have Brazilian Portuguese translati
 
 
 test("every runtime localization key used by the extension has a pt-BR translation", () => {
-  const keys = [...extensionSource.matchAll(/vscode\\.l10n\\.t\\("([^"]+)"/g)].map((match) => match[1]);
+  const keys = [...extensionSource.matchAll(/vscode\.l10n\.t\("([^"]+)"/g)].map((match) => match[1]);
   assert.ok(keys.length >= 30, "Expected broad runtime localization coverage");
   for (const key of keys) {
     assert.equal(typeof runtimePortuguese[key], "string", `Missing runtime translation: ${key}`);
