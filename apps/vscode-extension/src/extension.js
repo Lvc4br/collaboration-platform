@@ -719,7 +719,6 @@ function activate(context) {
       onTransferError: (error) => output.appendLine("Realtime document error: " + error.message),
       onTerminalMessage: (event) => terminalManager?.handleMessage(event)
     });
-    terminalManager = new SharedTerminalManager({ vscode, session, realtime, output });
     if (consent.enabled) enableDocumentSync(session);
     realtime.start();
   }
