@@ -40,7 +40,7 @@
 - Browser dashboard, public SDK, additional editor clients, P2P transport, and authenticated relay.
 - Production operations, monitoring, disaster-recovery exercises, multi-region guarantees, and Marketplace publication.
 
-The shared-terminal pilot can execute commands on the host only after an explicit local approval prompt, for the approved workspace directory and grant lifetime. It is pipe-based: full-screen interactive programs and TTY-dependent tools are unsupported; avoid detached/background processes because process-tree cleanup is platform-dependent. Cross-gateway terminal relay is not implemented. Arbitrary filesystem access is not provided. Do not expose an unreviewed deployment to untrusted networks.
+The shared-terminal pilot can execute commands on the host only after an explicit local approval prompt, starting in the selected workspace directory and bounded by the grant lifetime. The workspace is not a filesystem sandbox: commands run with the host user's normal OS permissions and may access other files. It is pipe-based: full-screen interactive programs and TTY-dependent tools are unsupported; avoid detached/background processes because process-tree cleanup is platform-dependent. Cross-gateway terminal relay is not implemented. Arbitrary filesystem access is not provided. Do not expose an unreviewed deployment to untrusted networks.
 
 ## Architecture
 
