@@ -5,8 +5,10 @@ The first VS Code extension for the Collaboration Platform.
 ## Available now
 
 - Activity Bar container with Sessions and Participants views.
-- Create a session and copy the invitation payload.
-- Join a session from an invitation.
+- Create a session and copy the invitation payload (default expiry: 24 hours; server-configurable from 5 minutes to 7 days).
+- Join a session from an invitation; expired or revoked invitations are rejected.
+- Owner-only invitation rotation with one-time clipboard copy; rotating invalidates the previous invitation.
+- Owner-only invitation revocation; existing participants remain connected.
 - Leave a session and revoke the local participant's API access.
 - Store access tokens in VS Code SecretStorage.
 - Authenticated WebSocket connection to the local server.
@@ -58,6 +60,8 @@ The server listens on `127.0.0.1:4317` by default.
 5. Run **Collaboration: Join Session** in the second host.
 6. In the owner's Participants view, right-click a participant and choose **Collaboration: Change Participant Role** to switch between editor and viewer.
 7. Observe the Participants view and connection status in both windows.
+8. As the owner, use **Collaboration: Copy New Invitation** to rotate the invitation and share the new one; the previous invitation stops working.
+9. Use **Collaboration: Revoke Invitation** to prevent new participants from joining without disconnecting current participants.
 
 Before any file content is shared, the extension asks for explicit workspace-sharing consent. You can enable or stop sharing later with **Collaboration: Share Workspace Files** and **Collaboration: Stop Sharing Workspace Files**. The extension synchronizes text documents opened from the active workspace using Yjs. It seeds a new shared document from the first editor's existing file when the server document is empty, applies remote edits to VS Code, sends local edits as Yjs updates, and uses chunked transfers for large payloads. On reconnect it compares local state with the server state vector and retries operations the server has not received. Workspace file text, cursor positions, and the first selection are shared. Cursor/selection messages include Yjs-relative anchors so decorations can remain attached to the referenced content through concurrent insertions; line/character coordinates remain a compatibility fallback. Only the first selection is shared. Terminals, ports, and arbitrary file-system access are not implemented.
 
