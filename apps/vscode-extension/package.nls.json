@@ -13,6 +13,6 @@
   "stopSharingWorkspaceFilesCommand": "Collaboration: Stop Sharing Workspace Files",
   "changeParticipantRoleCommand": "Collaboration: Change Participant Role",
   "configurationTitle": "Collaboration Platform",
-  "serverUrlDescription": "URL of the local Collaboration Platform server.",
+  "serverUrlDescription": "Use HTTPS for remote servers. Plain HTTP is accepted only for localhost or loopback development.",
   "displayNameDescription": "Display name shown to other session participants."
 }
