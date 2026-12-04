@@ -14,7 +14,7 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] In-memory and PostgreSQL repositories and migrations.
 - [x] PostgreSQL runtime bootstrap and real-database integration tests on the feature line.
 - [ ] Account identity, hardened account auth, audit persistence, and organization management.
-- [x] Short-lived access credentials, refresh-token families, atomic rotation, operation-ID duplicate handling, reuse detection, and leave/close revocation (PRs #80/#81). Defaults: 10-minute access, 30-day inactivity, 90-day absolute lifetime. Legacy access tokens are invalidated by migration 010 and participants must rejoin after rollout.
+- [x] Refresh-token families, atomic rotation, operation-ID duplicate handling, reuse detection, and leave/close revocation (PRs #80/#81). Defaults: 30-day inactivity and 90-day absolute lifetime. Short access-token expiry (10-minute default) is opt-in after compatible clients are deployed; migration 010 invalidates legacy access tokens and participants must rejoin after rollout.
 - [x] Invitation expiry, owner-only rotation/revocation, database-time validation, and PostgreSQL cross-gateway integration coverage (PRs #78/#79). Default lifetime is 24 hours, configurable from 5 minutes to 7 days.
 - [x] Active socket invalidation on credential revocation and participant role refresh.
 
