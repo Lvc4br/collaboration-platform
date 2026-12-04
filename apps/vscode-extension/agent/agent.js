@@ -245,8 +245,12 @@ function startTerminal(payload, requestId) {
     granteeParticipantId: grant.granteeParticipantId,
     child,
     sequence: 0,
-    terminating: false
+    terminating: false,
+    expiryTimer: null
   };
+  terminal.expiryTimer = setTimeout(() => terminateTerminal(terminal),
+    Math.max(0, Date.parse(grant.expiresAt) - Date.now()));
+  terminal.expiryTimer.unref?.();
   terminals.set(terminal.terminalId, terminal);
   child.stdout.on("data", (chunk) => emitTerminalOutput(terminal, chunk));
   child.stderr.on("data", (chunk) => emitTerminalOutput(terminal, chunk));
@@ -259,6 +263,7 @@ function startTerminal(payload, requestId) {
     });
   });
   child.on("exit", (exitCode, signal) => {
+    if (terminal.expiryTimer) clearTimeout(terminal.expiryTimer);
     terminals.delete(terminal.terminalId);
     if (process.connected) {
       sendEvent("terminal.exit", {
