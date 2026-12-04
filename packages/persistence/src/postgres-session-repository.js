@@ -45,7 +45,7 @@ export class PostgresSessionRepository {
     }
   }
 
-  async createSession({ session, accessTokenHash, inviteTokenHash }) {
+  async createSession({ session, accessTokenHash, inviteTokenHash, inviteExpiresAt }) {
     return this.#transaction(async (client) => {
       await client.query(
         "INSERT INTO collaboration_sessions (id, status, created_at) VALUES ($1, $2, $3)",
@@ -64,8 +64,8 @@ export class PostgresSessionRepository {
         [accessTokenHash, session.id, owner.id]
       );
       await client.query(
-        "INSERT INTO session_invites (session_id, token_hash) VALUES ($1, $2)",
-        [session.id, inviteTokenHash]
+        "INSERT INTO session_invites (session_id, token_hash, expires_at) VALUES ($1, $2, $3)",
+        [session.id, inviteTokenHash, inviteExpiresAt]
       );
     });
   }
@@ -104,7 +104,7 @@ export class PostgresSessionRepository {
       if (!sessionResult.rows[0] || sessionResult.rows[0].status !== "active") return null;
 
       const inviteResult = await client.query(
-        "SELECT session_id FROM session_invites WHERE session_id = $1 AND token_hash = $2",
+        "SELECT session_id FROM session_invites WHERE session_id = $1 AND token_hash = $2 AND revoked_at IS NULL AND expires_at > NOW() FOR UPDATE",
         [sessionId, inviteTokenHash]
       );
       if (!inviteResult.rows[0]) return null;
@@ -139,6 +139,54 @@ export class PostgresSessionRepository {
       [sessionId]
     );
     return mapSession(sessionResult.rows[0], participantsResult.rows);
+  }
+
+  async rotateInvitation({ sessionId, actorId, inviteTokenHash, inviteExpiresAt }) {
+    return this.#transaction(async (client) => {
+      const sessionResult = await client.query(
+        "SELECT status FROM collaboration_sessions WHERE id = $1 FOR UPDATE",
+        [sessionId]
+      );
+      if (!sessionResult.rows[0] || sessionResult.rows[0].status !== "active") return false;
+
+      const actorResult = await client.query(
+        "SELECT role FROM session_participants WHERE session_id = $1 AND id = $2",
+        [sessionId, actorId]
+      );
+      if (actorResult.rows[0]?.role !== "owner") {
+        throw new Error("Only the session owner can rotate the invitation.");
+      }
+
+      const result = await client.query(
+        "UPDATE session_invites SET token_hash = $2, expires_at = $3, revoked_at = NULL WHERE session_id = $1",
+        [sessionId, inviteTokenHash, inviteExpiresAt]
+      );
+      return result.rowCount === 1;
+    });
+  }
+
+  async revokeInvitation({ sessionId, actorId }) {
+    return this.#transaction(async (client) => {
+      const sessionResult = await client.query(
+        "SELECT status FROM collaboration_sessions WHERE id = $1 FOR UPDATE",
+        [sessionId]
+      );
+      if (!sessionResult.rows[0] || sessionResult.rows[0].status !== "active") return false;
+
+      const actorResult = await client.query(
+        "SELECT role FROM session_participants WHERE session_id = $1 AND id = $2",
+        [sessionId, actorId]
+      );
+      if (actorResult.rows[0]?.role !== "owner") {
+        throw new Error("Only the session owner can revoke the invitation.");
+      }
+
+      const result = await client.query(
+        "UPDATE session_invites SET revoked_at = NOW() WHERE session_id = $1 AND revoked_at IS NULL",
+        [sessionId]
+      );
+      return result.rowCount === 1;
+    });
   }
 
   async changeParticipantRole({ sessionId, actorId, targetId, role }) {
