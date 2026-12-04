@@ -804,6 +804,15 @@ function activate(context) {
         void vscode.window.showErrorMessage(vscode.l10n.t("Could not request a shared terminal: {0}", error.message));
       }
     }),
+    vscode.commands.registerCommand("collaborationPlatform.emergencyStopSharedTerminal", async () => {
+      try {
+        if (!terminalManager) throw new Error(vscode.l10n.t("Join a collaboration session first."));
+        await terminalManager.emergencyStop();
+        void vscode.window.showWarningMessage(vscode.l10n.t("Shared terminals were stopped. Start a new collaboration session to request terminal access again."));
+      } catch (error) {
+        void vscode.window.showErrorMessage(vscode.l10n.t("Could not stop shared terminals: {0}", error.message));
+      }
+    }),
     vscode.commands.registerCommand("collaborationPlatform.joinSession", async () => {
       try {
         const invitation = await vscode.window.showInputBox({
