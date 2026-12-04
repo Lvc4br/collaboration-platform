@@ -444,12 +444,13 @@ function activate(context) {
     stopRealtime();
     let consent = context.globalState.get(WORKSPACE_SYNC_CONSENT_KEY);
     if (!consent || consent.sessionId !== session.sessionId) {
+      const shareWorkspaceFilesLabel = vscode.l10n.t("Share workspace files");
       const choice = await vscode.window.showWarningMessage(
         vscode.l10n.t("Share text from files opened inside this workspace with participants in this collaboration session?"),
         { modal: true },
-        vscode.l10n.t("Share workspace files")
+        shareWorkspaceFilesLabel
       );
-      consent = { sessionId: session.sessionId, enabled: choice === "Share workspace files" };
+      consent = { sessionId: session.sessionId, enabled: choice === shareWorkspaceFilesLabel };
       await context.globalState.update(WORKSPACE_SYNC_CONSENT_KEY, consent);
     }
     realtime = new RealtimeConnection({
@@ -570,12 +571,13 @@ function activate(context) {
         void vscode.window.showInformationMessage(vscode.l10n.t("Start or join a session before sharing workspace files."));
         return;
       }
+      const shareWorkspaceFilesLabel = vscode.l10n.t("Share workspace files");
       const choice = await vscode.window.showWarningMessage(
         vscode.l10n.t("Share text from files opened inside this workspace with all participants in this session?"),
         { modal: true },
-        "Share workspace files"
+        shareWorkspaceFilesLabel
       );
-      if (choice !== "Share workspace files") return;
+      if (choice !== shareWorkspaceFilesLabel) return;
       await context.globalState.update(WORKSPACE_SYNC_CONSENT_KEY, { sessionId: session.sessionId, enabled: true });
       enableDocumentSync(session);
       void vscode.window.showInformationMessage(vscode.l10n.t("Workspace text sharing is enabled."));
@@ -606,7 +608,7 @@ function activate(context) {
         : await vscode.window.showQuickPick(
           participants.items.filter((item) => !item.self).map((item) => ({
             label: item.displayName,
-            description: item.role,
+            description: localizedRole(item.role),
             participantId: item.participantId,
             role: item.role
           })),
@@ -623,12 +625,13 @@ function activate(context) {
       });
       if (!roleChoice || roleChoice.role === (target.role ?? target.participantRole)) return;
 
+      const changeRoleLabel = vscode.l10n.t("Change role");
       const confirmation = await vscode.window.showWarningMessage(
         vscode.l10n.t("Change {0} from {1} to {2}?", target.displayName ?? target.label, localizedRole(target.role ?? target.participantRole), localizedRole(roleChoice.role)),
         { modal: true },
-        vscode.l10n.t("Change role")
+        changeRoleLabel
       );
-      if (confirmation !== "Change role") return;
+      if (confirmation !== changeRoleLabel) return;
 
       try {
         const result = await api(
