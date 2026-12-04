@@ -11,7 +11,8 @@ function summarizeSessionParticipants(participants = []) {
   };
 
   for (const participant of participants) {
-    if (!participant || typeof participant !== "object") continue;
+    if (!participant || typeof participant !== "object" ||
+        typeof participant.participantId !== "string" || !participant.participantId) continue;
     summary.participants += 1;
     const connections = Number.isSafeInteger(participant.connections) && participant.connections > 0
       ? participant.connections : 1;
