@@ -445,6 +445,49 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       assert.equal(guestResponse.status, 201);
       const guest = await guestResponse.json();
 
+      const rotateInvitationResponse = await fetch(
+        `${gatewayTwo.baseUrl}/v1/sessions/${host.sessionId}/invitation/rotate`,
+        { method: "POST", headers: { authorization: `Bearer ${host.accessToken}` } }
+      );
+      assert.equal(rotateInvitationResponse.status, 200);
+      const rotatedInvitation = await rotateInvitationResponse.json();
+
+      const staleInvitationResponse = await fetch(
+        `${gatewayOne.baseUrl}/v1/sessions/${host.sessionId}/join`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ displayName: "Stale invitation", inviteToken: host.inviteToken })
+        }
+      );
+      assert.equal(staleInvitationResponse.status, 404);
+
+      const crossGatewayJoin = await fetch(
+        `${gatewayTwo.baseUrl}/v1/sessions/${host.sessionId}/join`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ displayName: "Rotated invitation", inviteToken: rotatedInvitation.inviteToken })
+        }
+      );
+      assert.equal(crossGatewayJoin.status, 201);
+
+      const revokeInvitationResponse = await fetch(
+        `${gatewayOne.baseUrl}/v1/sessions/${host.sessionId}/invitation`,
+        { method: "DELETE", headers: { authorization: `Bearer ${host.accessToken}` } }
+      );
+      assert.deepEqual(await revokeInvitationResponse.json(), { revoked: true });
+
+      const revokedCrossGatewayJoin = await fetch(
+        `${gatewayTwo.baseUrl}/v1/sessions/${host.sessionId}/join`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ displayName: "Revoked invitation", inviteToken: rotatedInvitation.inviteToken })
+        }
+      );
+      assert.equal(revokedCrossGatewayJoin.status, 404);
+
       const ownerJoinPromise = new Promise((resolve, reject) => {
         ownerSocket.once("message", (data) => resolve(JSON.parse(data.toString())));
         ownerSocket.once("error", reject);
