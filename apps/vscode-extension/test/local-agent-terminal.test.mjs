@@ -62,3 +62,40 @@ test("local agent binds shell startup to a registered grant and emits bounded ou
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("local agent terminates a shared shell when its grant expires", {
+  skip: process.platform === "win32",
+  timeout: 10_000
+}, async () => {
+  const root = mkdtempSync(join(tmpdir(), "collaboration-agent-expiry-"));
+  const workspace = join(root, "workspace");
+  mkdirSync(workspace);
+  const sessionId = randomUUID();
+  const hostParticipantId = randomUUID();
+  const granteeParticipantId = randomUUID();
+  const grantId = randomUUID();
+  const resourceId = createHash("sha256").update(realpathSync(workspace)).digest("hex");
+  const client = new LocalAgentClient({
+    agentPath: fileURLToPath(new URL("../agent/agent.mjs", import.meta.url))
+  });
+  try {
+    await client.start({ sessionId, hostParticipantId });
+    await client.registerGrant({
+      id: grantId, sessionId, hostParticipantId, granteeParticipantId,
+      capability: "terminal.session", resourceId,
+      actions: ["start", "input", "readOutput"],
+      status: "active", expiresAt: new Date(Date.now() + 1_500).toISOString()
+    });
+    const exited = new Promise((resolve) => client.once("terminalExit", resolve));
+    await client.startTerminal({ terminalId: "terminal-expiring", grantId, cwd: workspace });
+    const event = await Promise.race([
+      exited,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("Grant expiry did not terminate the shell.")), 5_000))
+    ]);
+    assert.equal(event.terminalId, "terminal-expiring");
+    assert.equal(event.grantId, grantId);
+  } finally {
+    await client.shutdown().catch(() => client.forceTerminate());
+    rmSync(root, { recursive: true, force: true });
+  }
+});
