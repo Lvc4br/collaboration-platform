@@ -1,7 +1,5 @@
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { createHash } from "node:crypto";
-import { realpathSync } from "node:fs";
 import { EventEmitter } from "node:events";
 
 export class LocalCapabilityBroker extends EventEmitter {
