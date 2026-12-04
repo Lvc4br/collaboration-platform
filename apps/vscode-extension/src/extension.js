@@ -41,6 +41,10 @@ function localizedConnectionState(state) {
   return labels[state] ?? vscode.l10n.t("Offline");
 }
 
+function localizedConnectionCount(count) {
+  return count === 1 ? vscode.l10n.t("1 connection") : vscode.l10n.t("{0} connections", count);
+}
+
 function serverUrl() {
   return vscode.workspace.getConfiguration("collaborationPlatform").get("serverUrl", "http://127.0.0.1:4317").replace(/\/$/, "");
 }
@@ -320,10 +324,10 @@ class ParticipantsProvider {
         ? participant.connections : 1;
       const item = accessibleTreeItem(
         `${participant.displayName} · ${role}${selfLabel}`,
-        `${participant.displayName}, ${role}, ${state}, ${vscode.l10n.t("{0} connections", connections)}`
+        `${participant.displayName}, ${role}, ${state}, ${localizedConnectionCount(connections)}`
       );
       item.description = connections > 1
-        ? `${state} · ${vscode.l10n.t("{0} connections", connections)}`
+        ? `${state} · ${localizedConnectionCount(connections)}`
         : state;
       item.contextValue = canManage && !participant.self
         ? "collaborationManagedParticipant" : "collaborationParticipant";
