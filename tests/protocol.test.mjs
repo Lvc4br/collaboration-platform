@@ -108,3 +108,134 @@ test("rejects permission change events with unsupported roles", () => {
   });
   assert.equal(result.valid, false);
 });
+
+
+const requestId = "123e4567-e89b-42d3-a456-426614174000";
+const grantId = "223e4567-e89b-42d3-a456-426614174000";
+const terminalId = "terminal-1";
+
+test("validates shared-terminal request, grant, and denial envelopes", () => {
+  const request = createEnvelope({
+    ...validInput,
+    type: "terminal.request",
+    payload: { requestId, requestedActions: ["input", "readOutput"], requestedTtlMs: 900_000 }
+  });
+  const grant = createEnvelope({
+    ...validInput,
+    type: "terminal.grant",
+    senderId: "owner-1",
+    payload: {
+      requestId, terminalId, grantId, recipientParticipantId: "editor-1",
+      actions: ["input", "readOutput"], expiresAt: "2026-11-29T12:15:00.000Z"
+    }
+  });
+  const deny = createEnvelope({
+    ...validInput,
+    type: "terminal.deny",
+    senderId: "owner-1",
+    payload: { requestId, recipientParticipantId: "editor-1", reasonCode: "host-denied" }
+  });
+  assert.equal(validateEnvelope(request).valid, true);
+  assert.equal(validateEnvelope(grant).valid, true);
+  assert.equal(validateEnvelope(deny).valid, true);
+});
+
+test("validates bounded terminal input/output, resize, close, and exit messages", () => {
+  const input = createEnvelope({
+    ...validInput,
+    type: "terminal.input",
+    payload: { terminalId, grantId, dataBase64: Buffer.from("npm test\r").toString("base64") }
+  });
+  const output = createEnvelope({
+    ...validInput,
+    type: "terminal.output",
+    senderId: "owner-1",
+    payload: {
+      terminalId, recipientParticipantId: "editor-1", sequence: 0,
+      dataBase64: Buffer.from("tests passed\r\n").toString("base64")
+    }
+  });
+  const resize = createEnvelope({
+    ...validInput,
+    type: "terminal.resize",
+    payload: { terminalId, grantId, cols: 120, rows: 40 }
+  });
+  const close = createEnvelope({
+    ...validInput,
+    type: "terminal.close",
+    senderId: "owner-1",
+    payload: { terminalId, grantId, recipientParticipantId: "editor-1", reasonCode: "host-closed" }
+  });
+  const exit = createEnvelope({
+    ...validInput,
+    type: "terminal.exit",
+    senderId: "owner-1",
+    payload: { terminalId, recipientParticipantId: "editor-1", exitCode: 0 }
+  });
+  for (const envelope of [input, output, resize, close, exit]) {
+    assert.equal(validateEnvelope(envelope).valid, true);
+  }
+});
+
+test("rejects terminal messages with oversized payloads or unknown fields", () => {
+  const oversizedInput = validateEnvelope({
+    ...createEnvelope({
+      ...validInput,
+      type: "terminal.input",
+      payload: { terminalId, grantId, dataBase64: Buffer.from("x").toString("base64") }
+    }),
+    payload: { terminalId, grantId, dataBase64: Buffer.from("x".repeat(5 * 1024)).toString("base64") }
+  });
+  const unknownField = validateEnvelope({
+    ...createEnvelope({
+      ...validInput,
+      type: "terminal.request",
+      payload: { requestId, requestedActions: ["input"], requestedTtlMs: 60_000 }
+    }),
+    payload: { requestId, requestedActions: ["input"], requestedTtlMs: 60_000, localConsent: true }
+  });
+  assert.equal(oversizedInput.valid, false);
+  assert.equal(unknownField.valid, false);
+});
+
+test("rejects invalid terminal grants, dimensions, and recipient identities", () => {
+  const invalidGrant = validateEnvelope({
+    ...createEnvelope({
+      ...validInput,
+      type: "terminal.grant",
+      payload: {
+        requestId, terminalId, grantId, recipientParticipantId: "editor-1",
+        actions: ["input"], expiresAt: "2026-11-29T12:15:00.000Z"
+      }
+    }),
+    payload: {
+      requestId, terminalId, grantId, recipientParticipantId: "editor-1",
+      actions: ["execute"], expiresAt: "2026-11-29T12:15:00.000Z"
+    }
+  });
+  const invalidResize = validateEnvelope({
+    ...createEnvelope({
+      ...validInput,
+      type: "terminal.resize",
+      payload: { terminalId, grantId, cols: 120, rows: 40 }
+    }),
+    payload: { terminalId, grantId, cols: 0, rows: 40 }
+  });
+  const invalidOutput = validateEnvelope({
+    ...createEnvelope({
+      ...validInput,
+      type: "terminal.output",
+      payload: {
+        terminalId, recipientParticipantId: "editor-1", sequence: 1,
+        dataBase64: Buffer.from("x").toString("base64")
+      }
+    }),
+    payload: {
+      terminalId, recipientParticipantId: "bad participant", sequence: 1,
+      dataBase64: Buffer.from("x").toString("base64")
+    }
+  });
+  assert.equal(invalidGrant.valid, false);
+  assert.equal(invalidResize.valid, false);
+  assert.equal(invalidOutput.valid, false);
+});
