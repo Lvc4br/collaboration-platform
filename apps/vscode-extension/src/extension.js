@@ -370,6 +370,7 @@ function activate(context) {
   let lastPresenceActivity = null;
   let credentialRefreshTimer = null;
   let credentialRefreshInFlight = null;
+  let credentialFailureHandled = false;
 
   function publishPresenceActivity() {
     if (presenceActivityTimer) clearTimeout(presenceActivityTimer);
@@ -487,6 +488,7 @@ function activate(context) {
       realtime.updateToken(credentials.accessToken);
     }
     if (documentSync) documentSync.session = updatedSession;
+    credentialFailureHandled = false;
     scheduleCredentialRefresh(updatedSession);
     return updatedSession;
   }
@@ -557,12 +559,19 @@ function activate(context) {
     const session = context.globalState.get(SESSION_KEY);
     const expiresAt = Date.parse(session?.accessExpiresAt);
     if (session && Number.isFinite(expiresAt) && expiresAt <= Date.now() + 30_000) {
-      await refreshCredentials();
+      try {
+        await refreshCredentials();
+      } catch (error) {
+        await handleCredentialFailure(error);
+        throw error;
+      }
     }
     return (await readCredentials())?.accessToken;
   }
 
   async function handleCredentialFailure(error) {
+    if (credentialFailureHandled) return;
+    credentialFailureHandled = true;
     if (credentialRefreshTimer) clearTimeout(credentialRefreshTimer);
     credentialRefreshTimer = null;
     await clearCredentials();
@@ -694,14 +703,20 @@ function activate(context) {
   }
 
   async function saveSession(result, name) {
-    await storeCredentials({
+    try {
+      await storeCredentials({
       accessToken: result.accessToken,
       refreshToken: result.refreshToken,
       operationId: randomUUID(),
       accessExpiresAt: result.accessExpiresAt,
       refreshExpiresAt: result.refreshExpiresAt,
       refreshAbsoluteExpiresAt: result.refreshAbsoluteExpiresAt
-    });
+      });
+    } catch (error) {
+      await clearCredentials();
+      throw error;
+    }
+    credentialFailureHandled = false;
     const session = {
       sessionId: result.sessionId,
       participantId: result.participantId,
