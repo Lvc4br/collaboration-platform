@@ -457,7 +457,7 @@ function activate(context) {
     const remaining = Math.max(0, expiresAt - Date.now());
     credentialRefreshTimer = setTimeout(() => {
       credentialRefreshTimer = null;
-      void refreshCredentials().catch((error) => handleCredentialFailure(error));
+      void refreshCredentials(session.accessExpiresAt).catch((error) => handleCredentialFailure(error));
     }, Math.max(1_000, Math.floor(remaining * 0.7)));
   }
 
@@ -524,13 +524,29 @@ function activate(context) {
     return null;
   }
 
-  async function refreshCredentials() {
+  async function refreshCredentials(expectedAccessExpiresAt) {
     if (credentialRefreshInFlight) return credentialRefreshInFlight;
     credentialRefreshInFlight = (async () => {
-      const session = context.globalState.get(SESSION_KEY);
+      let session = context.globalState.get(SESSION_KEY);
       const current = await readCredentials();
       if (!session || !current?.refreshToken || !current.operationId) {
         throw new Error(vscode.l10n.t("Session credentials are unavailable. Rejoin with a new invitation."));
+      }
+      if (expectedAccessExpiresAt && current.accessExpiresAt !== expectedAccessExpiresAt) {
+        session = {
+          ...session,
+          accessExpiresAt: current.accessExpiresAt,
+          refreshExpiresAt: current.refreshExpiresAt,
+          refreshAbsoluteExpiresAt: current.refreshAbsoluteExpiresAt
+        };
+        await context.globalState.update(SESSION_KEY, session);
+        if (realtime && realtime.token !== current.accessToken) {
+          realtime.session = session;
+          realtime.updateToken(current.accessToken);
+        }
+        if (documentSync) documentSync.session = session;
+        scheduleCredentialRefresh(session);
+        return current;
       }
       let result;
       try {
