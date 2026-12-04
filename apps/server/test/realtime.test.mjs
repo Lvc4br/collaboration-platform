@@ -21,11 +21,15 @@ async function setup({
   maxConnectionsPerSession,
   maxTotalConnections,
   allowedOrigins,
-  maxPendingUpgrades
+  maxPendingUpgrades,
+  invitationLifetimeMs,
+  now
 } = {}) {
   const activePresenceRepository = presenceRepository ?? new InMemoryPresenceRepository();
   const server = createCollaborationServer({
     repository,
+    ...(invitationLifetimeMs === undefined ? {} : { invitationLifetimeMs }),
+    ...(now === undefined ? {} : { now }),
     onParticipantRoleChanged: (event) => activePresenceRepository.notifyParticipantRoleChange(event)
   });
   const realtime = attachRealtime(server, {
@@ -78,6 +82,101 @@ async function createSession(baseUrl) {
   assert.equal(response.status, 201);
   return response.json();
 }
+
+test("session invitations expire and cannot be used after their expiry timestamp", async () => {
+  let currentTime = Date.now();
+  const now = () => currentTime;
+  const repository = new InMemorySessionRepository({ now });
+  const env = await setup({
+    repository,
+    now,
+    invitationLifetimeMs: 5 * 60 * 1000
+  });
+  try {
+    const host = await createSession(env.baseUrl);
+    assert.equal(host.inviteExpiresAt, new Date(currentTime + 5 * 60 * 1000).toISOString());
+
+    const validJoin = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Before expiry", inviteToken: host.inviteToken })
+    });
+    assert.equal(validJoin.status, 201);
+
+    const secondHost = await createSession(env.baseUrl);
+    currentTime += 5 * 60 * 1000;
+    const expiredJoin = await fetch(`${env.baseUrl}/v1/sessions/${secondHost.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "After expiry", inviteToken: secondHost.inviteToken })
+    });
+    assert.equal(expiredJoin.status, 404);
+    assert.match((await expiredJoin.json()).error, /invitation not found/i);
+  } finally {
+    await env.close();
+  }
+});
+
+test("only the owner can rotate or revoke a session invitation", async () => {
+  const env = await setup();
+  try {
+    const host = await createSession(env.baseUrl);
+    const invitationUrl = `${env.baseUrl}/v1/sessions/${host.sessionId}/invitation`;
+    const rotateUrl = `${invitationUrl}/rotate`;
+    const rotate = await fetch(rotateUrl, {
+      method: "POST",
+      headers: { authorization: `Bearer ${host.accessToken}` }
+    });
+    assert.equal(rotate.status, 200);
+    const rotated = await rotate.json();
+    assert.ok(rotated.inviteToken);
+    assert.notEqual(rotated.inviteToken, host.inviteToken);
+    assert.ok(Date.parse(rotated.inviteExpiresAt) > Date.now());
+
+    const oldInviteJoin = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Old invitation", inviteToken: host.inviteToken })
+    });
+    assert.equal(oldInviteJoin.status, 404);
+
+    const guestJoin = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Guest", inviteToken: rotated.inviteToken })
+    });
+    assert.equal(guestJoin.status, 201);
+    const guest = await guestJoin.json();
+
+    const guestRotate = await fetch(rotateUrl, {
+      method: "POST",
+      headers: { authorization: `Bearer ${guest.accessToken}` }
+    });
+    assert.equal(guestRotate.status, 403);
+
+    const revoke = await fetch(invitationUrl, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${host.accessToken}` }
+    });
+    assert.equal(revoke.status, 200);
+    assert.deepEqual(await revoke.json(), { revoked: true });
+
+    const revokedJoin = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Revoked invitation", inviteToken: rotated.inviteToken })
+    });
+    assert.equal(revokedJoin.status, 404);
+
+    const guestRevoke = await fetch(invitationUrl, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${guest.accessToken}` }
+    });
+    assert.equal(guestRevoke.status, 403);
+  } finally {
+    await env.close();
+  }
+});
 
 test("realtime bounds concurrent websocket authorization lookups", { timeout: 10000 }, async () => {
   const env = await setup({ maxPendingUpgrades: 1 });
