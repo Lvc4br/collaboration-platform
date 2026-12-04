@@ -160,7 +160,7 @@
     }
   },
   "scripts": {
-    "lint": "node --check src/extension.js && node --check src/participant-roles.js && node --check src/session-summary.js && node --check src/document-transfer.js && node --check src/document-sync.js",
+    "lint": "node --check src/extension.js && node --check src/server-url.js && node --check src/participant-roles.js && node --check src/session-summary.js && node --check src/document-transfer.js && node --check src/document-sync.js",
     "test": "node --test test/*.test.mjs",
     "package:vsix": "node ../../scripts/package-vsix.mjs"
   },
