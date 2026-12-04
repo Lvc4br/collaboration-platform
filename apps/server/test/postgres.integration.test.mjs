@@ -689,6 +689,32 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       assert.equal(leaveEvent.type, "session.leave");
       assert.equal(leaveEvent.senderId, guest.participantId);
       ownerSocket.close();
+
+      const reuseCreateResponse = await fetch(`${gatewayOne.baseUrl}/v1/sessions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ displayName: "Refresh reuse tester" })
+      });
+      assert.equal(reuseCreateResponse.status, 201);
+      const reuseHost = await reuseCreateResponse.json();
+      const firstRefreshResponse = await fetch(`${gatewayTwo.baseUrl}/v1/credentials/refresh`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ refreshToken: reuseHost.refreshToken, operationId: randomUUID() })
+      });
+      assert.equal(firstRefreshResponse.status, 200);
+      const rotatedReuseCredentials = await firstRefreshResponse.json();
+
+      const refreshReuseResponse = await fetch(`${gatewayOne.baseUrl}/v1/credentials/refresh`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ refreshToken: reuseHost.refreshToken, operationId: randomUUID() })
+      });
+      assert.equal(refreshReuseResponse.status, 401);
+      const revokedFamilyAccess = await fetch(`${gatewayTwo.baseUrl}/v1/sessions/${reuseHost.sessionId}`, {
+        headers: { authorization: `Bearer ${rotatedReuseCredentials.accessToken}` }
+      });
+      assert.equal(revokedFamilyAccess.status, 401);
     } finally {
       sourceDocument.destroy();
       guestSocket?.terminate();

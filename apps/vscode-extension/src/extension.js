@@ -6,7 +6,9 @@ const { DocumentTransferReceiver } = require("./document-transfer");
 const { applyParticipantRoles } = require("./participant-roles");
 const { resolveServerUrl } = require("./server-url");
 
-const TOKEN_KEY = "collaborationPlatform.accessToken";
+const CREDENTIALS_KEY = "collaborationPlatform.credentials";
+const LEGACY_TOKEN_KEY = "collaborationPlatform.accessToken";
+const LEGACY_REFRESH_TOKEN_KEY = "collaborationPlatform.refreshToken";
 const SESSION_KEY = "collaborationPlatform.session";
 const WORKSPACE_SYNC_CONSENT_KEY = "collaborationPlatform.workspaceSyncConsent";
 
@@ -58,7 +60,11 @@ async function api(path, options = {}) {
     headers: { "content-type": "application/json", ...(options.headers || {}) }
   });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || `Server returned HTTP ${response.status}`);
+  if (!response.ok) {
+    const error = new Error(body.error || `Server returned HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
   return body;
 }
 
@@ -186,6 +192,13 @@ class RealtimeConnection {
       this.retry += 1;
       this.timer = setTimeout(() => this.connect(), delay);
     });
+  }
+
+  updateToken(token) {
+    this.token = token;
+    if (this.socket && this.socket.readyState < WebSocket.CLOSING) {
+      this.socket.close(4001, "Access credential rotated.");
+    }
   }
 
   createMessage(type, payload) {
@@ -355,6 +368,9 @@ function activate(context) {
   let presenceFocused = vscode.window.state.focused;
   let presenceActivityTimer = null;
   let lastPresenceActivity = null;
+  let credentialRefreshTimer = null;
+  let credentialRefreshInFlight = null;
+  let credentialFailureHandled = false;
 
   function publishPresenceActivity() {
     if (presenceActivityTimer) clearTimeout(presenceActivityTimer);
@@ -400,6 +416,190 @@ function activate(context) {
     refresh();
   }
 
+  async function readCredentials() {
+    const stored = await context.secrets.get(CREDENTIALS_KEY);
+    if (stored) {
+      try { return JSON.parse(stored); } catch { return null; }
+    }
+    const accessToken = await context.secrets.get(LEGACY_TOKEN_KEY);
+    const refreshToken = await context.secrets.get(LEGACY_REFRESH_TOKEN_KEY);
+    if (!accessToken || !refreshToken) return null;
+    const session = context.globalState.get(SESSION_KEY) ?? {};
+    const migrated = {
+      accessToken, refreshToken, operationId: randomUUID(),
+      accessExpiresAt: session.accessExpiresAt,
+      refreshExpiresAt: session.refreshExpiresAt,
+      refreshAbsoluteExpiresAt: session.refreshAbsoluteExpiresAt
+    };
+    await context.secrets.store(CREDENTIALS_KEY, JSON.stringify(migrated));
+    await context.secrets.delete(LEGACY_TOKEN_KEY);
+    await context.secrets.delete(LEGACY_REFRESH_TOKEN_KEY);
+    return migrated;
+  }
+
+  async function storeCredentials(credentials) {
+    await context.secrets.store(CREDENTIALS_KEY, JSON.stringify(credentials));
+    await context.secrets.delete(LEGACY_TOKEN_KEY).catch(() => {});
+    await context.secrets.delete(LEGACY_REFRESH_TOKEN_KEY).catch(() => {});
+  }
+
+  async function clearCredentials() {
+    await context.secrets.delete(CREDENTIALS_KEY).catch(() => {});
+    await context.secrets.delete(LEGACY_TOKEN_KEY).catch(() => {});
+    await context.secrets.delete(LEGACY_REFRESH_TOKEN_KEY).catch(() => {});
+  }
+
+  function scheduleCredentialRefresh(session) {
+    if (credentialRefreshTimer) clearTimeout(credentialRefreshTimer);
+    credentialRefreshTimer = null;
+    const expiresAt = Date.parse(session?.accessExpiresAt);
+    if (!Number.isFinite(expiresAt)) return;
+    const remaining = Math.max(0, expiresAt - Date.now());
+    credentialRefreshTimer = setTimeout(() => {
+      credentialRefreshTimer = null;
+      void refreshCredentials(session.accessExpiresAt).catch((error) => handleCredentialFailure(error));
+    }, Math.max(1_000, Math.floor(remaining * 0.7)));
+  }
+
+  async function persistCredentialPair(result, currentSession) {
+    const credentials = {
+      accessToken: result.accessToken,
+      refreshToken: result.refreshToken,
+      operationId: randomUUID(),
+      accessExpiresAt: result.accessExpiresAt,
+      refreshExpiresAt: result.refreshExpiresAt,
+      refreshAbsoluteExpiresAt: result.refreshAbsoluteExpiresAt
+    };
+    try {
+      await storeCredentials(credentials);
+    } catch (error) {
+      await clearCredentials();
+      throw error;
+    }
+    const updatedSession = {
+      ...currentSession,
+      accessExpiresAt: credentials.accessExpiresAt,
+      refreshExpiresAt: credentials.refreshExpiresAt,
+      refreshAbsoluteExpiresAt: credentials.refreshAbsoluteExpiresAt
+    };
+    await context.globalState.update(SESSION_KEY, updatedSession);
+    if (realtime) {
+      realtime.session = updatedSession;
+      realtime.updateToken(credentials.accessToken);
+    }
+    if (documentSync) documentSync.session = updatedSession;
+    credentialFailureHandled = false;
+    scheduleCredentialRefresh(updatedSession);
+    return updatedSession;
+  }
+
+  async function waitForOtherWindowRotation(previousRefreshToken) {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const latest = await readCredentials();
+      if (latest?.refreshToken && latest.refreshToken !== previousRefreshToken) {
+        const session = context.globalState.get(SESSION_KEY);
+        if (!session) return null;
+        try {
+          await api(`/v1/sessions/${encodeURIComponent(session.sessionId)}`, {
+            headers: { authorization: `Bearer ${latest.accessToken}` }
+          });
+        } catch { return null; }
+        const updatedSession = {
+          ...session,
+          accessExpiresAt: latest.accessExpiresAt,
+          refreshExpiresAt: latest.refreshExpiresAt,
+          refreshAbsoluteExpiresAt: latest.refreshAbsoluteExpiresAt
+        };
+        await context.globalState.update(SESSION_KEY, updatedSession);
+        if (realtime) {
+          realtime.session = updatedSession;
+          realtime.updateToken(latest.accessToken);
+        }
+        if (documentSync) documentSync.session = updatedSession;
+        scheduleCredentialRefresh(updatedSession);
+        return latest;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return null;
+  }
+
+  async function refreshCredentials(expectedAccessExpiresAt) {
+    if (credentialRefreshInFlight) return credentialRefreshInFlight;
+    credentialRefreshInFlight = (async () => {
+      let session = context.globalState.get(SESSION_KEY);
+      const current = await readCredentials();
+      if (!session || !current?.refreshToken || !current.operationId) {
+        throw new Error(vscode.l10n.t("Session credentials are unavailable. Rejoin with a new invitation."));
+      }
+      if (expectedAccessExpiresAt && current.accessExpiresAt !== expectedAccessExpiresAt) {
+        session = {
+          ...session,
+          accessExpiresAt: current.accessExpiresAt,
+          refreshExpiresAt: current.refreshExpiresAt,
+          refreshAbsoluteExpiresAt: current.refreshAbsoluteExpiresAt
+        };
+        await context.globalState.update(SESSION_KEY, session);
+        if (realtime && realtime.token !== current.accessToken) {
+          realtime.session = session;
+          realtime.updateToken(current.accessToken);
+        }
+        if (documentSync) documentSync.session = session;
+        scheduleCredentialRefresh(session);
+        return current;
+      }
+      let result;
+      try {
+        result = await api("/v1/credentials/refresh", {
+          method: "POST",
+          body: JSON.stringify({ refreshToken: current.refreshToken, operationId: current.operationId })
+        });
+      } catch (error) {
+        if ([401, 409].includes(error.status)) {
+          const rotatedElsewhere = await waitForOtherWindowRotation(current.refreshToken);
+          if (rotatedElsewhere) return rotatedElsewhere;
+        }
+        throw error;
+      }
+      await persistCredentialPair(result, session);
+      return await readCredentials();
+    })();
+    try {
+      return await credentialRefreshInFlight;
+    } finally {
+      credentialRefreshInFlight = null;
+    }
+  }
+
+  async function getCurrentAccessToken() {
+    const session = context.globalState.get(SESSION_KEY);
+    const credentials = await readCredentials();
+    const expiresAt = Date.parse(credentials?.accessExpiresAt ?? session?.accessExpiresAt);
+    if (session && Number.isFinite(expiresAt) && expiresAt <= Date.now() + 30_000) {
+      try {
+        await refreshCredentials(credentials.accessExpiresAt);
+      } catch (error) {
+        await handleCredentialFailure(error);
+        throw error;
+      }
+    }
+    return (await readCredentials())?.accessToken;
+  }
+
+  async function handleCredentialFailure(error) {
+    if (credentialFailureHandled) return;
+    credentialFailureHandled = true;
+    if (credentialRefreshTimer) clearTimeout(credentialRefreshTimer);
+    credentialRefreshTimer = null;
+    await clearCredentials();
+    await context.globalState.update(SESSION_KEY, undefined);
+    stopRealtime({ preserveDocumentSync: true });
+    void vscode.window.showWarningMessage(vscode.l10n.t(
+      "Session credentials could not be renewed. Rejoin with a fresh invitation. Unsent local edits are being kept in memory."
+    ));
+    output.appendLine("Session credential renewal failed; participant must rejoin. " + error.message);
+  }
+
   async function reconcileSessionParticipants(sessionParticipants) {
     const session = context.globalState.get(SESSION_KEY);
     if (session) {
@@ -416,9 +616,11 @@ function activate(context) {
     realtime?.applyParticipantRoles(sessionParticipants);
   }
 
-  function stopRealtime() {
-    if (documentSync) documentSync.stop();
-    documentSync = null;
+  function stopRealtime({ preserveDocumentSync = false } = {}) {
+    if (credentialRefreshTimer) clearTimeout(credentialRefreshTimer);
+    credentialRefreshTimer = null;
+    if (documentSync && !preserveDocumentSync) documentSync.stop();
+    if (!preserveDocumentSync) documentSync = null;
     if (presenceActivityTimer) clearTimeout(presenceActivityTimer);
     presenceActivityTimer = null;
     lastPresenceActivity = null;
@@ -444,7 +646,9 @@ function activate(context) {
   }
 
   async function startRealtime(session, token) {
-    stopRealtime();
+    const preserveDocumentSync = documentSync?.session?.sessionId === session.sessionId;
+    stopRealtime({ preserveDocumentSync });
+    if (documentSync) documentSync.session = session;
     let consent = context.globalState.get(WORKSPACE_SYNC_CONSENT_KEY);
     if (!consent || consent.sessionId !== session.sessionId) {
       const shareWorkspaceFilesLabel = vscode.l10n.t("Share workspace files");
@@ -516,15 +720,32 @@ function activate(context) {
   }
 
   async function saveSession(result, name) {
-    await context.secrets.store(TOKEN_KEY, result.accessToken);
+    try {
+      await storeCredentials({
+      accessToken: result.accessToken,
+      refreshToken: result.refreshToken,
+      operationId: randomUUID(),
+      accessExpiresAt: result.accessExpiresAt,
+      refreshExpiresAt: result.refreshExpiresAt,
+      refreshAbsoluteExpiresAt: result.refreshAbsoluteExpiresAt
+      });
+    } catch (error) {
+      await clearCredentials();
+      throw error;
+    }
+    credentialFailureHandled = false;
     const session = {
       sessionId: result.sessionId,
       participantId: result.participantId,
       role: result.role,
-      displayName: name
+      displayName: name,
+      accessExpiresAt: result.accessExpiresAt,
+      refreshExpiresAt: result.refreshExpiresAt,
+      refreshAbsoluteExpiresAt: result.refreshAbsoluteExpiresAt
     };
     await context.globalState.update(SESSION_KEY, session);
     await startRealtime(session, result.accessToken);
+    scheduleCredentialRefresh(session);
     refresh();
   }
 
@@ -538,7 +759,8 @@ function activate(context) {
         const result = await api("/v1/sessions", { method: "POST", body: JSON.stringify({ displayName: name }) });
         await saveSession(result, name);
         await vscode.env.clipboard.writeText(`${result.sessionId}:${result.inviteToken}`);
-        void vscode.window.showInformationMessage(vscode.l10n.t("Session created. Invitation copied to clipboard."));
+        const expiresAt = new Date(result.inviteExpiresAt).toLocaleString();
+        void vscode.window.showInformationMessage(vscode.l10n.t("Session created. Invitation copied to clipboard. Expires: {0}", expiresAt));
       } catch (error) {
         void vscode.window.showErrorMessage(vscode.l10n.t("Could not start session: {0}", error.message));
       }
@@ -565,7 +787,65 @@ function activate(context) {
         await saveSession(result, name);
         void vscode.window.showInformationMessage(vscode.l10n.t("You joined the session."));
       } catch (error) {
-        void vscode.window.showErrorMessage(vscode.l10n.t("Could not join session: {0}", error.message));
+        const message = /Session or invitation not found/i.test(error.message)
+          ? vscode.l10n.t("Invitation is invalid, expired, or revoked. Ask the owner to copy a new invitation.")
+          : error.message;
+        void vscode.window.showErrorMessage(vscode.l10n.t("Could not join session: {0}", message));
+      }
+    }),
+    vscode.commands.registerCommand("collaborationPlatform.copyInvitation", async () => {
+      try {
+        const session = context.globalState.get(SESSION_KEY);
+        const token = await getCurrentAccessToken();
+        if (!session || !token) {
+          void vscode.window.showInformationMessage(vscode.l10n.t("You are not in a session."));
+          return;
+        }
+        if (session.role !== "owner") {
+          void vscode.window.showWarningMessage(vscode.l10n.t("Only the session owner can manage its invitation."));
+          return;
+        }
+        const invitation = await api(
+          `/v1/sessions/${encodeURIComponent(session.sessionId)}/invitation/rotate`,
+          { method: "POST", headers: { authorization: `Bearer ${token}` } }
+        );
+        await vscode.env.clipboard.writeText(`${session.sessionId}:${invitation.inviteToken}`);
+        const expiresAt = new Date(invitation.inviteExpiresAt).toLocaleString();
+        void vscode.window.showInformationMessage(vscode.l10n.t(
+          "New invitation copied. Previous invitations are invalid. Expires: {0}", expiresAt
+        ));
+      } catch (error) {
+        void vscode.window.showErrorMessage(vscode.l10n.t("Could not rotate invitation: {0}", error.message));
+      }
+    }),
+    vscode.commands.registerCommand("collaborationPlatform.revokeInvitation", async () => {
+      try {
+        const session = context.globalState.get(SESSION_KEY);
+        const token = await getCurrentAccessToken();
+        if (!session || !token) {
+          void vscode.window.showInformationMessage(vscode.l10n.t("You are not in a session."));
+          return;
+        }
+        if (session.role !== "owner") {
+          void vscode.window.showWarningMessage(vscode.l10n.t("Only the session owner can manage its invitation."));
+          return;
+        }
+        const revokeLabel = vscode.l10n.t("Revoke invitation");
+        const confirmation = await vscode.window.showWarningMessage(
+          vscode.l10n.t("Revoke the current invitation? Existing participants will remain connected."),
+          { modal: true },
+          revokeLabel
+        );
+        if (confirmation !== revokeLabel) return;
+        const result = await api(
+          `/v1/sessions/${encodeURIComponent(session.sessionId)}/invitation`,
+          { method: "DELETE", headers: { authorization: `Bearer ${token}` } }
+        );
+        void vscode.window.showInformationMessage(result.revoked
+          ? vscode.l10n.t("Invitation revoked. Existing participants remain connected.")
+          : vscode.l10n.t("There is no active invitation to revoke."));
+      } catch (error) {
+        void vscode.window.showErrorMessage(vscode.l10n.t("Could not revoke invitation: {0}", error.message));
       }
     }),
     vscode.commands.registerCommand("collaborationPlatform.enableWorkspaceSync", async () => {
@@ -596,7 +876,7 @@ function activate(context) {
     }),
     vscode.commands.registerCommand("collaborationPlatform.changeParticipantRole", async (selectedParticipant) => {
       const session = context.globalState.get(SESSION_KEY);
-      const token = await context.secrets.get(TOKEN_KEY);
+      const token = await getCurrentAccessToken();
       if (!session || !token) {
         void vscode.window.showInformationMessage(vscode.l10n.t("Join a session before managing participant roles."));
         return;
@@ -655,7 +935,7 @@ function activate(context) {
     }),
     vscode.commands.registerCommand("collaborationPlatform.leaveSession", async () => {
       const session = context.globalState.get(SESSION_KEY);
-      const token = await context.secrets.get(TOKEN_KEY);
+      const token = await getCurrentAccessToken();
       if (!session || !token) {
         void vscode.window.showInformationMessage(vscode.l10n.t("You are not in a session."));
         return;
@@ -665,7 +945,7 @@ function activate(context) {
           method: "DELETE", headers: { authorization: `Bearer ${token}` }
         });
         stopRealtime();
-        await context.secrets.delete(TOKEN_KEY);
+        await clearCredentials();
         await context.globalState.update(SESSION_KEY, undefined);
         await context.globalState.update(WORKSPACE_SYNC_CONSENT_KEY, undefined);
         refresh();
@@ -678,7 +958,7 @@ function activate(context) {
       try {
         await api("/health");
         const session = context.globalState.get(SESSION_KEY);
-        const token = await context.secrets.get(TOKEN_KEY);
+        const token = await getCurrentAccessToken();
         if (session && token) {
           const result = await api(`/v1/sessions/${encodeURIComponent(session.sessionId)}`, {
             headers: { authorization: `Bearer ${token}` }
@@ -697,9 +977,26 @@ function activate(context) {
   );
 
   void (async () => {
-    const session = context.globalState.get(SESSION_KEY);
-    const token = await context.secrets.get(TOKEN_KEY);
-    if (session && token) await startRealtime(session, token);
+    let session = context.globalState.get(SESSION_KEY);
+    let credentials = await readCredentials();
+    if (session && credentials?.accessToken && credentials.refreshToken) {
+      const expiresAt = Date.parse(credentials.accessExpiresAt ?? session.accessExpiresAt);
+      if (Number.isFinite(expiresAt) && expiresAt <= Date.now() + 30_000) {
+        try {
+          credentials = await refreshCredentials(credentials.accessExpiresAt);
+          session = context.globalState.get(SESSION_KEY);
+        } catch (error) {
+          await handleCredentialFailure(error);
+          return;
+        }
+      }
+      if (session && credentials?.accessToken) {
+        await startRealtime(session, credentials.accessToken);
+        scheduleCredentialRefresh(session);
+      }
+    } else if (session) {
+      await handleCredentialFailure(new Error("Stored session has no refresh credential."));
+    }
   })();
 }
 

@@ -6,25 +6,26 @@ This project is in pre-alpha. Do not use it to expose production workspaces, ter
 
 Do not publish exploitable vulnerability details in a public issue. Use GitHub private vulnerability reporting when enabled. Include affected component/version, impact, reproducible steps, and mitigation if known. Do not include real credentials, customer data, or private source code.
 
-## Current credential limitation
+## Credential lifecycle status
 
-Session access tokens are cryptographically random bearer credentials and are stored as hashes by the persistence layer. They are revoked when the participant leaves or the owner closes the session. **They do not currently have automatic time-based expiry.** A token that is copied or stolen may remain valid until one of those revocation events occurs.
+The credential lifecycle implementation is present on the current feature branch chain in PRs #78–#81, but it is not merged into `main` or released. Until the server, persistence, and VS Code client changes are all merged and released, treat the current `main` branch as retaining the old no-expiry credential limitation.
 
-This is a known pre-alpha limitation, not a production security guarantee. Do not expose tokens in logs, screenshots, issue reports, shell history, or shared files. Short-lived access-token expiry, refresh-token rotation, recovery/revocation controls, and account-backed authentication remain planned. The proposed lifecycle is documented in docs/architecture/session-credential-lifecycle.md; it is a design proposal, not implemented protection.
+On the feature branch, access tokens are opaque bearer credentials. The default compatibility window is the 90-day absolute refresh-family lifetime; short access-token expiry (10-minute default) is opt-in through `COLLABORATION_CREDENTIAL_REFRESH_ENABLED=true` and must only be enabled after all supported VS Code clients can refresh. Refresh tokens are independently generated, stored only as hashes server-side, and rotated with a 30-day inactivity / 90-day absolute family lifetime. Refresh tokens authenticate only the dedicated refresh endpoint, never normal APIs or WebSocket upgrades. Reuse from a distinct refresh operation revokes the credential family; duplicate requests with the same operation ID do not revoke it.
 
-## Invitation credential limitation
+Invitations are a separate bearer credential class. They expire after a finite lifetime (default 24 hours; configurable from 5 minutes to 7 days), are stored as hashes, and support owner-only rotation and revocation. Existing legacy invitations receive an expiry based on their original creation time plus 24 hours.
 
-Session invitation tokens are also bearer credentials. The current invitation is reusable while its session remains active and does not have automatic time-based expiry or a dedicated rotation/revocation flow. Anyone who obtains it may attempt to join that session until the session is closed. Share invitations only with intended participants and do not publish them in logs, screenshots, issue reports, shell history, or shared files.
-
-The proposed invitation lifecycle (finite expiry, owner-controlled rotation/revocation, atomic join semantics, and abuse controls) is documented in docs/architecture/invitation-credential-lifecycle.md. It is a design proposal, not implemented protection. Do not assume invitation expiry or revocation exists until the server, persistence adapters, migration, extension, and integration tests have shipped together.
+Migration 010 invalidates legacy access tokens immediately; existing participants must rejoin with a valid invitation after rollout. Never expose raw credentials in logs, screenshots, issue reports, shell history, URLs, or shared files. The extension stores the access/refresh pair together in VS Code SecretStorage.
 
 ## Security principles
 
 - Least privilege for every participant and local agent.
 - Explicit consent before terminal, filesystem, debug, or port access.
 - No implicit execution of commands received from remote participants.
-- Session credentials must be revocable; automatic access-token expiry and refresh-token rotation are required before production use and are not yet implemented.
 - Authorization enforced server-side, not only in the UI.
+- Credential expiry is enforced at authorization time, not only by background cleanup.
+- Refresh rotation and reuse detection are atomic and authoritative across gateways.
+- Invitation credentials have finite expiry and owner-controlled rotation/revocation.
+- Short access-token expiry must remain disabled until compatible extension versions are deployed.
 - Audit security-sensitive actions.
 - Protect secrets and sensitive files by default.
 - Remote Collaboration Platform servers must use HTTPS; plaintext HTTP is permitted only for loopback development.

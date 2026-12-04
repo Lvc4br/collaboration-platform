@@ -30,6 +30,15 @@ For browser-based WebSocket clients, set `COLLABORATION_ALLOWED_ORIGINS` in `.en
 
 The application remains bound to host loopback at `127.0.0.1:4317`; PostgreSQL has no published host port. For optional public HTTPS, configure DNS for a domain you control and use the Caddy overlay below. Do not change the application port binding or publish PostgreSQL.
 
+## Session credential rollout
+
+The Compose file passes the credential settings from `.env` into the server container. Invitation links expire after 24 hours by default (configurable from 5 minutes to 7 days); session owners can rotate or revoke them from the VS Code extension. Existing invitation rows are migrated using their original creation time plus 24 hours, so older invitations may be invalid immediately after migration.
+
+Migration 010 invalidates legacy access tokens. After upgrading, existing participants must rejoin using a valid invitation. Keep `COLLABORATION_CREDENTIAL_REFRESH_ENABLED=false` during the initial rollout; this compatibility mode gives access tokens the configured absolute refresh-family lifetime (90 days by default). Deploy the compatible VS Code extension to every participant first, then set `COLLABORATION_CREDENTIAL_REFRESH_ENABLED=true` to enforce the 10-minute default access-token lifetime. Do not enable short access-token expiry while any participant still uses an older extension that cannot refresh credentials.
+
+The refresh family defaults to 30 days of inactivity and 90 days absolute lifetime. The access/refresh pair is stored together in VS Code SecretStorage; raw tokens are never written to workspace settings or logs. Protect the database and host because credential hashes and session metadata remain security-sensitive.
+
+
 ## Optional public HTTPS with Caddy
 
 Use this only on a host with a public DNS name and inbound TCP ports 80 and 443 (plus UDP 443 for HTTP/3). Point the domain's A/AAAA records to the host before starting Caddy. Copy `.env.example` to `.env` and set `COLLABORATION_DOMAIN` to the exact public hostname you control.
@@ -123,8 +132,8 @@ The realtime gateway limits each session to 32 simultaneous WebSocket connection
 
 ## Current limitations
 
-- One server instance only; the realtime room/presence model is in-process.
-- No horizontal scaling, distributed pub/sub, or P2P/relay connectivity.
+- The supplied Compose file starts one server instance. Multi-gateway PostgreSQL coordination exists in the server feature line, but this guide does not provide a load balancer or multi-instance operations recipe.
+- No P2P/relay connectivity.
 - The optional Caddy overlay handles TLS termination only; no SSO, account identity, organization management, or reverse-proxy authentication.
 - No automated backup schedule, off-host replication, backup encryption, retention management, or disaster-recovery service.
 - No local agent, shared terminal, debugger, or port-forwarding capability.

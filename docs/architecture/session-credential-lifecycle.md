@@ -1,6 +1,6 @@
 # Session credential lifecycle
 
-**Status:** Proposed  
+**Status:** Implemented on the feature branch chain in PRs #80 and #81; not merged or released.  
 **Date:** 2026-12-04  
 **Scope:** Session access credentials used by the HTTP API and realtime WebSocket transport.
 
@@ -20,7 +20,7 @@ Adding an expiry timestamp without a renewal protocol would turn a bounded crede
 - Support multiple gateways sharing authoritative PostgreSQL credential state.
 - Make renewal and WebSocket reconnect safe under concurrency and transient network failures.
 
-## Proposed credential model
+## Implemented credential model
 
 Each participant has one revocable credential family:
 
@@ -32,7 +32,7 @@ Each participant has one revocable credential family:
 
 The durations above are policy defaults to validate during implementation and threat review; centralize them, constrain configuration to safe bounds, and cover them with tests. Account-backed identity may later require a different policy.
 
-Invitation tokens are a separate credential class. The current invitation token is reusable for the lifetime of an active session and has no automatic expiry or dedicated owner-controlled rotation/revocation endpoint. It must never be accepted by the refresh endpoint. Design and implement invitation expiry, owner rotation/revocation, and join-abuse controls as a separate workstream; do not imply that access-token expiry secures invitations.
+Invitation tokens are a separate credential class. They are never accepted by the refresh endpoint. The invitation lifecycle is implemented separately in PRs #78 and #79: invitations have finite expiry, owner-controlled rotation/revocation, and PostgreSQL join/rotation serialization. Do not imply that access-token expiry secures invitations.
 
 ## Persistence and transaction requirements
 
@@ -78,12 +78,12 @@ A losing concurrent request must not accidentally revoke a newly issued family u
 
 ## Required implementation sequence
 
-1. Add repository contracts and domain tests for credential families, expiry, rotation, revocation, and reuse detection.
-2. Add PostgreSQL migration and transactional repository implementation plus real multi-gateway race tests.
-3. Add refresh HTTP endpoint, rate limits, error semantics, and access-expiry enforcement.
-4. Integrate SecretStorage pair handling, serialized refresh, proactive renewal, and reconnect coordination in the VS Code extension.
-5. Add realtime expiry/revalidation tests, deployment compatibility tests, operational documentation, and security review.
-6. Only then enable mandatory short-lived access credentials and remove the legacy no-expiry path.
+1. Add repository contracts and domain tests for credential families, expiry, rotation, revocation, and reuse detection. (Implemented on the feature branch.)
+2. Add PostgreSQL migration and transactional repository implementation plus real multi-gateway race tests. (Implemented on the feature branch.)
+3. Add refresh HTTP endpoint, rate limits, error semantics, and access-expiry enforcement. (Implemented on the feature branch; short access expiry remains opt-in.)
+4. Integrate SecretStorage pair handling, serialized refresh, proactive renewal, and reconnect coordination in the VS Code extension. (Implemented on the feature branch.)
+5. Add realtime expiry/revalidation tests, deployment compatibility tests, operational documentation, and security review. (Integration coverage and docs are in progress.)
+6. Only after compatible extension versions are deployed, set COLLABORATION_CREDENTIAL_REFRESH_ENABLED=true to enforce the configured short access-token lifetime.
 
 ## Security invariants
 
@@ -96,13 +96,13 @@ A losing concurrent request must not accidentally revoke a newly issued family u
 - Refresh rotation and reuse detection are atomic.
 - No credentials or credential hashes are exposed to clients, logs, or public audit payloads.
 
-## Open questions before implementation
+## Remaining validation
 
-- Confirm exact access, inactivity, and absolute lifetime defaults through threat review and UX testing.
-- Select an idempotent refresh strategy that handles legitimate concurrent extension requests without weakening replay detection.
-- Implement a separate invitation-token lifecycle: expiry, owner-controlled rotation/revocation, and join-abuse controls.
-- Define recovery UX when a refresh family is revoked or expires.
-- Define legacy-session migration behavior and minimum compatible extension/server versions.
+- Review the selected 10-minute access, 30-day inactivity, and 90-day absolute lifetime defaults through threat review and UX testing.
+- Validate multi-window refresh coordination under real VS Code integration tests; the client shares an operation ID and credential pair in one SecretStorage value.
+- Continue invitation join-abuse testing and operational review; expiry, owner rotation/revocation, and PostgreSQL serialization are implemented separately.
+- Exercise recovery UX when a refresh family is revoked or expires; the extension requires rejoin and retains unsent local edits in memory for the same session.
+- Publish minimum compatible extension/server versions and a deployment checklist before enabling short access-token expiry.
 
 ## References
 
