@@ -14,7 +14,7 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] In-memory and PostgreSQL repositories and migrations.
 - [x] PostgreSQL runtime bootstrap and real-database integration tests on the feature line.
 - [ ] Account identity, hardened auth, audit persistence, and organization management.
-- [ ] Automatic expiry and rotation for session access tokens (current tokens are revoked on leave/session close but do not expire by time).
+- [ ] Automatic expiry and rotation for session credentials. Current access tokens are revoked on leave/session close but do not expire by time; the proposed access/refresh lifecycle is documented in docs/architecture/session-credential-lifecycle.md.
 - [x] Active socket invalidation on credential revocation and participant role refresh.
 
 ## M2 — Realtime presence and transport
