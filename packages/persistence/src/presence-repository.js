@@ -476,10 +476,19 @@ export class PostgresPresenceRepository {
     validateUuid(sessionId, "sessionId");
     validateUuid(participantId, "participantId");
     if (!["editor", "viewer"].includes(role)) throw new TypeError("role must be editor or viewer.");
-    await this.pool.query(
-      "SELECT pg_notify('collaboration_presence_events', $1)",
-      [JSON.stringify({ type: "permission.changed", sessionId, participantId })]
-    );
+    await this.#transaction(async (client) => {
+      await client.query(
+        `UPDATE collaboration_presence_leases
+         SET role = $3
+         WHERE session_id = $1 AND participant_id = $2
+           AND lease_expires_at > clock_timestamp()`,
+        [sessionId, participantId, role]
+      );
+      await client.query(
+        "SELECT pg_notify('collaboration_presence_events', $1)",
+        [JSON.stringify({ type: "permission.changed", sessionId, participantId })]
+      );
+    });
     return true;
   }
 
