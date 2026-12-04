@@ -145,7 +145,7 @@ test("local capability authority creates grants only after host UI approval", as
     action: "input"
   }), true);
   assert.deepEqual(authority.getAuditEvents().map((event) => event.action), ["granted", "used"]);
-  assert.throws(() => authority.requestGrant({
+  await assert.rejects(authority.requestGrant({
     requesterParticipantId: "editor-1",
     capability: "terminal.session",
     resourceId: "terminal-1",
