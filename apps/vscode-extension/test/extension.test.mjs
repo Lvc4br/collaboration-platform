@@ -43,3 +43,9 @@ test("workspace sharing commands are explicitly available", () => {
   assert.ok(commands.includes("collaborationPlatform.enableWorkspaceSync"));
   assert.ok(commands.includes("collaborationPlatform.disableWorkspaceSync"));
 });
+
+test("shared terminal request command is contributed and activated", () => {
+  const commands = manifest.contributes.commands.map(command => command.command);
+  assert.ok(commands.includes("collaborationPlatform.requestTerminal"));
+  assert.ok(manifest.activationEvents.includes("onCommand:collaborationPlatform.requestTerminal"));
+});
