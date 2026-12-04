@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const require = createRequire(import.meta.url);
 const { SharedTerminalManager } = require("../src/shared-terminal-manager.js");
@@ -117,4 +120,69 @@ test("demoting the local participant closes the remote terminal and blocks new r
   await assert.rejects(manager.requestTerminal(), /Only an active editor/);
   assert.equal(sent.some((item) => item.type === "terminal.close"), false);
   await manager.stop();
+});
+
+test("owner approval starts a workspace-scoped shell and relays output to the editor", {
+  skip: process.platform === "win32",
+  timeout: 15_000
+}, async () => {
+  const root = mkdtempSync(join(tmpdir(), "collaboration-shared-terminal-"));
+  const workspace = join(root, "workspace");
+  mkdirSync(workspace);
+  const sent = [];
+  const outputLines = [];
+  const { vscode, terminals } = createVscodeMock();
+  vscode.workspace = { workspaceFolders: [{ uri: { fsPath: workspace } }] };
+  vscode.window.showWarningMessage = async () => "Approve shared terminal";
+  const realtime = {
+    sendMessage(type, payload) { sent.push({ type, payload }); return true; },
+    getParticipantRole(participantId) { return participantId === "editor-1" ? "editor" : "owner"; },
+    getParticipant(participantId) { return { participantId, displayName: "TCC teammate", role: "editor" }; }
+  };
+  const manager = new SharedTerminalManager({
+    vscode,
+    session: { sessionId: "session-owner", participantId: "owner-1", role: "owner" },
+    realtime,
+    output: { appendLine(line) { outputLines.push(line); } }
+  });
+  try {
+    assert.equal(await manager.start(), true);
+    await manager.handleMessage({
+      type: "terminal.request",
+      senderId: "editor-1",
+      payload: {
+        requestId: "123e4567-e89b-42d3-a456-426614174000",
+        requestedActions: ["input", "readOutput"],
+        requestedTtlMs: 60_000
+      }
+    });
+    const grant = sent.find((item) => item.type === "terminal.grant");
+    assert.ok(grant);
+    assert.equal(grant.payload.recipientParticipantId, "editor-1");
+    assert.equal(terminals.length, 1);
+
+    await manager.handleMessage({
+      type: "terminal.input",
+      senderId: "editor-1",
+      payload: {
+        terminalId: grant.payload.terminalId,
+        grantId: grant.payload.grantId,
+        dataBase64: Buffer.from("printf 'SHARED_MANAGER_OK\\\\n'; exit\\n").toString("base64")
+      }
+    });
+
+    const deadline = Date.now() + 5_000;
+    while (!sent.some((item) => item.type === "terminal.output" &&
+      Buffer.from(item.payload.dataBase64, "base64").toString("utf8").includes("SHARED_MANAGER_OK")) &&
+      Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    const terminalOutput = sent.find((item) => item.type === "terminal.output" &&
+      Buffer.from(item.payload.dataBase64, "base64").toString("utf8").includes("SHARED_MANAGER_OK"));
+    assert.ok(terminalOutput, "expected shell output to be relayed to the editor");
+    assert.equal(terminalOutput.payload.recipientParticipantId, "editor-1");
+  } finally {
+    await manager.stop();
+    rmSync(root, { recursive: true, force: true });
+  }
 });
