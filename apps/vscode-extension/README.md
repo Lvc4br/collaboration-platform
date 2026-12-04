@@ -14,6 +14,7 @@ The first VS Code extension for the Collaboration Platform.
 - Owner-only participant role management from the Participants view (editor/viewer), backed by the server's authorization checks.
 - Manual refresh of participant permissions from the authoritative session API.
 - Connection status: connecting, connected, reconnecting, offline.
+- Live Sessions summary with participant and role counts, focus/activity counts, and aggregate connection count.
 - Bounded exponential reconnect.
 - Bounded chunked document-transfer receiver with SHA-256 verification and timeout cleanup.
 - Large sync transfer metadata is preserved and transfer completion is verified before Yjs application.

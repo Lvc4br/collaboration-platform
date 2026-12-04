@@ -227,18 +227,34 @@ class RealtimeConnection {
 class SessionsProvider {
   constructor(context) {
     this.context = context;
+    this.participants = [];
+    this.connectionState = "offline";
     this._onDidChangeTreeData = new vscode.EventEmitter();
     this.onDidChangeTreeData = this._onDidChangeTreeData.event;
   }
   refresh() { this._onDidChangeTreeData.fire(); }
+  setParticipants(items) {
+    this.participants = Array.isArray(items) ? items : [];
+    this.refresh();
+  }
+  setConnectionState(state) {
+    this.connectionState = state;
+    this.refresh();
+  }
   getTreeItem(element) { return element; }
   getChildren() {
     const session = this.context.globalState.get(SESSION_KEY);
     if (!session) return [new vscode.TreeItem("No active session", vscode.TreeItemCollapsibleState.None)];
+    const summary = summarizeSessionParticipants(this.participants);
     return [
       new vscode.TreeItem(`Session ${session.sessionId.slice(0, 8)}`, vscode.TreeItemCollapsibleState.None),
+      new vscode.TreeItem(`Connection: ${this.connectionState}`, vscode.TreeItemCollapsibleState.None),
       new vscode.TreeItem(`Your role: ${session.role}`, vscode.TreeItemCollapsibleState.None),
-      new vscode.TreeItem(`Connected as: ${session.displayName}`, vscode.TreeItemCollapsibleState.None)
+      new vscode.TreeItem(`Connected as: ${session.displayName}`, vscode.TreeItemCollapsibleState.None),
+      new vscode.TreeItem(`Participants: ${summary.participants}`, vscode.TreeItemCollapsibleState.None),
+      new vscode.TreeItem(`Roles: ${summary.owners} owners · ${summary.editors} editors · ${summary.viewers} viewers`, vscode.TreeItemCollapsibleState.None),
+      new vscode.TreeItem(`Activity: ${summary.focused} focused · ${summary.idle} idle · ${summary.active} active`, vscode.TreeItemCollapsibleState.None),
+      new vscode.TreeItem(`Connections: ${summary.connections}`, vscode.TreeItemCollapsibleState.None)
     ];
   }
 }
@@ -323,7 +339,7 @@ function activate(context) {
     };
     status.text = `$(radio-tower) Collaboration: ${active ? labels[connectionState] : "Offline"}`;
     status.tooltip = active ? `Collaboration session · ${connectionState}` : "No active collaboration session";
-    sessions.refresh();
+    sessions.setConnectionState(active ? connectionState : "offline");
   };
 
   function setConnectionState(state) {
@@ -356,6 +372,7 @@ function activate(context) {
     if (realtime) realtime.stop();
     realtime = null;
     participants.setParticipants([]);
+    sessions.setParticipants([]);
     setConnectionState("offline");
   }
 
@@ -397,6 +414,7 @@ function activate(context) {
       },
       onParticipants: (items) => {
         participants.setParticipants(items);
+        sessions.setParticipants(items);
         documentSync?.setParticipants(items);
       },
       onRoleChanged: async ({ participantId, role }) => {
