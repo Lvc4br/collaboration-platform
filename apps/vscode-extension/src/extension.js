@@ -538,7 +538,8 @@ function activate(context) {
         const result = await api("/v1/sessions", { method: "POST", body: JSON.stringify({ displayName: name }) });
         await saveSession(result, name);
         await vscode.env.clipboard.writeText(`${result.sessionId}:${result.inviteToken}`);
-        void vscode.window.showInformationMessage(vscode.l10n.t("Session created. Invitation copied to clipboard."));
+        const expiresAt = new Date(result.inviteExpiresAt).toLocaleString();
+        void vscode.window.showInformationMessage(vscode.l10n.t("Session created. Invitation copied to clipboard. Expires: {0}", expiresAt));
       } catch (error) {
         void vscode.window.showErrorMessage(vscode.l10n.t("Could not start session: {0}", error.message));
       }
@@ -565,7 +566,65 @@ function activate(context) {
         await saveSession(result, name);
         void vscode.window.showInformationMessage(vscode.l10n.t("You joined the session."));
       } catch (error) {
-        void vscode.window.showErrorMessage(vscode.l10n.t("Could not join session: {0}", error.message));
+        const message = /Session or invitation not found/i.test(error.message)
+          ? vscode.l10n.t("Invitation is invalid, expired, or revoked. Ask the owner to copy a new invitation.")
+          : error.message;
+        void vscode.window.showErrorMessage(vscode.l10n.t("Could not join session: {0}", message));
+      }
+    }),
+    vscode.commands.registerCommand("collaborationPlatform.copyInvitation", async () => {
+      try {
+        const session = context.globalState.get(SESSION_KEY);
+        const token = await context.secrets.get(TOKEN_KEY);
+        if (!session || !token) {
+          void vscode.window.showInformationMessage(vscode.l10n.t("You are not in a session."));
+          return;
+        }
+        if (session.role !== "owner") {
+          void vscode.window.showWarningMessage(vscode.l10n.t("Only the session owner can manage its invitation."));
+          return;
+        }
+        const invitation = await api(
+          `/v1/sessions/${encodeURIComponent(session.sessionId)}/invitation/rotate`,
+          { method: "POST", headers: { authorization: `Bearer ${token}` } }
+        );
+        await vscode.env.clipboard.writeText(`${session.sessionId}:${invitation.inviteToken}`);
+        const expiresAt = new Date(invitation.inviteExpiresAt).toLocaleString();
+        void vscode.window.showInformationMessage(vscode.l10n.t(
+          "New invitation copied. Previous invitations are invalid. Expires: {0}", expiresAt
+        ));
+      } catch (error) {
+        void vscode.window.showErrorMessage(vscode.l10n.t("Could not rotate invitation: {0}", error.message));
+      }
+    }),
+    vscode.commands.registerCommand("collaborationPlatform.revokeInvitation", async () => {
+      try {
+        const session = context.globalState.get(SESSION_KEY);
+        const token = await context.secrets.get(TOKEN_KEY);
+        if (!session || !token) {
+          void vscode.window.showInformationMessage(vscode.l10n.t("You are not in a session."));
+          return;
+        }
+        if (session.role !== "owner") {
+          void vscode.window.showWarningMessage(vscode.l10n.t("Only the session owner can manage its invitation."));
+          return;
+        }
+        const revokeLabel = vscode.l10n.t("Revoke invitation");
+        const confirmation = await vscode.window.showWarningMessage(
+          vscode.l10n.t("Revoke the current invitation? Existing participants will remain connected."),
+          { modal: true },
+          revokeLabel
+        );
+        if (confirmation !== revokeLabel) return;
+        const result = await api(
+          `/v1/sessions/${encodeURIComponent(session.sessionId)}/invitation`,
+          { method: "DELETE", headers: { authorization: `Bearer ${token}` } }
+        );
+        void vscode.window.showInformationMessage(result.revoked
+          ? vscode.l10n.t("Invitation revoked. Existing participants remain connected.")
+          : vscode.l10n.t("There is no active invitation to revoke."));
+      } catch (error) {
+        void vscode.window.showErrorMessage(vscode.l10n.t("Could not revoke invitation: {0}", error.message));
       }
     }),
     vscode.commands.registerCommand("collaborationPlatform.enableWorkspaceSync", async () => {
