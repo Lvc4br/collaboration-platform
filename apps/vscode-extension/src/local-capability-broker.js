@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { EventEmitter } from "node:events";
 
 export class LocalCapabilityBroker extends EventEmitter {
@@ -46,11 +48,13 @@ export class LocalCapabilityBroker extends EventEmitter {
 
   #forwardTerminalEvent(eventName, event) {
     if (this.#stopped) return;
+    const grant = this.#knownGrants.get(event.grantId);
+    if (!grant) return;
     this.#authority.authorize({
       grantId: event.grantId,
       participantId: event.recipientParticipantId,
       capability: "terminal.session",
-      resourceId: event.terminalId,
+      resourceId: grant.resourceId,
       action: "readOutput"
     }).then(() => {
       if (!this.#stopped) this.emit(eventName, event);
@@ -186,21 +190,27 @@ export class LocalCapabilityBroker extends EventEmitter {
 
   async startTerminal({ grantId, terminalId, cwd }) {
     this.#assertAvailable();
+    let canonicalWorkingDirectory;
+    try { canonicalWorkingDirectory = realpathSync(cwd); }
+    catch { throw new Error("The selected terminal working directory is unavailable."); }
+    const resourceId = createHash("sha256").update(canonicalWorkingDirectory).digest("hex");
     const grant = this.#authority.getActiveGrants().find((item) =>
       item.id === grantId && item.capability === "terminal.session" &&
-      item.resourceId === terminalId && item.actions.includes("input") &&
-      item.actions.includes("readOutput")
+      item.resourceId === resourceId && item.actions.includes("start") &&
+      item.actions.includes("input") && item.actions.includes("readOutput")
     );
     if (!grant) {
-      throw new Error("An active host-approved terminal grant is required.");
+      throw new Error("An active host-approved grant for this exact workspace directory is required.");
     }
-    return this.#agent.startTerminal({ grantId, terminalId, cwd });
+    return this.#agent.startTerminal({ grantId, terminalId, cwd: canonicalWorkingDirectory });
   }
 
   async sendTerminalInput({ grantId, terminalId, participantId, dataBase64 }) {
+    const grant = this.#knownGrants.get(grantId);
+    if (!grant) throw new Error("Terminal grant is not registered on this host.");
     await this.authorize({
       grantId, participantId, capability: "terminal.session",
-      resourceId: terminalId, action: "input"
+      resourceId: grant.resourceId, action: "input"
     });
     return this.#agent.sendTerminalInput({ grantId, terminalId, participantId, dataBase64 });
   }
