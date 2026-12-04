@@ -1,6 +1,6 @@
 # Session credential lifecycle
 
-**Status:** Proposed  
+**Status:** Implemented on the feature branch chain in PRs #80 and #81; not merged or released.  
 **Date:** 2026-12-04  
 **Scope:** Session access credentials used by the HTTP API and realtime WebSocket transport.
 
@@ -20,7 +20,7 @@ Adding an expiry timestamp without a renewal protocol would turn a bounded crede
 - Support multiple gateways sharing authoritative PostgreSQL credential state.
 - Make renewal and WebSocket reconnect safe under concurrency and transient network failures.
 
-## Proposed credential model
+## Implemented credential model
 
 Each participant has one revocable credential family:
 
@@ -32,7 +32,7 @@ Each participant has one revocable credential family:
 
 The durations above are policy defaults to validate during implementation and threat review; centralize them, constrain configuration to safe bounds, and cover them with tests. Account-backed identity may later require a different policy.
 
-Invitation tokens are a separate credential class. The current invitation token is reusable for the lifetime of an active session and has no automatic expiry or dedicated owner-controlled rotation/revocation endpoint. It must never be accepted by the refresh endpoint. Design and implement invitation expiry, owner rotation/revocation, and join-abuse controls as a separate workstream; do not imply that access-token expiry secures invitations.
+Invitation tokens are a separate credential class. They are never accepted by the refresh endpoint. The invitation lifecycle is implemented separately in PRs #78 and #79: invitations have finite expiry, owner-controlled rotation/revocation, and PostgreSQL join/rotation serialization. Do not imply that access-token expiry secures invitations.
 
 ## Persistence and transaction requirements
 
