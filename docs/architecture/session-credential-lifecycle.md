@@ -78,12 +78,12 @@ A losing concurrent request must not accidentally revoke a newly issued family u
 
 ## Required implementation sequence
 
-1. Add repository contracts and domain tests for credential families, expiry, rotation, revocation, and reuse detection.
-2. Add PostgreSQL migration and transactional repository implementation plus real multi-gateway race tests.
-3. Add refresh HTTP endpoint, rate limits, error semantics, and access-expiry enforcement.
-4. Integrate SecretStorage pair handling, serialized refresh, proactive renewal, and reconnect coordination in the VS Code extension.
-5. Add realtime expiry/revalidation tests, deployment compatibility tests, operational documentation, and security review.
-6. Only then enable mandatory short-lived access credentials and remove the legacy no-expiry path.
+1. Add repository contracts and domain tests for credential families, expiry, rotation, revocation, and reuse detection. (Implemented on the feature branch.)
+2. Add PostgreSQL migration and transactional repository implementation plus real multi-gateway race tests. (Implemented on the feature branch.)
+3. Add refresh HTTP endpoint, rate limits, error semantics, and access-expiry enforcement. (Implemented on the feature branch; short access expiry remains opt-in.)
+4. Integrate SecretStorage pair handling, serialized refresh, proactive renewal, and reconnect coordination in the VS Code extension. (Implemented on the feature branch.)
+5. Add realtime expiry/revalidation tests, deployment compatibility tests, operational documentation, and security review. (Integration coverage and docs are in progress.)
+6. Only after compatible extension versions are deployed, set COLLABORATION_CREDENTIAL_REFRESH_ENABLED=true to enforce the configured short access-token lifetime.
 
 ## Security invariants
 
@@ -96,13 +96,13 @@ A losing concurrent request must not accidentally revoke a newly issued family u
 - Refresh rotation and reuse detection are atomic.
 - No credentials or credential hashes are exposed to clients, logs, or public audit payloads.
 
-## Open questions before implementation
+## Remaining validation
 
-- Confirm exact access, inactivity, and absolute lifetime defaults through threat review and UX testing.
-- Select an idempotent refresh strategy that handles legitimate concurrent extension requests without weakening replay detection.
-- Implement a separate invitation-token lifecycle: expiry, owner-controlled rotation/revocation, and join-abuse controls.
-- Define recovery UX when a refresh family is revoked or expires.
-- Define legacy-session migration behavior and minimum compatible extension/server versions.
+- Review the selected 10-minute access, 30-day inactivity, and 90-day absolute lifetime defaults through threat review and UX testing.
+- Validate multi-window refresh coordination under real VS Code integration tests; the client shares an operation ID and credential pair in one SecretStorage value.
+- Continue invitation join-abuse testing and operational review; expiry, owner rotation/revocation, and PostgreSQL serialization are implemented separately.
+- Exercise recovery UX when a refresh family is revoked or expires; the extension requires rejoin and retains unsent local edits in memory for the same session.
+- Publish minimum compatible extension/server versions and a deployment checklist before enabling short access-token expiry.
 
 ## References
 
