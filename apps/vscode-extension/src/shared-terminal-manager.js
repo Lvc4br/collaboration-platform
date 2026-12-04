@@ -60,7 +60,7 @@ class SharedTerminalManager {
           const approve = this.vscode.l10n.t("Approve shared terminal");
           const choice = await this.vscode.window.showWarningMessage(
             this.vscode.l10n.t(
-              "{0} requests an interactive terminal on this computer. This allows them to run commands in the approved workspace folder: {1}. Approve only if you trust this participant.",
+              "{0} requests an interactive shell on this computer. It starts in {1}, but commands run with your OS account's permissions and can access other files outside that folder. Approve only if you trust this participant.",
               displayName, this.workspaceDirectory
             ),
             { modal: true },
