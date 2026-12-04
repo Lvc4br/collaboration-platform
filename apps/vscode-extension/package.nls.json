@@ -28,8 +28,8 @@
   "Could not request a shared terminal: {0}": "Could not request a shared terminal: {0}",
   "Could not stop shared terminals: {0}": "Could not stop shared terminals: {0}",
   "Approve shared terminal": "Approve shared terminal",
-  "{0} requests an interactive terminal on this computer. This allows them to run commands in the approved workspace folder: {1}. Approve only if you trust this participant.": "{0} requests an interactive terminal on this computer. This allows them to run commands in the approved workspace folder: {1}. Approve only if you trust this participant.",
   "Shared terminal · host": "Shared terminal · host",
   "Shared terminal · {0}": "Shared terminal · {0}",
-  "The session owner did not approve the shared terminal request.": "The session owner did not approve the shared terminal request."
+  "The session owner did not approve the shared terminal request.": "The session owner did not approve the shared terminal request.",
+  "{0} requests an interactive shell on this computer. It starts in {1}, but commands run with your OS account's permissions and can access other files outside that folder. Approve only if you trust this participant.": "{0} requests an interactive shell on this computer. It starts in {1}, but commands run with your OS account's permissions and can access other files outside that folder. Approve only if you trust this participant."
 }
