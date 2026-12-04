@@ -140,7 +140,7 @@ Keep COLLABORATION_CREDENTIAL_REFRESH_ENABLED=false until all participant comput
 
 - The platform is pre-alpha. Keep a normal Git remote and commit frequently; do not use a collaboration session as the only copy of TCC work.
 - The server uses invitation bearer credentials, not personal accounts. Treat invitations as passwords.
-- Shared terminal is an early pipe-based pilot, not a true PTY. Full-screen tools such as editors or process monitors that require a TTY, terminal resize, and some interactive programs are unsupported. Do not use it for destructive commands or sensitive production operations.
+- Shared terminal is an early pipe-based pilot, not a true PTY. Full-screen tools such as editors or process monitors that require a TTY, terminal resize, and some interactive programs are unsupported. Avoid detached/background processes and long-running jobs; process-tree cleanup is platform-dependent. Do not use it for destructive commands or sensitive production operations.
 - Terminal relay currently requires participants to connect through the same realtime gateway; multi-gateway terminal relay is not implemented.
 - Debugging and port forwarding are not available. Do not improvise them through protocol messages or remote shell scripts.
 - The pilot does not provide a browser dashboard, SSO, organization controls, or a Marketplace update channel.
