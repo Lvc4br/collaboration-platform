@@ -74,6 +74,19 @@ class SharedTerminalManager {
         agent: this.agent,
         hostParticipantId: this.session.participantId
       });
+      this.broker.on("stopped", ({ reasonCode } = {}) => {
+        for (const [terminalId, active] of this.activeHostTerminals) {
+          this.#disposeHostTerminal(active.hostTerminalState);
+          this.realtime.sendMessage("terminal.close", {
+            terminalId,
+            grantId: active.grantId,
+            recipientParticipantId: active.participantId,
+            reasonCode: "revoked"
+          });
+        }
+        this.activeHostTerminals.clear();
+        this.output.appendLine("Shared terminal broker stopped: " + (reasonCode ?? "unknown"));
+      });
       this.broker.on("terminalOutput", (event) => {
         const active = this.activeHostTerminals.get(event.terminalId);
         if (!active || active.grantId !== event.grantId ||
