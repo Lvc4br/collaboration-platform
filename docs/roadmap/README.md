@@ -59,7 +59,8 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] Live cross-gateway participant role-change notifications and local VS Code permission-state reconciliation.
 - [x] Live session summary with connection, participant, role, activity, and aggregate connection counts.
 - [x] Reproducible VSIX packaging with a downloadable CI artifact (not a Marketplace release).
-- [ ] Accessibility, localization, UX polish, and Marketplace release.
+- [x] Screen-reader labels for session/participant trees and Brazilian Portuguese localization for manifest and runtime UI.
+- [ ] Broader accessibility audit, additional locales, UX polish, and Marketplace release.
 
 ## M5 — Secure local capabilities
 - [x] Scoped capability-grant domain with local-host consent, editor-only grants, expiry, resource/action checks, revocation, and structured audit events.
