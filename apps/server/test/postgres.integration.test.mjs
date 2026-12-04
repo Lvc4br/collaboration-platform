@@ -64,7 +64,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     });
 
     assert.deepEqual(await runMigrations(scopedPool), [
-      "001_initial.sql", "002_document_journal.sql", "003_document_snapshots.sql", "004_presence_leases.sql", "005_presence_delete_notifications.sql", "006_document_awareness_leases.sql", "007_presence_activity_leases.sql", "008_realtime_rate_limits.sql"
+      "001_initial.sql", "002_document_journal.sql", "003_document_snapshots.sql", "004_presence_leases.sql", "005_presence_delete_notifications.sql", "006_document_awareness_leases.sql", "007_presence_activity_leases.sql", "008_realtime_rate_limits.sql", "009_invitation_expiry.sql"
     ]);
     assert.deepEqual(await runMigrations(scopedPool), []);
 
@@ -437,6 +437,11 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       await once(ownerSocket, "open");
       assert.equal((await ownerSnapshotPromise).type, "session.snapshot");
 
+      const ownerJoinPromise = new Promise((resolve, reject) => {
+        ownerSocket.once("message", (data) => resolve(JSON.parse(data.toString())));
+        ownerSocket.once("error", reject);
+      });
+
       const guestResponse = await fetch(`${gatewayOne.baseUrl}/v1/sessions/${host.sessionId}/join`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -445,10 +450,55 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       assert.equal(guestResponse.status, 201);
       const guest = await guestResponse.json();
 
-      const ownerJoinPromise = new Promise((resolve, reject) => {
-        ownerSocket.once("message", (data) => resolve(JSON.parse(data.toString())));
-        ownerSocket.once("error", reject);
-      });
+      const rotateInvitationResponse = await fetch(
+        `${gatewayTwo.baseUrl}/v1/sessions/${host.sessionId}/invitation/rotate`,
+        { method: "POST", headers: { authorization: `Bearer ${host.accessToken}` } }
+      );
+      assert.equal(rotateInvitationResponse.status, 200);
+      const rotatedInvitation = await rotateInvitationResponse.json();
+
+      const staleInvitationResponse = await fetch(
+        `${gatewayOne.baseUrl}/v1/sessions/${host.sessionId}/join`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ displayName: "Stale invitation", inviteToken: host.inviteToken })
+        }
+      );
+      assert.equal(staleInvitationResponse.status, 404);
+
+      const crossGatewayJoin = await fetch(
+        `${gatewayTwo.baseUrl}/v1/sessions/${host.sessionId}/join`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ displayName: "Rotated invitation", inviteToken: rotatedInvitation.inviteToken })
+        }
+      );
+      assert.equal(crossGatewayJoin.status, 201);
+      const rotatedGuest = await crossGatewayJoin.json();
+      const rotatedGuestLeave = await fetch(
+        `${gatewayTwo.baseUrl}/v1/sessions/${host.sessionId}/participants/me`,
+        { method: "DELETE", headers: { authorization: `Bearer ${rotatedGuest.accessToken}` } }
+      );
+      assert.equal(rotatedGuestLeave.status, 200);
+
+      const revokeInvitationResponse = await fetch(
+        `${gatewayOne.baseUrl}/v1/sessions/${host.sessionId}/invitation`,
+        { method: "DELETE", headers: { authorization: `Bearer ${host.accessToken}` } }
+      );
+      assert.deepEqual(await revokeInvitationResponse.json(), { revoked: true });
+
+      const revokedCrossGatewayJoin = await fetch(
+        `${gatewayTwo.baseUrl}/v1/sessions/${host.sessionId}/join`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ displayName: "Revoked invitation", inviteToken: rotatedInvitation.inviteToken })
+        }
+      );
+      assert.equal(revokedCrossGatewayJoin.status, 404);
+
       guestSocket = new WebSocket(gatewayTwo.wsUrl, {
         headers: { authorization: `Bearer ${guest.accessToken}` }
       });

@@ -51,6 +51,11 @@ if (!Number.isInteger(presenceLeaseMs) || presenceLeaseMs < 10_000 || presenceLe
   throw new Error("COLLABORATION_PRESENCE_LEASE_MS must be an integer between 10000 and 600000.");
 }
 
+const invitationLifetimeMs = Number.parseInt(process.env.COLLABORATION_INVITATION_LIFETIME_MS ?? "86400000", 10);
+if (!Number.isInteger(invitationLifetimeMs) || invitationLifetimeMs < 300_000 || invitationLifetimeMs > 604_800_000) {
+  throw new Error("COLLABORATION_INVITATION_LIFETIME_MS must be an integer between 300000 and 604800000.");
+}
+
 let pool;
 let server;
 let realtime;
@@ -92,6 +97,7 @@ async function start() {
 
   server = createCollaborationServer({
     repository,
+    invitationLifetimeMs,
     onParticipantRoleChanged: (event) => presenceRepository.notifyParticipantRoleChange(event)
   });
   const allowedOrigins = (process.env.COLLABORATION_ALLOWED_ORIGINS ?? "")

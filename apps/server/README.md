@@ -17,7 +17,9 @@ The server binds to 127.0.0.1:4317 by default. Set PORT to change the port.
 
 - GET /health
 - POST /v1/sessions — create a session
-- POST /v1/sessions/:id/join — join with an invitation token
+- POST /v1/sessions/:id/join — join with an unexpired invitation token
+- POST /v1/sessions/:id/invitation/rotate — owner rotates the invitation; returns the new secret once
+- DELETE /v1/sessions/:id/invitation — owner revokes the current invitation
 - GET /v1/sessions/:id — read session metadata with a bearer token
 - PATCH /v1/sessions/:id/participants/:participantId — owner changes role to editor or viewer
 - DELETE /v1/sessions/:id/participants/me — leave a session
@@ -42,6 +44,7 @@ Important configuration:
 - COLLABORATION_ALLOWED_ORIGINS for exact browser origins
 - COLLABORATION_MAX_PENDING_UPGRADES (1–1000; default 64)
 - COLLABORATION_PRESENCE_LEASE_MS (10,000–600,000; default 90,000)
+- COLLABORATION_INVITATION_LIFETIME_MS (300,000–604,800,000; default 86,400,000 / 24 hours)
 - COLLABORATION_MAX_CONNECTIONS_PER_SESSION (1–1,000; default 32; cluster-wide in PostgreSQL mode)
 - COLLABORATION_MAX_TOTAL_CONNECTIONS (1–5,000; default 500; cluster-wide in PostgreSQL mode)
 
@@ -52,5 +55,6 @@ Do not commit database credentials. Use a secret manager or deployment environme
 - Cluster-wide presence and connection admission require PostgreSQL mode; in-memory mode is process-local.
 - The cluster-wide limits use PostgreSQL advisory locks and active connection leases; they do not provide a multi-region global consensus system.
 - Participant role changes are fanned out to connected gateways through the PostgreSQL presence notification stream; authorization is still revalidated on every realtime operation.
+- Invitation credentials are finite-lived and owner-rotatable/revocable on this feature line; existing invitations are backfilled with their original creation time plus 24 hours, so invitations older than that expire at migration time.
 - Workspace file writes, path authorization, terminal, debugger, and remote execution are not implemented.
 - This remains pre-alpha software; do not expose an unreviewed deployment publicly.

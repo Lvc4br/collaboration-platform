@@ -10,7 +10,9 @@ const DEFAULT_RATE_LIMITS = Object.freeze({
   joinSession: 20,
   readSession: 120,
   changeRole: 30,
-  leaveSession: 20
+  leaveSession: 20,
+  rotateInvitation: 10,
+  revokeInvitation: 10
 });
 const tokenHash = (token) => createHash("sha256").update(token).digest("hex");
 const newToken = () => randomBytes(32).toString("base64url");
@@ -68,8 +70,16 @@ function bearerToken(request) {
 export function createCollaborationServer({
   repository = new InMemorySessionRepository(),
   rateLimits = {},
+  invitationLifetimeMs = 24 * 60 * 60 * 1000,
+  now = () => Date.now(),
   onParticipantRoleChanged
 } = {}) {
+  if (!Number.isSafeInteger(invitationLifetimeMs) ||
+      invitationLifetimeMs < 5 * 60 * 1000 ||
+      invitationLifetimeMs > 7 * 24 * 60 * 60 * 1000) {
+    throw new RangeError("invitationLifetimeMs must be between 5 minutes and 7 days.");
+  }
+  if (typeof now !== "function") throw new TypeError("now must be a function.");
   const limits = { ...DEFAULT_RATE_LIMITS, ...rateLimits };
   for (const [name, limit] of Object.entries(limits)) {
     if (!Number.isSafeInteger(limit) || limit < 1) {
@@ -82,33 +92,33 @@ export function createCollaborationServer({
   function enforceRateLimit(request, key) {
     const limit = limits[key];
     if (limit === undefined) throw new TypeError(`Unknown rate limit: ${key}`);
-    const now = Date.now();
+    const currentTime = now();
     const address = request.socket.remoteAddress ?? "unknown";
     const bucketKey = `${address}:${key}`;
     let bucket = rateLimitBuckets.get(bucketKey);
     if (!bucket) {
       if (rateLimitBuckets.size >= 10_000) {
         for (const [existingKey, item] of rateLimitBuckets) {
-          if (now - item.startedAt >= RATE_LIMIT_WINDOW_MS) rateLimitBuckets.delete(existingKey);
+          if (currentTime - item.startedAt >= RATE_LIMIT_WINDOW_MS) rateLimitBuckets.delete(existingKey);
         }
         if (rateLimitBuckets.size >= 10_000) {
           throw new HttpError(429, "Rate-limit capacity is temporarily exhausted.", { "retry-after": "60" });
         }
       }
-      bucket = { startedAt: now, count: 0 };
+      bucket = { startedAt: currentTime, count: 0 };
       rateLimitBuckets.set(bucketKey, bucket);
-    } else if (now - bucket.startedAt >= RATE_LIMIT_WINDOW_MS) {
-      bucket.startedAt = now;
+    } else if (currentTime - bucket.startedAt >= RATE_LIMIT_WINDOW_MS) {
+      bucket.startedAt = currentTime;
       bucket.count = 0;
     }
     if (bucket.count >= limit) {
-      const retryAfter = Math.max(1, Math.ceil((RATE_LIMIT_WINDOW_MS - (now - bucket.startedAt)) / 1000));
+      const retryAfter = Math.max(1, Math.ceil((RATE_LIMIT_WINDOW_MS - (currentTime - bucket.startedAt)) / 1000));
       throw new HttpError(429, "Too many requests. Retry after the rate-limit window.", { "retry-after": String(retryAfter) });
     }
     bucket.count += 1;
     if (++rateLimitOperations % 256 === 0) {
       for (const [key, item] of rateLimitBuckets) {
-        if (now - item.startedAt >= RATE_LIMIT_WINDOW_MS) rateLimitBuckets.delete(key);
+        if (currentTime - item.startedAt >= RATE_LIMIT_WINDOW_MS) rateLimitBuckets.delete(key);
       }
     }
   }
@@ -134,11 +144,13 @@ export function createCollaborationServer({
         });
         const accessToken = newToken();
         const inviteToken = newToken();
+        const inviteExpiresAt = new Date(now() + invitationLifetimeMs).toISOString();
 
         await repository.createSession({
           session,
           accessTokenHash: tokenHash(accessToken),
-          inviteTokenHash: tokenHash(inviteToken)
+          inviteTokenHash: tokenHash(inviteToken),
+          inviteExpiresAt
         });
 
         return send(response, 201, {
@@ -147,6 +159,7 @@ export function createCollaborationServer({
           role: "owner",
           accessToken,
           inviteToken,
+          inviteExpiresAt,
           session
         });
       }
@@ -177,6 +190,47 @@ export function createCollaborationServer({
           role: "viewer",
           accessToken
         });
+      }
+
+      const invitationMatch = /^\/v1\/sessions\/([0-9a-f-]+)\/invitation(?:\/(rotate))?$/.exec(path);
+      if (invitationMatch && (request.method === "POST" || request.method === "DELETE")) {
+        const [, sessionId, rotatePath] = invitationMatch;
+        const rotate = request.method === "POST" && rotatePath === "rotate";
+        const revoke = request.method === "DELETE" && rotatePath === undefined;
+        if (!rotate && !revoke) throw new HttpError(404, "Route not found.");
+        enforceRateLimit(request, rotate ? "rotateInvitation" : "revokeInvitation");
+
+        const identity = await repository.getAccessIdentity(tokenHash(bearerToken(request)));
+        if (!identity || identity.sessionId !== sessionId) {
+          throw new HttpError(401, "Invalid session credentials.");
+        }
+
+        try {
+          if (rotate) {
+            const inviteToken = newToken();
+            const inviteExpiresAt = new Date(now() + invitationLifetimeMs).toISOString();
+            const rotated = await repository.rotateInvitation({
+              sessionId,
+              actorId: identity.participantId,
+              inviteTokenHash: tokenHash(inviteToken),
+              inviteExpiresAt
+            });
+            if (!rotated) throw new HttpError(404, "Session invitation not found.");
+            return send(response, 200, { inviteToken, inviteExpiresAt });
+          }
+
+          const revoked = await repository.revokeInvitation({
+            sessionId,
+            actorId: identity.participantId
+          });
+          return send(response, 200, { revoked });
+        } catch (error) {
+          if (error instanceof HttpError) throw error;
+          if (/Only the session owner/.test(error.message)) {
+            throw new HttpError(403, "Only the session owner can manage its invitation.");
+          }
+          throw error;
+        }
       }
 
       const sessionMatch = /^\/v1\/sessions\/([0-9a-f-]+)$/.exec(path);
