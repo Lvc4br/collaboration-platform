@@ -18,6 +18,14 @@ test("extension commands and configuration are declared", () => {
   assert.ok(commands.includes("collaborationPlatform.leaveSession"));
   assert.ok(manifest.contributes.configuration.properties["collaborationPlatform.serverUrl"]);
 });
+test("owner invitation management commands are contributed and activated", () => {
+  const commands = manifest.contributes.commands.map(command => command.command);
+  assert.ok(commands.includes("collaborationPlatform.copyInvitation"));
+  assert.ok(commands.includes("collaborationPlatform.revokeInvitation"));
+  assert.ok(manifest.activationEvents.includes("onCommand:collaborationPlatform.copyInvitation"));
+  assert.ok(manifest.activationEvents.includes("onCommand:collaborationPlatform.revokeInvitation"));
+});
+
 test("workspace sharing commands are explicitly available", () => {
   const commands = manifest.contributes.commands.map(command => command.command);
   assert.ok(commands.includes("collaborationPlatform.enableWorkspaceSync"));
