@@ -77,8 +77,8 @@
   "Could not request a shared terminal: {0}": "Não foi possível solicitar um terminal compartilhado: {0}",
   "Could not stop shared terminals: {0}": "Não foi possível interromper os terminais compartilhados: {0}",
   "Approve shared terminal": "Aprovar terminal compartilhado",
-  "{0} requests an interactive terminal on this computer. This allows them to run commands in the approved workspace folder: {1}. Approve only if you trust this participant.": "{0} solicitou um terminal interativo neste computador. Isso permite executar comandos na pasta de trabalho aprovada: {1}. Aprove somente se confiar nesta pessoa.",
   "Shared terminal · host": "Terminal compartilhado · anfitrião",
   "Shared terminal · {0}": "Terminal compartilhado · {0}",
-  "The session owner did not approve the shared terminal request.": "O responsável pela sessão não aprovou a solicitação de terminal compartilhado."
+  "The session owner did not approve the shared terminal request.": "O responsável pela sessão não aprovou a solicitação de terminal compartilhado.",
+  "{0} requests an interactive shell on this computer. It starts in {1}, but commands run with your OS account's permissions and can access other files outside that folder. Approve only if you trust this participant.": "{0} solicitou um shell interativo neste computador. Ele será iniciado em {1}, mas os comandos serão executados com as permissões da sua conta do sistema e poderão acessar outros arquivos fora dessa pasta. Aprove somente se confiar nesta pessoa."
 }
