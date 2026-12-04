@@ -577,7 +577,7 @@ function activate(context) {
     const expiresAt = Date.parse(credentials?.accessExpiresAt ?? session?.accessExpiresAt);
     if (session && Number.isFinite(expiresAt) && expiresAt <= Date.now() + 30_000) {
       try {
-        await refreshCredentials();
+        await refreshCredentials(credentials.accessExpiresAt);
       } catch (error) {
         await handleCredentialFailure(error);
         throw error;
