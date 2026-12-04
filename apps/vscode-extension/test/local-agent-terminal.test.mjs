@@ -48,7 +48,7 @@ test("local agent binds shell startup to a registered grant and emits bounded ou
     await client.startTerminal({ terminalId: "terminal-allowed", grantId, cwd: workspace });
     await client.sendTerminalInput({
       terminalId: "terminal-allowed", grantId, participantId: granteeParticipantId,
-      dataBase64: Buffer.from("printf 'COLLABORATION_AGENT_OK\\\\n'; exit\\n").toString("base64")
+      dataBase64: Buffer.from("printf 'COLLABORATION_AGENT_OK\\n'; exit\n").toString("base64")
     });
 
     const deadline = Date.now() + 5_000;
