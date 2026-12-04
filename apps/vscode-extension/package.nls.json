@@ -18,5 +18,18 @@
   "copyInvitationCommand": "Collaboration: Copy New Invitation",
   "revokeInvitationCommand": "Collaboration: Revoke Invitation",
   "requestSharedTerminalCommand": "Request Shared Terminal",
-  "emergencyStopSharedTerminalCommand": "Emergency Stop Shared Terminals"
+  "emergencyStopSharedTerminalCommand": "Emergency Stop Shared Terminals",
+  "Only an active editor can request a shared terminal.": "Only an active editor can request a shared terminal.",
+  "The collaboration connection is not ready.": "The collaboration connection is not ready.",
+  "Terminal request sent to the session owner.": "Terminal request sent to the session owner.",
+  "Only the session owner can stop shared terminals.": "Only the session owner can stop shared terminals.",
+  "Shared terminals were stopped. Start a new collaboration session to request terminal access again.": "Shared terminals were stopped. Start a new collaboration session to request terminal access again.",
+  "Join a collaboration session first.": "Join a collaboration session first.",
+  "Could not request a shared terminal: {0}": "Could not request a shared terminal: {0}",
+  "Could not stop shared terminals: {0}": "Could not stop shared terminals: {0}",
+  "Approve shared terminal": "Approve shared terminal",
+  "{0} requests an interactive terminal on this computer. This allows them to run commands in the approved workspace folder: {1}. Approve only if you trust this participant.": "{0} requests an interactive terminal on this computer. This allows them to run commands in the approved workspace folder: {1}. Approve only if you trust this participant.",
+  "Shared terminal · host": "Shared terminal · host",
+  "Shared terminal · {0}": "Shared terminal · {0}",
+  "The session owner did not approve the shared terminal request.": "The session owner did not approve the shared terminal request."
 }
