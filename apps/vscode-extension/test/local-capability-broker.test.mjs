@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LocalCapabilityBroker } from "../src/local-capability-broker.js";
@@ -48,6 +48,8 @@ test("terminal broker binds a grant to the canonical workspace directory", async
   const root = mkdtempSync(join(tmpdir(), "collaboration-terminal-"));
   const workspace = join(root, "workspace");
   const other = join(root, "other");
+  mkdirSync(workspace);
+  mkdirSync(other);
   const { broker, grant, calls } = setupBroker(workspace);
   try {
     await broker.requestGrant({});
