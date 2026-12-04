@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LocalCapabilityBroker } from "../src/local-capability-broker.js";
+import { LocalCapabilityBroker } from "../src/local-capability-broker.mjs";
 
 function setupBroker(workspaceDirectory) {
   const resourceId = createHash("sha256").update(realpathSync(workspaceDirectory)).digest("hex");
