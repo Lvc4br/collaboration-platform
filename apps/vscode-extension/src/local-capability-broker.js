@@ -1,4 +1,6 @@
-export class LocalCapabilityBroker {
+import { EventEmitter } from "node:events";
+
+export class LocalCapabilityBroker extends EventEmitter {
   #authority;
   #agent;
   #hostParticipantId;
@@ -6,6 +8,7 @@ export class LocalCapabilityBroker {
   #stoppedReason = null;
 
   constructor({ authority, agent, hostParticipantId }) {
+    super();
     if (!authority || typeof authority.requestGrant !== "function" ||
         typeof authority.authorize !== "function" ||
         typeof authority.getActiveGrants !== "function") {
@@ -28,6 +31,30 @@ export class LocalCapabilityBroker {
     });
     this.#agent.on?.("exit", () => {
       this.#forceStop();
+    });
+    this.#agent.on?.("terminalOutput", (event) => {
+      this.#forwardTerminalEvent("terminalOutput", event);
+    });
+    this.#agent.on?.("terminalExit", (event) => {
+      this.#forwardTerminalEvent("terminalExit", event);
+    });
+    this.#agent.on?.("terminalError", (event) => {
+      this.#forwardTerminalEvent("terminalError", event);
+    });
+  }
+
+  #forwardTerminalEvent(eventName, event) {
+    if (this.#stopped) return;
+    this.#authority.authorize({
+      grantId: event.grantId,
+      participantId: event.recipientParticipantId,
+      capability: "terminal.session",
+      resourceId: event.terminalId,
+      action: "readOutput"
+    }).then(() => {
+      if (!this.#stopped) this.emit(eventName, event);
+    }).catch(() => {
+      this.revokeGrant(event.grantId).catch(() => this.#forceStop());
     });
   }
 
@@ -145,6 +172,36 @@ export class LocalCapabilityBroker {
       throw error;
     }
     return count;
+  }
+
+  async startTerminal({ grantId, terminalId, cwd }) {
+    this.#assertAvailable();
+    const grant = this.#authority.getActiveGrants().find((item) =>
+      item.id === grantId && item.capability === "terminal.session" &&
+      item.resourceId === terminalId && item.actions.includes("input") &&
+      item.actions.includes("readOutput")
+    );
+    if (!grant) {
+      throw new Error("An active host-approved terminal grant is required.");
+    }
+    return this.#agent.startTerminal({ grantId, terminalId, cwd });
+  }
+
+  async sendTerminalInput({ grantId, terminalId, participantId, dataBase64 }) {
+    await this.authorize({
+      grantId, participantId, capability: "terminal.session",
+      resourceId: terminalId, action: "input"
+    });
+    return this.#agent.sendTerminalInput({ grantId, terminalId, participantId, dataBase64 });
+  }
+
+  async closeTerminal({ grantId, terminalId }) {
+    this.#assertAvailable();
+    try {
+      return await this.#agent.closeTerminal({ grantId, terminalId });
+    } finally {
+      await this.revokeGrant(grantId);
+    }
   }
 
   async emergencyStop() {
