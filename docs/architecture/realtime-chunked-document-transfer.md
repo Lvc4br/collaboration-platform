@@ -1,0 +1,37 @@
+# Realtime chunked document transfer
+
+The realtime gateway transfers Yjs document state over authenticated WebSocket connections without placing large payloads in a single frame.
+
+## Inbound flow
+
+1. The participant must have opened and subscribed to the document.
+2. `document.transfer.start` reserves bounded per-connection memory and declares the transfer UUID, document ID, byte length, chunk size, and SHA-256 digest.
+3. `document.transfer.chunk` accepts canonical base64 chunks (maximum 48 KiB raw), including out-of-order arrival and identical retries.
+4. `document.transfer.complete` verifies the payload and digest. The gateway merges it into a temporary Yjs document, then atomically stores a full snapshot against the current durable sequence before mutating the live replica or notifying subscribers.
+5. The completed update is relayed to other sockets subscribed to the same document using a separate outbound transfer.
+6. `document.transfer.abort`, document close, disconnect, timeout, checksum failure, or gateway shutdown releases reserved memory.
+
+Viewer participants cannot start, append, or complete document writes. Client-originated transfer metadata containing the server-only sync state vector is rejected.
+
+## Outbound and reconnect synchronization
+
+Large `document.open` snapshots and `document.sync.request` responses use the same chunked transfer protocol. The `document.transfer.start` envelope can include a bounded `syncStateVectorBase64` value so the VS Code client can associate the completed update with the server state vector used for reconciliation.
+
+The VS Code transfer receiver verifies the complete payload before the document-sync manager applies it to Yjs. On reconnect, the manager compares local pending updates with the latest server state vector and retries unacknowledged local changes. Transfers do not resume across a new WebSocket connection; the client restarts synchronization from the current state.
+
+## Persistence
+
+The repository `storeSnapshot` operation uses a row lock and expected sequence in PostgreSQL. It stores the full merged snapshot and removes represented journal rows in the same transaction. A transfer UUID is recorded as an idempotency receipt; retrying the same UUID with different update bytes is rejected. The in-memory implementation mirrors these semantics for tests and development.
+
+## Limits and backpressure
+
+- 16 MiB maximum assembled transfer; two active transfers per connection and 16 MiB aggregate reservation.
+- 48 KiB maximum raw chunk.
+- 30-second inactivity expiry.
+- 8 starts, 400 chunks, and 32 control operations per minute per connection.
+- Outbound chunks are sent sequentially and each WebSocket send is awaited. A send blocked for five seconds closes the slow peer with code 1013. The buffered socket queue is capped at 2 MiB.
+- The normal single-frame document update limit remains 64 KiB.
+
+## Current boundaries
+
+The gateway and VS Code adapter currently operate as a single-process collaboration service. Distributed presence/document fan-out, transfer resume across reconnects, terminal/debug/port-forwarding capabilities, and production deployment hardening remain future work.
