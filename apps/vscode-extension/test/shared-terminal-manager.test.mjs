@@ -197,3 +197,43 @@ test("owner approval starts a workspace-scoped shell and relays output to the ed
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("host denial prevents shell creation and returns a terminal denial", {
+  skip: process.platform === "win32",
+  timeout: 15_000
+}, async () => {
+  const root = mkdtempSync(join(tmpdir(), "collaboration-terminal-deny-"));
+  const workspace = join(root, "workspace");
+  mkdirSync(workspace);
+  const sent = [];
+  const { vscode, terminals } = createVscodeMock();
+  vscode.workspace = { workspaceFolders: [{ uri: { fsPath: workspace } }] };
+  vscode.window.showWarningMessage = async () => undefined;
+  const manager = new SharedTerminalManager({
+    vscode,
+    session: { sessionId: "session-owner", participantId: "owner-1", role: "owner" },
+    realtime: {
+      sendMessage(type, payload) { sent.push({ type, payload }); return true; },
+      getParticipantRole() { return "editor"; },
+      getParticipant() { return { displayName: "Unapproved participant" }; }
+    },
+    output: { appendLine() {} }
+  });
+  try {
+    assert.equal(await manager.start(), true);
+    await manager.handleMessage({
+      type: "terminal.request", senderId: "editor-1",
+      payload: {
+        requestId: "323e4567-e89b-42d3-a456-426614174000",
+        requestedActions: ["input", "readOutput"], requestedTtlMs: 60_000
+      }
+    });
+    const denial = sent.find((item) => item.type === "terminal.deny");
+    assert.equal(denial?.payload.reasonCode, "host-denied");
+    assert.equal(denial?.payload.recipientParticipantId, "editor-1");
+    assert.equal(terminals.length, 0);
+  } finally {
+    await manager.stop();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
