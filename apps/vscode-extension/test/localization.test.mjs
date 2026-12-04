@@ -22,7 +22,8 @@ test("every localized extension manifest token has default and pt-BR values", ()
 test("runtime session and participant labels have Brazilian Portuguese translations", () => {
   for (const key of [
     "No active session", "Connection: {0}", "Your role: {0}", "Participants: {0}",
-    "No online participants", "Owner", "Editor", "Viewer", "Focused", "Idle", "Active"
+    "No online participants", "Owner", "Editor", "Viewer", "Focused", "Idle", "Active",
+    "1 connection", "{0} connections"
   ]) {
     assert.equal(typeof runtimePortuguese[key], "string", `Missing runtime translation: ${key}`);
   }
