@@ -24,6 +24,7 @@ async function setup({
   maxPendingUpgrades,
   invitationLifetimeMs,
   accessTokenLifetimeMs,
+  credentialRefreshEnabled,
   refreshIdleLifetimeMs,
   refreshAbsoluteLifetimeMs,
   now
@@ -33,6 +34,7 @@ async function setup({
     repository,
     ...(invitationLifetimeMs === undefined ? {} : { invitationLifetimeMs }),
     ...(accessTokenLifetimeMs === undefined ? {} : { accessTokenLifetimeMs }),
+    ...(credentialRefreshEnabled === undefined ? {} : { credentialRefreshEnabled }),
     ...(refreshIdleLifetimeMs === undefined ? {} : { refreshIdleLifetimeMs }),
     ...(refreshAbsoluteLifetimeMs === undefined ? {} : { refreshAbsoluteLifetimeMs }),
     ...(now === undefined ? {} : { now }),
@@ -96,6 +98,7 @@ test("access tokens expire and refresh rotates both credentials", async () => {
   const env = await setup({
     repository, now,
     accessTokenLifetimeMs: 60_000,
+    credentialRefreshEnabled: true,
     refreshIdleLifetimeMs: 24 * 60 * 60 * 1000,
     refreshAbsoluteLifetimeMs: 24 * 60 * 60 * 1000
   });
