@@ -29,6 +29,7 @@ export class LocalAgentClient extends EventEmitter {
   #lastResponseSequence = 0;
   #pending = new Map();
   #closing = false;
+  #handshakeComplete = false;
   #sessionId = null;
   #hostParticipantId = null;
 
@@ -47,7 +48,7 @@ export class LocalAgentClient extends EventEmitter {
   }
 
   get ready() {
-    return Boolean(this.#child?.connected && this.#sessionId && this.#hostParticipantId);
+    return Boolean(this.#handshakeComplete && this.#child?.connected && this.#sessionId && this.#hostParticipantId);
   }
 
   async start({ sessionId, hostParticipantId }) {
@@ -58,6 +59,7 @@ export class LocalAgentClient extends EventEmitter {
     this.#sessionId = sessionId;
     this.#hostParticipantId = hostParticipantId;
     this.#closing = false;
+    this.#handshakeComplete = false;
     this.#child = this.#spawn(this.#agentPath, [], {
       stdio: ["ignore", "ignore", "ignore", "ipc"],
       env: safeEnvironment(),
@@ -66,7 +68,7 @@ export class LocalAgentClient extends EventEmitter {
     this.#child.on("message", (message) => this.#handleMessage(message));
     this.#child.on("error", (error) => this.#fail(error));
     this.#child.on("exit", (code, signal) => {
-      if (!this.#closing) this.#fail(new Error(`Local agent exited unexpectedly (${code ?? signal ?? "unknown"}).`));
+      if (!this.#closing && this.#child) this.#fail(new Error(`Local agent exited unexpectedly (${code ?? signal ?? "unknown"}).`));
       this.emit("exit", { code, signal });
     });
 
@@ -81,6 +83,7 @@ export class LocalAgentClient extends EventEmitter {
       this.#fail(new Error("Local agent handshake did not match this session and host."));
       throw new Error("Local agent handshake failed.");
     }
+    this.#handshakeComplete = true;
     this.emit("ready", { sessionId, hostParticipantId, agentVersion: ready.payload.agentVersion });
     return ready.payload;
   }
@@ -209,6 +212,7 @@ export class LocalAgentClient extends EventEmitter {
       this.#child = null;
       this.#sessionId = null;
       this.#hostParticipantId = null;
+      this.#handshakeComplete = false;
     }
   }
 
@@ -222,6 +226,7 @@ export class LocalAgentClient extends EventEmitter {
     this.#child = null;
     this.#sessionId = null;
     this.#hostParticipantId = null;
-    this.emit("error", error);
+    this.#handshakeComplete = false;
+    this.emit("agentError", error);
   }
 }
