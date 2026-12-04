@@ -49,3 +49,8 @@ test("shared terminal request command is contributed and activated", () => {
   assert.ok(commands.includes("collaborationPlatform.requestTerminal"));
   assert.ok(manifest.activationEvents.includes("onCommand:collaborationPlatform.requestTerminal"));
 });
+
+test("VSIX packaging includes the isolated local terminal agent directory", async () => {
+  const packaging = await readFile(new URL("../../../scripts/package-vsix.mjs", import.meta.url), "utf8");
+  assert.match(packaging, /\["src", "resources", "agent"\]/);
+});
