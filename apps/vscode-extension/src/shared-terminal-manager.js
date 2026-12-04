@@ -423,6 +423,24 @@ class SharedTerminalManager {
     }
   }
 
+  async emergencyStop() {
+    if (this.session.role !== "owner" || !this.broker) {
+      throw new Error(this.vscode.l10n.t("Only the session owner can stop shared terminals."));
+    }
+    await this.broker.emergencyStop();
+    for (const [terminalId, active] of this.activeHostTerminals) {
+      this.#disposeHostTerminal(active.hostTerminalState);
+      this.realtime.sendMessage("terminal.close", {
+        terminalId,
+        grantId: active.grantId,
+        recipientParticipantId: active.participantId,
+        reasonCode: "revoked"
+      });
+    }
+    this.activeHostTerminals.clear();
+    return true;
+  }
+
   async stop() {
     if (this.stopped) return;
     this.stopped = true;
