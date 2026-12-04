@@ -250,6 +250,7 @@ export class LocalCapabilityAuthority {
       actorParticipantId,
       ...(reasonCode ? { reasonCode } : {})
     }, this.#now()));
+    if (this.#audit.length > 10_000) this.#audit.shift();
   }
 
   async requestGrant(input) {
@@ -272,12 +273,19 @@ export class LocalCapabilityAuthority {
     if (!Number.isSafeInteger(ttlMs) || ttlMs < 1 || ttlMs > MAX_GRANT_TTL_MS) {
       throw new RangeError("Capability grants must expire within one hour.");
     }
+    const allowedActions = CAPABILITY_ACTIONS[capability];
+    if (!Array.isArray(actions) || actions.length < 1 || actions.length > allowedActions.length ||
+        new Set(actions).size !== actions.length || actions.some((action) => !allowedActions.includes(action))) {
+      throw new TypeError("Capability actions must be a non-empty, unique subset of the capability's allowed actions.");
+    }
+    const now = this.#now();
+    if (!Number.isFinite(now)) throw new TypeError("now must return a finite timestamp.");
 
     const role = await this.#resolveParticipantRole(requesterParticipantId);
     if (role !== "editor") {
       throw new CapabilityAuthorizationError("ROLE_NOT_ALLOWED", "Only an active editor can request a local capability.");
     }
-    const expiry = this.#now() + ttlMs;
+    const expiry = now + ttlMs;
     const approval = await this.#promptForConsent(Object.freeze({
       sessionId: this.#sessionId,
       hostParticipantId: this.#hostParticipantId,
@@ -312,7 +320,7 @@ export class LocalCapabilityAuthority {
       resourceId,
       actions,
       expiresAt: new Date(expiry).toISOString()
-    }, this.#now());
+    }, now);
     this.#grants.set(grant.id, grant);
     this.#record("granted", grant, this.#hostParticipantId, "local-user-approved");
     return grant;
@@ -365,8 +373,9 @@ export class LocalCapabilityAuthority {
 
   revoke({ grantId, actorParticipantId, reasonCode = "host-revoked" }) {
     this.#assertHost(actorParticipantId);
+    requireIdentifier(grantId, "grantId");
     const grant = this.#grants.get(grantId);
-    if (!grant) return false;
+    if (!grant || grant.status !== "active") return false;
     const revoked = revokeCapabilityGrant(grant, {
       hostParticipantId: this.#hostParticipantId,
       revokedByParticipantId: actorParticipantId,
@@ -379,6 +388,7 @@ export class LocalCapabilityAuthority {
 
   revokeParticipant({ participantId, actorParticipantId, reasonCode = "participant-left" }) {
     this.#assertHost(actorParticipantId);
+    requireIdentifier(participantId, "participantId");
     let count = 0;
     for (const [grantId, grant] of this.#grants) {
       if (grant.granteeParticipantId !== participantId || grant.status !== "active") continue;
