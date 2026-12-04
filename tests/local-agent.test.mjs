@@ -143,3 +143,23 @@ test("local agent client rejects grants outside its bound session and host", asy
     await agent.shutdown();
   }
 });
+
+
+test("local agent can restart with fresh IPC sequence state and no restored grants", async () => {
+  const agent = new LocalAgentClient({ agentPath });
+  await agent.start({ sessionId: "session-1", hostParticipantId: "host-1" });
+  const grant = createGrant();
+  await agent.registerGrant(grant);
+  await agent.shutdown();
+
+  await agent.start({ sessionId: "session-1", hostParticipantId: "host-1" });
+  assert.equal(agent.ready, true);
+  await assert.rejects(agent.authorize({
+    grantId: grant.id,
+    participantId: "editor-1",
+    capability: "terminal.session",
+    resourceId: "terminal-1",
+    action: "input"
+  }), (error) => error.code === "GRANT_DENIED");
+  await agent.shutdown();
+});
