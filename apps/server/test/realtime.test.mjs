@@ -1059,6 +1059,117 @@ test("active websocket connections use the latest owner-assigned participant rol
   }
 });
 
+test("shared-terminal messages are routed to the owner or authorized editor by role", { timeout: 20000 }, async () => {
+  const env = await setup();
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const ownerMessages = createMessageQueue(owner);
+    await once(owner, "open");
+    await ownerMessages.next("session.snapshot");
+
+    const join = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Terminal editor", inviteToken: host.inviteToken })
+    });
+    assert.equal(join.status, 201);
+    const guest = await join.json();
+    const editor = connect(env.wsUrl, guest.accessToken);
+    const editorMessages = createMessageQueue(editor);
+    await once(editor, "open");
+    await editorMessages.next("session.snapshot");
+    await ownerMessages.next("session.join");
+
+    const promote = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/participants/${guest.participantId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", authorization: `Bearer ${host.accessToken}` },
+      body: JSON.stringify({ role: "editor" })
+    });
+    assert.equal(promote.status, 200);
+    await ownerMessages.next("permission.changed");
+    await editorMessages.next("permission.changed");
+
+    const requestId = randomUUID();
+    sendEnvelope(editor, "terminal.request", {
+      requestId, requestedActions: ["input", "readOutput"], requestedTtlMs: 900_000
+    }, host.sessionId);
+    const request = await ownerMessages.next("terminal.request");
+    assert.equal(request.senderId, guest.participantId);
+    assert.equal(request.payload.requestId, requestId);
+
+    const terminalId = "terminal-1";
+    const grantId = randomUUID();
+    sendEnvelope(owner, "terminal.grant", {
+      requestId, terminalId, grantId, recipientParticipantId: guest.participantId,
+      actions: ["input", "readOutput"], expiresAt: new Date(Date.now() + 600_000).toISOString()
+    }, host.sessionId);
+    const grant = await editorMessages.next("terminal.grant");
+    assert.equal(grant.senderId, host.participantId);
+    assert.equal(grant.payload.grantId, grantId);
+
+    sendEnvelope(editor, "terminal.input", {
+      terminalId, grantId, dataBase64: Buffer.from("npm test\r").toString("base64")
+    }, host.sessionId);
+    const input = await ownerMessages.next("terminal.input");
+    assert.equal(input.senderId, guest.participantId);
+    assert.equal(input.payload.grantId, grantId);
+
+    sendEnvelope(editor, "terminal.resize", { terminalId, grantId, cols: 120, rows: 40 }, host.sessionId);
+    assert.equal((await ownerMessages.next("terminal.resize")).payload.cols, 120);
+
+    sendEnvelope(owner, "terminal.output", {
+      terminalId, recipientParticipantId: guest.participantId, sequence: 0,
+      dataBase64: Buffer.from("all tests passed\r\n").toString("base64")
+    }, host.sessionId);
+    assert.equal((await editorMessages.next("terminal.output")).payload.sequence, 0);
+
+    sendEnvelope(editor, "terminal.close", {
+      terminalId, grantId, reasonCode: "participant-closed"
+    }, host.sessionId);
+    assert.equal((await ownerMessages.next("terminal.close")).payload.reasonCode, "participant-closed");
+
+    sendEnvelope(owner, "terminal.exit", {
+      terminalId, recipientParticipantId: guest.participantId, exitCode: 0
+    }, host.sessionId);
+    assert.equal((await editorMessages.next("terminal.exit")).payload.exitCode, 0);
+
+    const demote = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/participants/${guest.participantId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", authorization: `Bearer ${host.accessToken}` },
+      body: JSON.stringify({ role: "viewer" })
+    });
+    assert.equal(demote.status, 200);
+    await ownerMessages.next("permission.changed");
+    await editorMessages.next("permission.changed");
+
+    sendEnvelope(editor, "terminal.request", {
+      requestId: randomUUID(), requestedActions: ["input"], requestedTtlMs: 60_000
+    }, host.sessionId);
+    const deniedRequest = await editorMessages.next("protocol.error");
+    assert.equal(deniedRequest.payload.code, "TERMINAL_ROLE_DENIED");
+    await expectNoMessage(owner);
+
+    sendEnvelope(owner, "terminal.output", {
+      terminalId, recipientParticipantId: guest.participantId, sequence: 1,
+      dataBase64: Buffer.from("must not reach viewer").toString("base64")
+    }, host.sessionId);
+    const invalidRecipient = await ownerMessages.next("protocol.error");
+    assert.equal(invalidRecipient.payload.code, "TERMINAL_RECIPIENT_INVALID");
+
+    sendEnvelope(editor, "terminal.input", {
+      terminalId, grantId, dataBase64: Buffer.from("whoami\r").toString("base64")
+    }, host.sessionId);
+    const deniedInput = await editorMessages.next("protocol.error");
+    assert.equal(deniedInput.payload.code, "TERMINAL_ROLE_DENIED");
+
+    owner.close();
+    editor.close();
+  } finally {
+    await env.close();
+  }
+});
+
 test("revoked participant access closes an already-established websocket on its next message", { timeout: 15000 }, async () => {
   const env = await setup();
   try {
