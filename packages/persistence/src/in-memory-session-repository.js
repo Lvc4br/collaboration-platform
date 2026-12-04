@@ -17,7 +17,9 @@ export class InMemorySessionRepository {
 
   async createSession({ session, accessTokenHash, inviteTokenHash, inviteExpiresAt }) {
     if (this.#sessions.has(session.id)) throw new Error("Session already exists.");
-    const expiresAt = Date.parse(inviteExpiresAt);
+    const expiresAt = inviteExpiresAt === undefined
+      ? this.#now() + 24 * 60 * 60 * 1000
+      : Date.parse(inviteExpiresAt);
     if (!Number.isFinite(expiresAt) || expiresAt <= this.#now()) {
       throw new RangeError("Invitation expiry must be a future timestamp.");
     }
