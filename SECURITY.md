@@ -6,12 +6,19 @@ This project is in pre-alpha. Do not use it to expose production workspaces, ter
 
 Do not publish exploitable vulnerability details in a public issue. Use GitHub private vulnerability reporting when enabled. Include affected component/version, impact, reproducible steps, and mitigation if known. Do not include real credentials, customer data, or private source code.
 
+## Current credential limitation
+
+Session access tokens are cryptographically random bearer credentials and are stored as hashes by the persistence layer. They are revoked when the participant leaves or the owner closes the session. **They do not currently have automatic time-based expiry.** A token that is copied or stolen may remain valid until one of those revocation events occurs.
+
+This is a known pre-alpha limitation, not a production security guarantee. Do not expose tokens in logs, screenshots, issue reports, shell history, or shared files. Short-lived token expiry, rotation, recovery/revocation controls, and account-backed authentication remain planned work.
+
 ## Security principles
 
 - Least privilege for every participant and local agent.
 - Explicit consent before terminal, filesystem, debug, or port access.
 - No implicit execution of commands received from remote participants.
-- Strong authentication and short-lived, revocable session credentials.
+- Session credentials must be revocable; automatic expiry and rotation are required before production use and are not yet implemented.
 - Authorization enforced server-side, not only in the UI.
 - Audit security-sensitive actions.
 - Protect secrets and sensitive files by default.
+- Remote Collaboration Platform servers must use HTTPS; plaintext HTTP is permitted only for loopback development.
