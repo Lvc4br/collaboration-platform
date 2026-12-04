@@ -71,7 +71,8 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] Add a LocalCapabilityBroker that synchronizes the host consent authority and agent registry, rolling back grants or force-stopping the agent on IPC failures.
 - [ ] Wire LocalCapabilityAuthority and LocalAgentClient into VS Code host-consent UI and authenticated session request flow.
 - [ ] Local agent and explicit capability grants wired to OS-level operations.
-- [ ] Private/shared terminal with command consent and audit.
+- [x] Early host-approved shared-shell pilot with editor-only grants, bounded IPC, expiry/revocation, and emergency stop. Limitations: pipe-based (not PTY), same-gateway relay, host-user OS permissions; workspace is only the initial working directory.
+- [ ] True PTY terminal parity, cross-gateway terminal relay, and OS-level process isolation.
 - [ ] Debugging and port forwarding with consent and audit.
 - [ ] Revocation and local emergency stop.
 
