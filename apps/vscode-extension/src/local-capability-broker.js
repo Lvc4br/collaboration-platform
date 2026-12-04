@@ -167,7 +167,12 @@ export class LocalCapabilityBroker {
     await this.#authority.resetEmergencyStop({
       actorParticipantId: this.#hostParticipantId
     });
-    await this.#agent.resetEmergencyStop({ locallyApproved: true });
+    try {
+      await this.#agent.resetEmergencyStop({ locallyApproved: true });
+    } catch (error) {
+      this.#agent.forceTerminate?.();
+      throw error;
+    }
     this.#stopped = false;
     this.#stoppedReason = null;
     return true;
