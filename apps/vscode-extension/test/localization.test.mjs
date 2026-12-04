@@ -6,6 +6,7 @@ const root = new URL("../", import.meta.url);
 const readJson = async (path) => JSON.parse(await readFile(new URL(path, root), "utf8"));
 const manifest = await readJson("package.json");
 const extensionSource = await readFile(new URL("src/extension.js", root), "utf8");
+const terminalManagerSource = await readFile(new URL("src/shared-terminal-manager.js", root), "utf8");
 const defaultStrings = await readJson("package.nls.json");
 const portugueseStrings = await readJson("package.nls.pt-br.json");
 const runtimePortuguese = await readJson("l10n/bundle.l10n.pt-br.json");
@@ -32,7 +33,8 @@ test("runtime session and participant labels have Brazilian Portuguese translati
 
 
 test("every runtime localization key used by the extension has a pt-BR translation", () => {
-  const keys = [...extensionSource.matchAll(/vscode\.l10n\.t\("([^"]+)"/g)].map((match) => match[1]);
+  const keys = [extensionSource, terminalManagerSource]
+    .flatMap((source) => [...source.matchAll(/vscode\.l10n\.t\("([^"]+)"/g)].map((match) => match[1]));
   assert.ok(keys.length >= 30, "Expected broad runtime localization coverage");
   for (const key of keys) {
     assert.equal(typeof runtimePortuguese[key], "string", `Missing runtime translation: ${key}`);
