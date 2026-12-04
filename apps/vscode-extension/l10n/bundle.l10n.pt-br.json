@@ -65,5 +65,7 @@
   "Revoke the current invitation? Existing participants will remain connected.": "Revogar o convite atual? Os participantes que já entraram continuarão conectados.",
   "Invitation revoked. Existing participants remain connected.": "Convite revogado. Os participantes que já entraram continuarão conectados.",
   "There is no active invitation to revoke.": "Não há convite ativo para revogar.",
-  "Could not revoke invitation: {0}": "Não foi possível revogar o convite: {0}"
+  "Could not revoke invitation: {0}": "Não foi possível revogar o convite: {0}",
+  "Session credentials are unavailable. Rejoin with a new invitation.": "As credenciais da sessão não estão disponíveis. Entre novamente usando um novo convite.",
+  "Session credentials could not be renewed. Rejoin with a fresh invitation. Unsent local edits are being kept in memory.": "Não foi possível renovar as credenciais da sessão. Entre novamente com um novo convite. As edições locais ainda não enviadas estão sendo mantidas na memória."
 }
