@@ -34,6 +34,7 @@ export class LocalCapabilityBroker {
   }
 
   #forceStop() {
+    if (this.#stopped) return;
     this.#stopped = true;
     try {
       this.#authority.revokeSession({
