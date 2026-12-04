@@ -180,6 +180,7 @@ function handle(message) {
 }
 
 process.on("message", handle);
+process.channel?.ref();
 process.on("disconnect", () => {
   grants.clear();
   process.exit(0);

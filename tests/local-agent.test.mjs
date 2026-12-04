@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { LocalAgentClient } from "../apps/vscode-extension/src/local-agent-client.js";
+import { LocalCapabilityBroker } from "../apps/vscode-extension/src/local-capability-broker.js";
+import { LocalCapabilityAuthority } from "../packages/capabilities/src/index.js";
 
 const agentPath = fileURLToPath(new URL("../apps/vscode-extension/agent/agent.js", import.meta.url));
 
@@ -162,4 +164,126 @@ test("local agent can restart with fresh IPC sequence state and no restored gran
     action: "input"
   }), (error) => error.code === "GRANT_DENIED");
   await agent.shutdown();
+});
+
+
+test("local capability broker registers only host-approved grants and checks authority plus agent", async () => {
+  const agent = new LocalAgentClient({ agentPath });
+  await agent.start({ sessionId: "session-1", hostParticipantId: "host-1" });
+  const authority = new LocalCapabilityAuthority({
+    sessionId: "session-1",
+    hostParticipantId: "host-1",
+    resolveParticipantRole: async (id) => id === "editor-1" ? "editor" : null,
+    promptForConsent: async () => true
+  });
+  const broker = new LocalCapabilityBroker({ authority, agent, hostParticipantId: "host-1" });
+  try {
+    const grant = await broker.requestGrant({
+      requesterParticipantId: "editor-1",
+      capability: "terminal.session",
+      resourceId: "terminal-1",
+      actions: ["input", "readOutput"]
+    });
+    assert.equal(broker.getActiveGrants().length, 1);
+    const authorized = await broker.authorize({
+      grantId: grant.id,
+      participantId: "editor-1",
+      capability: "terminal.session",
+      resourceId: "terminal-1",
+      action: "input"
+    });
+    assert.equal(authorized.type, "agent.authorized");
+    assert.equal(await broker.revokeGrant(grant.id), true);
+    await assert.rejects(broker.authorize({
+      grantId: grant.id,
+      participantId: "editor-1",
+      capability: "terminal.session",
+      resourceId: "terminal-1",
+      action: "input"
+    }), (error) => error.code === "GRANT_INACTIVE");
+    assert.equal(broker.getActiveGrants().length, 0);
+  } finally {
+    await agent.shutdown();
+  }
+});
+
+test("local capability broker propagates participant revocation and emergency stop", async () => {
+  let allowResume = true;
+  const agent = new LocalAgentClient({ agentPath });
+  await agent.start({ sessionId: "session-1", hostParticipantId: "host-1" });
+  const authority = new LocalCapabilityAuthority({
+    sessionId: "session-1",
+    hostParticipantId: "host-1",
+    resolveParticipantRole: async () => "editor",
+    promptForConsent: async (prompt) => prompt.action === "reset-emergency-stop" ? allowResume : true
+  });
+  const broker = new LocalCapabilityBroker({ authority, agent, hostParticipantId: "host-1" });
+  try {
+    const first = await broker.requestGrant({
+      requesterParticipantId: "editor-1", capability: "terminal.session",
+      resourceId: "terminal-1", actions: ["input"]
+    });
+    assert.equal(await broker.revokeParticipant("editor-1"), 1);
+    assert.equal(agent.ready, true);
+    assert.equal(broker.stopped, false);
+    await agent.ping();
+    await assert.rejects(broker.authorize({
+      grantId: first.id, participantId: "editor-1", capability: "terminal.session",
+      resourceId: "terminal-1", action: "input"
+    }), (error) => error.code === "GRANT_INACTIVE");
+
+    const second = await broker.requestGrant({
+      requesterParticipantId: "editor-2", capability: "terminal.session",
+      resourceId: "terminal-2", actions: ["input"]
+    });
+    assert.equal(await broker.emergencyStop(), true);
+    assert.equal(broker.stopped, true);
+    await assert.rejects(broker.authorize({
+      grantId: second.id, participantId: "editor-2", capability: "terminal.session",
+      resourceId: "terminal-2", action: "input"
+    }), (error) => error.code === "EMERGENCY_STOP");
+
+    allowResume = false;
+    await assert.rejects(broker.resetEmergencyStop(), (error) => error.code === "LOCAL_CONSENT_REQUIRED");
+    allowResume = true;
+    assert.equal(await broker.resetEmergencyStop(), true);
+    assert.equal(broker.stopped, false);
+  } finally {
+    await agent.shutdown();
+  }
+});
+
+test("local capability broker fails closed if agent grant registration fails", async () => {
+  let revoked = false;
+  let terminated = false;
+  const authority = new LocalCapabilityAuthority({
+    sessionId: "session-1",
+    hostParticipantId: "host-1",
+    resolveParticipantRole: async () => "editor",
+    promptForConsent: async () => true
+  });
+  const agent = {
+    ready: true,
+    on() {},
+    async registerGrant() { throw new Error("IPC unavailable"); },
+    async authorize() { throw new Error("unreachable"); },
+    async revokeGrant() {},
+    async emergencyStop() {},
+    forceTerminate() { terminated = true; }
+  };
+  const originalRevoke = authority.revoke.bind(authority);
+  authority.revoke = (input) => {
+    revoked = true;
+    return originalRevoke(input);
+  };
+  const broker = new LocalCapabilityBroker({ authority, agent, hostParticipantId: "host-1" });
+  await assert.rejects(broker.requestGrant({
+    requesterParticipantId: "editor-1",
+    capability: "terminal.session",
+    resourceId: "terminal-1",
+    actions: ["input"]
+  }), /IPC unavailable/);
+  assert.equal(revoked, true);
+  assert.equal(terminated, true);
+  assert.equal(broker.stopped, true);
 });
