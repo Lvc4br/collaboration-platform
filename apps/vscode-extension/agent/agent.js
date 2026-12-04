@@ -18,6 +18,7 @@ let outgoingSequence = 0;
 let ready = false;
 let emergencyStopped = false;
 let activeSessionId = null;
+let trustedHostParticipantId = null;
 const grants = new Map();
 
 function send(requestId, type, payload) {
@@ -84,7 +85,14 @@ function handle(message) {
       return;
     }
     ready = true;
-    send(requestId, "agent.ready", { nonce: payload.nonce, agentVersion: "0.1.0" });
+    activeSessionId = payload.sessionId;
+    trustedHostParticipantId = payload.hostParticipantId;
+    send(requestId, "agent.ready", {
+      nonce: payload.nonce,
+      sessionId: activeSessionId,
+      hostParticipantId: trustedHostParticipantId,
+      agentVersion: "0.1.0"
+    });
     return;
   }
 
@@ -95,7 +103,8 @@ function handle(message) {
 
   if (type === "grant.register") {
     if (emergencyStopped) return error(requestId, "EMERGENCY_STOP", "Local agent is emergency-stopped.");
-    if (!validateGrant(payload) || (activeSessionId && payload.sessionId !== activeSessionId)) {
+    if (!validateGrant(payload) || payload.sessionId !== activeSessionId ||
+        payload.hostParticipantId !== trustedHostParticipantId) {
       return error(requestId, "INVALID_GRANT", "Grant registration payload is invalid.");
     }
     if (grants.has(payload.grantId)) return error(requestId, "GRANT_EXISTS", "Grant ID is already registered.");
@@ -124,7 +133,8 @@ function handle(message) {
       return error(requestId, "INVALID_PAYLOAD", "Revocation payload contains unknown fields.");
     }
     const grant = grants.get(payload.grantId);
-    if (!grant || grant.hostParticipantId !== payload.hostParticipantId) {
+    if (!grant || grant.hostParticipantId !== payload.hostParticipantId ||
+        payload.hostParticipantId !== trustedHostParticipantId) {
       return error(requestId, "HOST_APPROVAL_REQUIRED", "Only the registered local host can revoke this grant.");
     }
     grants.delete(payload.grantId);
@@ -132,7 +142,8 @@ function handle(message) {
   }
 
   if (type === "agent.emergencyStop") {
-    if (Object.keys(payload).length !== 1 || !safeId(payload.hostParticipantId)) {
+    if (Object.keys(payload).length !== 1 || !safeId(payload.hostParticipantId) ||
+        payload.hostParticipantId !== trustedHostParticipantId) {
       return error(requestId, "INVALID_PAYLOAD", "Emergency-stop payload is invalid.");
     }
     for (const grant of grants.values()) {
@@ -147,7 +158,7 @@ function handle(message) {
 
   if (type === "agent.resetEmergencyStop") {
     if (Object.keys(payload).length !== 2 || !safeId(payload.hostParticipantId) ||
-        payload.localApproval !== true || payload.hostParticipantId !== [...grants.values()][0]?.hostParticipantId && grants.size > 0) {
+        payload.hostParticipantId !== trustedHostParticipantId || payload.localApproval !== true) {
       return error(requestId, "LOCAL_CONSENT_REQUIRED", "A local host approval is required to resume the agent.");
     }
     emergencyStopped = false;
