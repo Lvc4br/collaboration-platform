@@ -29,6 +29,8 @@ let trustedHostParticipantId = null;
 const grants = new Map();
 const terminals = new Map();
 let queuedOutputBytes = 0;
+let shutdownRequested = false;
+let shutdownTimer = null;
 
 function send(requestId, type, payload) {
   if (typeof process.send !== "function" || !process.connected) return;
@@ -106,6 +108,24 @@ function safeShellEnvironment() {
     .map((key) => [key, process.env[key]]));
 }
 
+function maybeFinishShutdown() {
+  if (!shutdownRequested || terminals.size > 0) return;
+  if (shutdownTimer) clearTimeout(shutdownTimer);
+  process.exit(0);
+}
+
+function requestShutdown() {
+  if (shutdownRequested) return;
+  shutdownRequested = true;
+  terminateAllTerminals();
+  shutdownTimer = setTimeout(() => {
+    for (const terminal of terminals.values()) terminal.child.kill();
+    process.exit(1);
+  }, 3_000);
+  shutdownTimer.unref?.();
+  maybeFinishShutdown();
+}
+
 function terminateTerminal(terminal) {
   if (!terminal || terminal.terminating || terminal.child.exitCode !== null) return;
   terminal.terminating = true;
@@ -120,6 +140,9 @@ function terminateTerminal(terminal) {
       stdio: "ignore"
     });
     killer.on("error", () => terminal.child.kill());
+    killer.on("exit", (code) => {
+      if (code !== 0) terminal.child.kill();
+    });
     return;
   }
   try {
@@ -231,13 +254,16 @@ function startTerminal(payload, requestId) {
   });
   child.on("exit", (exitCode, signal) => {
     terminals.delete(terminal.terminalId);
-    sendEvent("terminal.exit", {
-      terminalId: terminal.terminalId,
-      grantId: terminal.grantId,
-      recipientParticipantId: terminal.granteeParticipantId,
-      ...(exitCode === null ? {} : { exitCode }),
-      ...(signal ? { signal } : {})
-    });
+    if (process.connected) {
+      sendEvent("terminal.exit", {
+        terminalId: terminal.terminalId,
+        grantId: terminal.grantId,
+        recipientParticipantId: terminal.granteeParticipantId,
+        ...(exitCode === null ? {} : { exitCode }),
+        ...(signal ? { signal } : {})
+      });
+    }
+    maybeFinishShutdown();
   });
   send(requestId, "agent.ack", {
     acknowledgedType: "terminal.start",
@@ -419,7 +445,14 @@ function handle(message) {
 process.on("message", handle);
 process.channel?.ref();
 process.on("disconnect", () => {
-  terminateAllTerminals();
   grants.clear();
-  process.exit(0);
+  requestShutdown();
+});
+process.on("SIGTERM", () => {
+  grants.clear();
+  requestShutdown();
+});
+process.on("SIGINT", () => {
+  grants.clear();
+  requestShutdown();
 });
