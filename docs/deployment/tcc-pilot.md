@@ -98,6 +98,15 @@ On each participant computer:
 
 The session owner can change a participant between editor and viewer. Viewers must remain read-only. The owner can rotate or revoke an invitation; the previous token must stop working after rotation/revocation.
 
+### Shared terminal pilot
+
+1. An editor runs **Collaboration Platform: Request Shared Terminal**.
+2. The owner sees a modal prompt showing the participant and the exact workspace directory. The owner must approve locally; a remote participant cannot approve on the host's behalf.
+3. After approval, both computers open a shared terminal view. Input from either side is sent to the shell running on the owner's computer.
+4. The owner can close the host terminal or run **Collaboration Platform: Emergency Stop Shared Terminals** to terminate active shared shells and revoke their grants.
+
+Use this only for simple TCC development commands. The terminal is pipe-based, not a true PTY; do not use full-screen terminal applications, detached/background jobs, destructive commands, or sensitive production operations.
+
 ## 6. Two-computer acceptance test
 
 Run this checklist before relying on the platform for TCC work. Use two different computers and, ideally, two different networks.
