@@ -87,6 +87,8 @@ npm run package:vsix --workspace collaboration-platform-vscode
 
 The resulting VSIX is a local build artifact. CI artifacts are temporary validation outputs, not Marketplace releases.
 
+For a small team pilot using PostgreSQL and HTTPS, follow the [TCC pilot deployment and two-computer acceptance guide](docs/deployment/tcc-pilot.md).
+
 ## Development workflow
 
 - Do not commit directly to `main`; use focused feature branches and pull requests.
