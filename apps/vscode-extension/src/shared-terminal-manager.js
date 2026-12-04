@@ -77,6 +77,10 @@ class SharedTerminalManager {
         const active = this.activeHostTerminals.get(event.terminalId);
         if (!active || active.grantId !== event.grantId ||
             active.participantId !== event.recipientParticipantId) return;
+        const hostTerminal = active.hostTerminalState;
+        if (hostTerminal && !hostTerminal.closed) {
+          hostTerminal.writeEmitter.fire(Buffer.from(event.dataBase64, "base64").toString("utf8"));
+        }
         this.realtime.sendMessage("terminal.output", {
           terminalId: event.terminalId,
           recipientParticipantId: event.recipientParticipantId,
@@ -94,6 +98,7 @@ class SharedTerminalManager {
           ...(event.signal === undefined ? {} : { signal: event.signal })
         });
         this.activeHostTerminals.delete(event.terminalId);
+        this.#disposeHostTerminal(active.hostTerminalState);
         void this.broker.revokeGrant(event.grantId).catch((error) =>
           this.output.appendLine("Could not revoke exited terminal grant: " + error.message)
         );
@@ -178,10 +183,9 @@ class SharedTerminalManager {
         terminalId,
         cwd: this.workspaceDirectory
       });
-      this.activeHostTerminals.set(terminalId, {
-        grantId: grant.id,
-        participantId: event.senderId
-      });
+      const active = { grantId: grant.id, participantId: event.senderId, hostTerminalState: null };
+      this.activeHostTerminals.set(terminalId, active);
+      active.hostTerminalState = this.#createHostTerminal(terminalId, grant.id);
       this.realtime.sendMessage("terminal.grant", {
         terminalId,
         requestId: event.payload.requestId,
@@ -199,6 +203,51 @@ class SharedTerminalManager {
       });
       this.output.appendLine("Shared terminal request rejected: " + error.message);
     }
+  }
+
+  #createHostTerminal(terminalId, grantId) {
+    const writeEmitter = new this.vscode.EventEmitter();
+    const closeEmitter = new this.vscode.EventEmitter();
+    const state = { writeEmitter, closeEmitter, closed: false, terminal: null };
+    const close = () => {
+      if (state.closed) return;
+      state.closed = true;
+      void this.#closeHostTerminal(terminalId, "host-closed");
+    };
+    const pty = {
+      onDidWrite: writeEmitter.event,
+      onDidClose: closeEmitter.event,
+      open: () => {},
+      close,
+      handleInput: (data) => {
+        if (state.closed) return;
+        const bytes = Buffer.from(data, "utf8");
+        for (let offset = 0; offset < bytes.length; offset += MAX_TERMINAL_INPUT_CHUNK_BYTES) {
+          const chunk = bytes.subarray(offset, offset + MAX_TERMINAL_INPUT_CHUNK_BYTES);
+          void this.broker.sendHostTerminalInput({
+            grantId, terminalId, dataBase64: chunk.toString("base64")
+          }).catch((error) => {
+            this.output.appendLine("Local host terminal input rejected: " + error.message);
+            close();
+          });
+        }
+      }
+    };
+    state.terminal = this.vscode.window.createTerminal({
+      name: this.vscode.l10n.t("Shared terminal · host"),
+      pty
+    });
+    state.terminal.show();
+    return state;
+  }
+
+  #disposeHostTerminal(state) {
+    if (!state || state.closed) return;
+    state.closed = true;
+    state.closeEmitter.fire();
+    state.writeEmitter.dispose();
+    state.closeEmitter.dispose();
+    state.terminal?.dispose();
   }
 
   async #handleInput(event) {
@@ -222,25 +271,28 @@ class SharedTerminalManager {
     const payload = event.payload ?? {};
     const active = this.activeHostTerminals.get(payload.terminalId);
     if (!active || active.grantId !== payload.grantId || active.participantId !== event.senderId) return;
-    await this.#closeHostTerminal(payload.terminalId, "host-closed");
+    await this.#closeHostTerminal(payload.terminalId, "host-closed", false);
   }
 
-  async #closeHostTerminal(terminalId, reasonCode) {
+  async #closeHostTerminal(terminalId, reasonCode, notifyRemote = true) {
     const active = this.activeHostTerminals.get(terminalId);
     if (!active) return;
     this.activeHostTerminals.delete(terminalId);
+    this.#disposeHostTerminal(active.hostTerminalState);
     try {
       await this.broker.closeTerminal({ grantId: active.grantId, terminalId });
     } catch (error) {
       this.output.appendLine("Could not close shared terminal: " + error.message);
       await this.broker.revokeGrant(active.grantId).catch(() => {});
     }
-    this.realtime.sendMessage("terminal.close", {
-      terminalId,
-      grantId: active.grantId,
-      recipientParticipantId: active.participantId,
-      reasonCode
-    });
+    if (notifyRemote) {
+      this.realtime.sendMessage("terminal.close", {
+        terminalId,
+        grantId: active.grantId,
+        recipientParticipantId: active.participantId,
+        reasonCode
+      });
+    }
   }
 
   #handleGrant(event) {
