@@ -829,6 +829,8 @@ test("active websocket connections use the latest owner-assigned participant rol
       body: JSON.stringify({ role: "editor" })
     });
     assert.equal(promote.status, 200);
+    const promotedEvent = await nextMessage(owner, "participant promotion event");
+    assert.deepEqual(promotedEvent.payload, { participantId: guest.participantId, role: "editor" });
 
     source.getText().insert(0, "editor write");
     sendEnvelope(editor, "document.update", {
@@ -839,12 +841,17 @@ test("active websocket connections use the latest owner-assigned participant rol
     const accepted = await nextMessage(owner, "write after editor promotion");
     assert.equal(accepted.type, "document.update");
 
+    const ownerDemotionEvent = nextMessage(owner, "participant demotion event for owner");
+    const editorDemotionEvent = nextMessage(editor, "participant demotion event for editor");
     const demote = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/participants/${guest.participantId}`, {
       method: "PATCH",
       headers: { "content-type": "application/json", authorization: `Bearer ${host.accessToken}` },
       body: JSON.stringify({ role: "viewer" })
     });
     assert.equal(demote.status, 200);
+    for (const event of await Promise.all([ownerDemotionEvent, editorDemotionEvent])) {
+      assert.deepEqual(event.payload, { participantId: guest.participantId, role: "viewer" });
+    }
 
     source.getText().insert(source.getText().length, " forbidden");
     sendEnvelope(editor, "document.update", {
