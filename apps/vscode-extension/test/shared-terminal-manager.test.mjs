@@ -126,7 +126,6 @@ test("demoting the local participant closes the remote terminal and blocks new r
 });
 
 test("owner approval starts a workspace-scoped shell and relays output to the editor", {
-  skip: process.platform === "win32",
   timeout: 15_000
 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "collaboration-shared-terminal-"));
@@ -165,7 +164,8 @@ test("owner approval starts a workspace-scoped shell and relays output to the ed
     assert.equal(terminals.length, 1);
     let hostRendered = "";
     terminals[0].pty.onDidWrite((text) => { hostRendered += text; });
-    terminals[0].pty.handleInput("echo HOST_INPUT_OK" + String.fromCharCode(10));
+    const lineEnding = process.platform === "win32" ? String.fromCharCode(13, 10) : String.fromCharCode(10);
+    terminals[0].pty.handleInput("echo HOST_INPUT_OK" + lineEnding);
     const hostDeadline = Date.now() + 5_000;
     while (!hostRendered.includes("HOST_INPUT_OK") && Date.now() < hostDeadline) {
       await new Promise((resolve) => setTimeout(resolve, 25));
@@ -178,7 +178,7 @@ test("owner approval starts a workspace-scoped shell and relays output to the ed
       payload: {
         terminalId: grant.payload.terminalId,
         grantId: grant.payload.grantId,
-        dataBase64: Buffer.from("echo SHARED_MANAGER_OK\nexit\n").toString("base64")
+        dataBase64: Buffer.from("echo SHARED_MANAGER_OK" + lineEnding + "exit" + lineEnding).toString("base64")
       }
     });
 
@@ -199,7 +199,6 @@ test("owner approval starts a workspace-scoped shell and relays output to the ed
 });
 
 test("host denial prevents shell creation and returns a terminal denial", {
-  skip: process.platform === "win32",
   timeout: 15_000
 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "collaboration-terminal-deny-"));
