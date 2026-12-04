@@ -26,8 +26,8 @@ const DEFAULT_EVENT_RATE_LIMITS = Object.freeze({
   "terminal.request": 6,
   "terminal.grant": 12,
   "terminal.deny": 12,
-  "terminal.input": 120,
-  "terminal.output": 240,
+  "terminal.input": 300,
+  "terminal.output": 1200,
   "terminal.resize": 30,
   "terminal.close": 12,
   "terminal.exit": 12
