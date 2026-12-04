@@ -2,9 +2,9 @@
 
 ## Status
 
-The `@collaboration-platform/capabilities` package defines and tests the grant policy model. There is no local agent, terminal execution, filesystem command execution, debugger control, or port-forwarding implementation yet. A grant object is authorization data only; it does not perform an operation.
+The `@collaboration-platform/capabilities` package defines and tests the grant policy model and now includes a host-owned in-memory `LocalCapabilityAuthority`. The authority accepts only a narrow remote request shape, resolves the grantee's current role through a trusted local callback, requires an explicit local approval callback, rechecks role at use time, and supports participant/session revocation plus an emergency stop. It is not yet wired into VS Code's network request flow and does not execute local operations. There is no local agent, terminal execution, filesystem command execution, debugger control, or port-forwarding implementation yet. A grant object is authorization data only; it does not perform an operation.
 
-**The current package is not an authentication boundary.** Values such as `localConsent: true`, `approvedByParticipantId`, and `grantedByParticipantId` are caller-supplied assertions. They make the policy model testable, but they do not prove that a human approved anything or that the caller is running on the local host. Never pass a remote protocol payload directly to `createCapabilityGrant`, and never treat a grant-shaped JSON object as proof of authorization.
+**The low-level grant factory is not an authentication boundary.** Values such as `localConsent: true`, `approvedByParticipantId`, and `grantedByParticipantId` remain caller-supplied assertions when passed directly to `createCapabilityGrant`. They do not prove human approval or local-host identity. The new `LocalCapabilityAuthority` keeps its registry private and does not accept caller-supplied grant objects or consent fields; its trust still depends on the local extension wiring a genuine host-only UI approval callback and a server-backed participant-role resolver. Never pass a remote protocol payload directly to `createCapabilityGrant`, and never treat a grant-shaped JSON object as proof of authorization.
 
 ## Trust model
 
@@ -41,15 +41,15 @@ Every capability action must match the grant's session, participant, capability,
 
 The maximum one-hour TTL is a domain default, not a substitute for revocation. A future local agent must re-check authorization at the operation boundary, not merely when a connection is established.
 
-Before an agent is implemented, the grant lifecycle needs a trusted local authority:
-1. A native local consent UI (or another OS-authenticated local interaction) produces an approval event that remote protocol messages cannot forge.
-2. A host-owned broker validates the local OS identity and the active session/participant state before creating a grant.
-3. The broker stores grants in a host-controlled registry. The agent resolves grant IDs against that registry; it does not accept caller-supplied grant objects as authoritative.
-4. The agent authenticates its IPC peer and verifies the grant's host, session, grantee, resource, action, expiry, and revocation state for every operation.
+Before an agent is implemented, the current authority must be wired to a trusted local consent surface and then extended across a process boundary:
+1. The VS Code host must display the exact requester, capability, resource, actions, and expiry in a local confirmation UI. Remote protocol messages may request approval but cannot approve themselves.
+2. A host-owned broker must resolve the participant's current server role before prompting and again before issuing a grant.
+3. The broker stores grants in its private host-controlled registry. The agent resolves grant IDs against that registry; it does not accept caller-supplied grant objects as authoritative.
+4. The separate agent must authenticate its IPC peer and verify the grant's host, session, grantee, resource, action, expiry, and revocation state for every operation.
 5. Any persisted or cross-process grant representation must be integrity-protected and bound to the host and session. A random UUID or a JSON shape alone is not an authenticity mechanism.
 6. Revocation, session end, participant departure, role downgrade, and emergency stop must invalidate the registry entry and terminate or cancel associated operations.
 
-The exact IPC authentication and integrity mechanism must be selected per supported operating system and threat model before implementation. Do not invent a shared secret embedded in the extension or trust environment variables supplied by a remote peer.
+The current authority's registry is in-memory and scoped to the extension host. The exact IPC authentication and integrity mechanism must be selected per supported operating system and threat model before a separate agent is implemented. Do not invent a shared secret embedded in the extension or trust environment variables supplied by a remote peer.
 
 ## Audit policy
 
@@ -59,12 +59,12 @@ Audit records must distinguish a request, a locally approved grant, an attempted
 
 ## Requirements before execution is enabled
 
-1. Implement the local agent as a separate least-privilege process.
-2. Implement the trusted local consent and host-owned grant authority described above.
-3. Re-check grants at every terminal input, port connection, debugger action, and filesystem operation.
-4. Support immediate local revoke and emergency stop, including cancellation of in-flight work.
-5. Audit grant, use, denial, and revoke events without recording command contents or secrets.
-6. Add OS-level process isolation, resource limits, and authenticated local IPC.
-7. Threat-model and test forged grants, cross-session and cross-role access, expiry, replay, concurrent revoke/use, host identity spoofing, and local-agent compromise.
+1. Wire `LocalCapabilityAuthority` into a host-only VS Code consent flow; no remote handler may call approval methods directly.
+2. Implement the local agent as a separate least-privilege process.
+3. Define and implement authenticated local IPC with OS-appropriate peer/process binding.
+4. Re-check grants at every terminal input, port connection, debugger action, and filesystem operation.
+5. Support immediate local revoke and emergency stop, including cancellation of in-flight work.
+6. Audit grant, use, denial, and revoke events without recording command contents or secrets.
+7. Add OS-level process isolation, resource limits, and threat-model tests for forged grants, cross-session and cross-role access, expiry, replay, concurrent revoke/use, host identity spoofing, and local-agent compromise.
 
 Until these requirements are implemented and reviewed, the extension must not execute remote commands or expose local ports.
