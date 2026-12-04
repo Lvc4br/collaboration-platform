@@ -1514,17 +1514,17 @@ test("participant role changes are broadcast to sockets on every realtime gatewa
         "content-type": "application/json",
         authorization: `Bearer ${host.accessToken}`
       },
-      body: JSON.stringify({ role: "viewer" })
+      body: JSON.stringify({ role: "editor" })
     });
     assert.equal(response.status, 200);
     const result = await response.json();
-    assert.equal(result.session.participants.find((item) => item.id === guest.participantId).role, "viewer");
+    assert.equal(result.session.participants.find((item) => item.id === guest.participantId).role, "editor");
 
     const [ownerEvent, guestEvent] = await Promise.all([ownerPermissionChange, guestPermissionChange]);
     for (const event of [ownerEvent, guestEvent]) {
       assert.equal(event.type, "permission.changed");
       assert.equal(event.senderId, "server");
-      assert.deepEqual(event.payload, { participantId: guest.participantId, role: "viewer" });
+      assert.deepEqual(event.payload, { participantId: guest.participantId, role: "editor" });
     }
   } finally {
     guestSocket?.terminate();
