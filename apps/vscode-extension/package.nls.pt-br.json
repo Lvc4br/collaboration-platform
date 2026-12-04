@@ -18,5 +18,18 @@
   "copyInvitationCommand": "Colaboração: Copiar novo convite",
   "revokeInvitationCommand": "Colaboração: Revogar convite",
   "requestSharedTerminalCommand": "Solicitar terminal compartilhado",
-  "emergencyStopSharedTerminalCommand": "Interromper terminais compartilhados"
+  "emergencyStopSharedTerminalCommand": "Interromper terminais compartilhados",
+  "Only an active editor can request a shared terminal.": "Somente um editor ativo pode solicitar um terminal compartilhado.",
+  "The collaboration connection is not ready.": "A conexão de colaboração não está pronta.",
+  "Terminal request sent to the session owner.": "Solicitação de terminal enviada ao responsável pela sessão.",
+  "Only the session owner can stop shared terminals.": "Somente o responsável pela sessão pode interromper os terminais compartilhados.",
+  "Shared terminals were stopped. Start a new collaboration session to request terminal access again.": "Os terminais compartilhados foram interrompidos. Inicie uma nova sessão de colaboração para solicitar acesso novamente.",
+  "Join a collaboration session first.": "Entre em uma sessão de colaboração primeiro.",
+  "Could not request a shared terminal: {0}": "Não foi possível solicitar um terminal compartilhado: {0}",
+  "Could not stop shared terminals: {0}": "Não foi possível interromper os terminais compartilhados: {0}",
+  "Approve shared terminal": "Aprovar terminal compartilhado",
+  "{0} requests an interactive terminal on this computer. This allows them to run commands in the approved workspace folder: {1}. Approve only if you trust this participant.": "{0} solicitou um terminal interativo neste computador. Isso permite executar comandos na pasta de trabalho aprovada: {1}. Aprove somente se confiar nesta pessoa.",
+  "Shared terminal · host": "Terminal compartilhado · anfitrião",
+  "Shared terminal · {0}": "Terminal compartilhado · {0}",
+  "The session owner did not approve the shared terminal request.": "O responsável pela sessão não aprovou a solicitação de terminal compartilhado."
 }
