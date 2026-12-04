@@ -1094,7 +1094,15 @@ test("shared-terminal messages are routed to the owner or authorized editor by r
     sendEnvelope(editor, "terminal.request", {
       requestId, requestedActions: ["input", "readOutput"], requestedTtlMs: 900_000
     }, host.sessionId);
-    const request = await ownerMessages.next("terminal.request");
+    const [requestResult] = await Promise.race([
+      ownerMessages.next("terminal.request").then((message) => [message]),
+      editorMessages.next("protocol.error").then((message) => [null, message])
+    ]);
+    if (!requestResult) {
+      throw new Error("Terminal request was rejected by the server: " +
+        JSON.stringify((await Promise.resolve([]))));
+    }
+    const request = requestResult;
     assert.equal(request.senderId, guest.participantId);
     assert.equal(request.payload.requestId, requestId);
 
