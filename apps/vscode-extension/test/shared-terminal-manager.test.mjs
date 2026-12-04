@@ -178,7 +178,7 @@ test("owner approval starts a workspace-scoped shell and relays output to the ed
       payload: {
         terminalId: grant.payload.terminalId,
         grantId: grant.payload.grantId,
-        dataBase64: Buffer.from("printf 'SHARED_MANAGER_OK\\n'; exit\n").toString("base64")
+        dataBase64: Buffer.from("echo SHARED_MANAGER_OK\nexit\n").toString("base64")
       }
     });
 
