@@ -1,6 +1,6 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
-import { statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
 const IPC_VERSION = 1;
@@ -210,12 +210,18 @@ function startTerminal(payload, requestId) {
       [...terminals.values()].some((terminal) => terminal.grantId === payload.grantId)) {
     return error(requestId, "TERMINAL_LIMIT", "A terminal already exists for this grant or the local limit was reached.");
   }
+  let approvedWorkingDirectory;
   try {
-    if (!statSync(payload.cwd).isDirectory()) {
+    approvedWorkingDirectory = realpathSync(payload.cwd);
+    if (!statSync(approvedWorkingDirectory).isDirectory()) {
       return error(requestId, "TERMINAL_CWD_INVALID", "The approved working directory is not a directory.");
     }
   } catch {
     return error(requestId, "TERMINAL_CWD_INVALID", "The approved working directory is unavailable.");
+  }
+  const resourceId = createHash("sha256").update(approvedWorkingDirectory).digest("hex");
+  if (grant.resourceId !== resourceId) {
+    return error(requestId, "TERMINAL_SCOPE_MISMATCH", "The working directory is outside the locally approved terminal scope.");
   }
 
   const shell = process.platform === "win32" ? (process.env.ComSpec || "cmd.exe") : (process.env.SHELL || "/bin/sh");
@@ -223,7 +229,7 @@ function startTerminal(payload, requestId) {
   let child;
   try {
     child = spawn(shell, args, {
-      cwd: payload.cwd,
+      cwd: approvedWorkingDirectory,
       env: safeShellEnvironment(),
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
