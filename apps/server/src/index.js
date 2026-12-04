@@ -192,7 +192,7 @@ export function createCollaborationServer({
         });
       }
 
-      const invitationMatch = /^\/v1\\/sessions\\/([0-9a-f-]+)\\/invitation(?:\\/(rotate))?$/.exec(path);
+      const invitationMatch = /^\/v1\/sessions\/([0-9a-f-]+)\/invitation(?:\/(rotate))?$/.exec(path);
       if (invitationMatch && (request.method === "POST" || request.method === "DELETE")) {
         const [, sessionId, rotatePath] = invitationMatch;
         const rotate = request.method === "POST" && rotatePath === "rotate";
