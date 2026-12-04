@@ -1,4 +1,4 @@
-import { fork } from "node:child_process";
+import { fork, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 
@@ -112,6 +112,10 @@ export class LocalAgentClient extends EventEmitter {
       return;
     }
     this.#lastResponseSequence = message.sequence;
+    if (message.type === "agent.event") {
+      this.#handleAgentEvent(message.payload);
+      return;
+    }
     const pending = this.#pending.get(message.requestId);
     if (!pending) {
       this.#fail(new Error("Local agent sent an unsolicited IPC response."));
@@ -130,6 +134,49 @@ export class LocalAgentClient extends EventEmitter {
       return;
     }
     pending.resolve(message);
+  }
+
+
+  #handleAgentEvent(payload) {
+    if (!isRecord(payload) || typeof payload.eventType !== "string") {
+      this.#fail(new Error("Local agent sent a malformed event."));
+      return;
+    }
+    const { eventType, ...event } = payload;
+    if (!safeId(event.terminalId) || !UUID.test(event.grantId ?? "") ||
+        !safeId(event.recipientParticipantId)) {
+      this.#fail(new Error("Local agent event identity is invalid."));
+      return;
+    }
+    if (eventType === "terminal.output") {
+      if (!Number.isSafeInteger(event.sequence) || event.sequence < 0 ||
+          typeof event.dataBase64 !== "string" || event.dataBase64.length > 32 * 1024 ||
+          !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(event.dataBase64)) {
+        this.#fail(new Error("Local agent terminal output is invalid."));
+        return;
+      }
+      this.emit("terminalOutput", Object.freeze(event));
+      return;
+    }
+    if (eventType === "terminal.exit") {
+      if ((event.exitCode !== undefined && !Number.isInteger(event.exitCode)) ||
+          (event.signal !== undefined && (typeof event.signal !== "string" || event.signal.length > 32)) ||
+          (event.exitCode === undefined && event.signal === undefined)) {
+        this.#fail(new Error("Local agent terminal exit event is invalid."));
+        return;
+      }
+      this.emit("terminalExit", Object.freeze(event));
+      return;
+    }
+    if (eventType === "terminal.error") {
+      if (event.reasonCode !== "shell-error") {
+        this.#fail(new Error("Local agent terminal error event is invalid."));
+        return;
+      }
+      this.emit("terminalError", Object.freeze(event));
+      return;
+    }
+    this.#fail(new Error("Local agent sent an unsupported event type."));
   }
 
   #request(type, payload, expectedType) {
@@ -200,6 +247,32 @@ export class LocalAgentClient extends EventEmitter {
     }, "agent.ack");
   }
 
+  async startTerminal({ terminalId, grantId, cwd }) {
+    if (!this.ready) throw new Error("Local agent handshake is not complete.");
+    return this.#request("terminal.start", {
+      terminalId, grantId, hostParticipantId: this.#hostParticipantId, cwd
+    }, "agent.ack");
+  }
+
+  async sendTerminalInput({ terminalId, grantId, participantId, dataBase64 }) {
+    if (!this.ready) throw new Error("Local agent handshake is not complete.");
+    return this.#request("terminal.input", {
+      terminalId, grantId, participantId, dataBase64
+    }, "agent.ack");
+  }
+
+  async closeTerminal({ terminalId, grantId }) {
+    if (!this.ready) throw new Error("Local agent handshake is not complete.");
+    return this.#request("terminal.close", {
+      terminalId, grantId, hostParticipantId: this.#hostParticipantId
+    }, "agent.ack");
+  }
+
+  async resizeTerminal({ terminalId, grantId, cols, rows }) {
+    if (!this.ready) throw new Error("Local agent handshake is not complete.");
+    return this.#request("terminal.resize", { terminalId, grantId, cols, rows }, "agent.ack");
+  }
+
   async emergencyStop() {
     return this.#request("agent.emergencyStop", {
       hostParticipantId: this.#hostParticipantId
@@ -230,7 +303,18 @@ export class LocalAgentClient extends EventEmitter {
     this.#sessionId = null;
     this.#hostParticipantId = null;
     this.#handshakeComplete = false;
-    child.kill();
+    if (process.platform === "win32" && Number.isInteger(child.pid)) {
+      const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+        windowsHide: true,
+        stdio: "ignore"
+      });
+      killer.on("error", () => child.kill());
+      killer.on("exit", (code) => {
+        if (code !== 0) child.kill();
+      });
+    } else {
+      child.kill("SIGTERM");
+    }
     this.emit("agentError", error);
     return true;
   }
