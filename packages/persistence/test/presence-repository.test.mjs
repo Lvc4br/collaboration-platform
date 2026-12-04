@@ -515,6 +515,19 @@ test("in-memory participant rate limits are shared across connections and expire
   }
 });
 
+test("shared-terminal realtime events have validated distributed rate-limit buckets", async () => {
+  const repository = new InMemoryPresenceRepository();
+  const eventTypes = [
+    "terminal.request", "terminal.grant", "terminal.deny", "terminal.input",
+    "terminal.output", "terminal.resize", "terminal.close", "terminal.exit"
+  ];
+  for (const eventType of eventTypes) {
+    assert.equal(await repository.consumeRateLimit({
+      sessionId, participantId, eventType, limit: 2
+    }), true, `expected ${eventType} to have a supported rate-limit bucket`);
+  }
+});
+
 test("Postgres participant rate limits use atomic minute buckets and bounded cleanup", async () => {
   const calls = [];
   let consumed = 0;
