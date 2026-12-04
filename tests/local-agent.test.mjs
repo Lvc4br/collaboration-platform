@@ -218,8 +218,6 @@ test("local capability broker propagates participant revocation and emergency st
     promptForConsent: async (prompt) => prompt.action === "reset-emergency-stop" ? allowResume : true
   });
   const broker = new LocalCapabilityBroker({ authority, agent, hostParticipantId: "host-1" });
-  agent.on("agentError", (error) => console.log("LOCAL_AGENT_ERROR", error.message));
-  agent.on("exit", (details) => console.log("LOCAL_AGENT_EXIT", JSON.stringify(details)));
   try {
     const first = await broker.requestGrant({
       requesterParticipantId: "editor-1", capability: "terminal.session",
