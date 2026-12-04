@@ -63,15 +63,22 @@ export class LocalAgentClient extends EventEmitter {
     this.#pending.clear();
     this.#closing = false;
     this.#handshakeComplete = false;
-    this.#child = this.#spawn(this.#agentPath, [], {
+    const child = this.#spawn(this.#agentPath, [], {
       stdio: ["ignore", "ignore", "ignore", "ipc"],
       env: safeEnvironment(),
       serialization: "json"
     });
-    this.#child.on("message", (message) => this.#handleMessage(message));
-    this.#child.on("error", (error) => this.#fail(error));
-    this.#child.on("exit", (code, signal) => {
-      if (!this.#closing && this.#child) this.#fail(new Error(`Local agent exited unexpectedly (${code ?? signal ?? "unknown"}).`));
+    this.#child = child;
+    child.on("message", (message) => {
+      if (this.#child === child) this.#handleMessage(message);
+    });
+    child.on("error", (error) => {
+      if (this.#child === child) this.#fail(error);
+    });
+    child.on("exit", (code, signal) => {
+      if (!this.#closing && this.#child === child) {
+        this.#fail(new Error(`Local agent exited unexpectedly (${code ?? signal ?? "unknown"}).`));
+      }
       this.emit("exit", { code, signal });
     });
 
