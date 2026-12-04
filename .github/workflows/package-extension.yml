@@ -6,6 +6,7 @@ on:
     paths:
       - "apps/vscode-extension/**"
       - "packages/**"
+      - "scripts/package-vsix.mjs"
       - ".github/workflows/package-extension.yml"
 
 permissions:
