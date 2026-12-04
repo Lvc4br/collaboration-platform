@@ -191,7 +191,7 @@ class SharedTerminalManager {
       const active = { grantId: grant.id, participantId: event.senderId, hostTerminalState: null };
       this.activeHostTerminals.set(terminalId, active);
       active.hostTerminalState = this.#createHostTerminal(terminalId, grant.id);
-      this.realtime.sendMessage("terminal.grant", {
+      const delivered = this.realtime.sendMessage("terminal.grant", {
         terminalId,
         requestId,
         grantId: grant.id,
@@ -199,6 +199,10 @@ class SharedTerminalManager {
         actions: ["input", "readOutput"],
         expiresAt: grant.expiresAt
       });
+      if (!delivered) {
+        await this.#closeHostTerminal(terminalId, "revoked", false);
+        throw new Error("The collaboration connection was lost before the terminal grant could be delivered.");
+      }
     } catch (error) {
       if (grant) await this.broker.revokeGrant(grant.id).catch(() => {});
       this.realtime.sendMessage("terminal.deny", {
