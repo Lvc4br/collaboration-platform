@@ -566,13 +566,35 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
             "content-type": "application/json",
             authorization: `Bearer ${host.accessToken}`
           },
-          body: JSON.stringify({ role: "viewer" })
+          body: JSON.stringify({ role: "editor" })
         }
       );
       assert.equal(roleResponse.status, 200);
       const roleResult = await roleResponse.json();
-      assert.equal(roleResult.session.participants.find((item) => item.id === guest.participantId).role, "viewer");
+      assert.equal(roleResult.session.participants.find((item) => item.id === guest.participantId).role, "editor");
       for (const event of await Promise.all([ownerRoleEvent, guestRoleEvent, ownerReplicaRoleEvent])) {
+        assert.equal(event.payload.participantId, guest.participantId);
+        assert.equal(event.payload.role, "editor");
+      }
+
+      const ownerDemotionEvent = nextSocketMessage(ownerSocket, "permission.changed");
+      const guestDemotionEvent = nextSocketMessage(guestSocket, "permission.changed");
+      const ownerReplicaDemotionEvent = nextSocketMessage(ownerReplicaSocket, "permission.changed");
+      const demotionResponse = await fetch(
+        `${gatewayOne.baseUrl}/v1/sessions/${host.sessionId}/participants/${guest.participantId}`,
+        {
+          method: "PATCH",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${host.accessToken}`
+          },
+          body: JSON.stringify({ role: "viewer" })
+        }
+      );
+      assert.equal(demotionResponse.status, 200);
+      const demotionResult = await demotionResponse.json();
+      assert.equal(demotionResult.session.participants.find((item) => item.id === guest.participantId).role, "viewer");
+      for (const event of await Promise.all([ownerDemotionEvent, guestDemotionEvent, ownerReplicaDemotionEvent])) {
         assert.equal(event.payload.participantId, guest.participantId);
         assert.equal(event.payload.role, "viewer");
       }
