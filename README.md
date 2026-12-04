@@ -77,7 +77,7 @@ npm run lint:extension
 npm run start --workspace @collaboration-platform/server
 ```
 
-The development server binds to `127.0.0.1:4317` and uses in-memory persistence by default. Read [the server guide](apps/server/README.md) for PostgreSQL configuration and [the VS Code guide](apps/vscode-extension/README.md) to launch two Extension Development Hosts and try a collaboration session.
+The development server binds to `127.0.0.1:4317`; the default server still uses in-memory storage. For a PostgreSQL-backed deployment, set `COLLABORATION_STORAGE=postgres` and provide `DATABASE_URL` (or `DATABASE_URL_FILE`). Read [the server guide](apps/server/README.md) for the full configuration and [the VS Code guide](apps/vscode-extension/README.md) to launch two Extension Development Hosts and try a collaboration session.
 
 To build the VS Code package:
 
