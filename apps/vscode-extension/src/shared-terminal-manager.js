@@ -397,8 +397,25 @@ class SharedTerminalManager {
   }
 
   updateParticipants(items) {
+    const participants = items ?? [];
+    const self = participants.find((item) => item.participantId === this.session.participantId);
+    if (self && ["owner", "editor", "viewer"].includes(self.role)) {
+      this.session = { ...this.session, role: self.role };
+    }
+    if (this.session.role !== "editor") {
+      for (const terminal of this.remoteTerminals.values()) {
+        terminal.closed = true;
+        terminal.closeEmitter.fire();
+        terminal.writeEmitter.dispose();
+        terminal.closeEmitter.dispose();
+        terminal.terminal?.dispose();
+      }
+      this.remoteTerminals.clear();
+    }
     if (this.session.role !== "owner" || !this.broker) return;
-    const activeIds = new Set((items ?? []).filter((item) => item.role === "editor").map((item) => item.participantId));
+    const activeIds = new Set(participants
+      .filter((item) => item.role === "editor")
+      .map((item) => item.participantId));
     for (const [terminalId, terminal] of this.activeHostTerminals) {
       if (!activeIds.has(terminal.participantId)) {
         void this.#closeHostTerminal(terminalId, "revoked");
