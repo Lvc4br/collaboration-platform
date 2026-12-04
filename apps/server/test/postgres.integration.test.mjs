@@ -64,7 +64,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     });
 
     assert.deepEqual(await runMigrations(scopedPool), [
-      "001_initial.sql", "002_document_journal.sql", "003_document_snapshots.sql", "004_presence_leases.sql", "005_presence_delete_notifications.sql", "006_document_awareness_leases.sql", "007_presence_activity_leases.sql", "008_realtime_rate_limits.sql", "009_invitation_expiry.sql"
+      "001_initial.sql", "002_document_journal.sql", "003_document_snapshots.sql", "004_presence_leases.sql", "005_presence_delete_notifications.sql", "006_document_awareness_leases.sql", "007_presence_activity_leases.sql", "008_realtime_rate_limits.sql", "009_invitation_expiry.sql", "010_session_credential_families.sql"
     ]);
     assert.deepEqual(await runMigrations(scopedPool), []);
 
@@ -427,6 +427,26 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       assert.equal(hostResponse.status, 201);
       const host = await hostResponse.json();
       e2eSessionId = host.sessionId;
+      const legacyAccessToken = host.accessToken;
+      const refreshResponse = await fetch(`${gatewayTwo.baseUrl}/v1/credentials/refresh`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ refreshToken: host.refreshToken, operationId: randomUUID() })
+      });
+      assert.equal(refreshResponse.status, 200);
+      const refreshedCredentials = await refreshResponse.json();
+
+      const expiredAccessResponse = await fetch(`${gatewayOne.baseUrl}/v1/sessions/${host.sessionId}`, {
+        headers: { authorization: `Bearer ${legacyAccessToken}` }
+      });
+      assert.equal(expiredAccessResponse.status, 401);
+      const refreshedAccessResponse = await fetch(`${gatewayOne.baseUrl}/v1/sessions/${host.sessionId}`, {
+        headers: { authorization: `Bearer ${refreshedCredentials.accessToken}` }
+      });
+      assert.equal(refreshedAccessResponse.status, 200);
+      host.accessToken = refreshedCredentials.accessToken;
+      host.refreshToken = refreshedCredentials.refreshToken;
+
       ownerSocket = new WebSocket(gatewayOne.wsUrl, {
         headers: { authorization: `Bearer ${host.accessToken}` }
       });

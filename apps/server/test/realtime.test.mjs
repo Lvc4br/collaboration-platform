@@ -23,12 +23,20 @@ async function setup({
   allowedOrigins,
   maxPendingUpgrades,
   invitationLifetimeMs,
+  accessTokenLifetimeMs,
+  credentialRefreshEnabled,
+  refreshIdleLifetimeMs,
+  refreshAbsoluteLifetimeMs,
   now
 } = {}) {
   const activePresenceRepository = presenceRepository ?? new InMemoryPresenceRepository();
   const server = createCollaborationServer({
     repository,
     ...(invitationLifetimeMs === undefined ? {} : { invitationLifetimeMs }),
+    ...(accessTokenLifetimeMs === undefined ? {} : { accessTokenLifetimeMs }),
+    ...(credentialRefreshEnabled === undefined ? {} : { credentialRefreshEnabled }),
+    ...(refreshIdleLifetimeMs === undefined ? {} : { refreshIdleLifetimeMs }),
+    ...(refreshAbsoluteLifetimeMs === undefined ? {} : { refreshAbsoluteLifetimeMs }),
     ...(now === undefined ? {} : { now }),
     onParticipantRoleChanged: (event) => activePresenceRepository.notifyParticipantRoleChange(event)
   });
@@ -82,6 +90,90 @@ async function createSession(baseUrl) {
   assert.equal(response.status, 201);
   return response.json();
 }
+
+test("access tokens expire and refresh rotates both credentials", async () => {
+  let currentTime = Date.now();
+  const now = () => currentTime;
+  const repository = new InMemorySessionRepository({ now });
+  const env = await setup({
+    repository, now,
+    accessTokenLifetimeMs: 60_000,
+    credentialRefreshEnabled: true,
+    refreshIdleLifetimeMs: 24 * 60 * 60 * 1000,
+    refreshAbsoluteLifetimeMs: 24 * 60 * 60 * 1000
+  });
+  try {
+    const host = await createSession(env.baseUrl);
+    assert.ok(host.refreshToken);
+    assert.equal(host.accessExpiresAt, new Date(currentTime + 60_000).toISOString());
+
+    currentTime += 60_000;
+    const expiredAccess = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}`, {
+      headers: { authorization: `Bearer ${host.accessToken}` }
+    });
+    assert.equal(expiredAccess.status, 401);
+
+    const operationId = randomUUID();
+    const refreshedResponse = await fetch(`${env.baseUrl}/v1/credentials/refresh`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ refreshToken: host.refreshToken, operationId })
+    });
+    assert.equal(refreshedResponse.status, 200);
+    const refreshed = await refreshedResponse.json();
+    assert.ok(refreshed.accessToken);
+    assert.ok(refreshed.refreshToken);
+    assert.notEqual(refreshed.accessToken, host.accessToken);
+    assert.notEqual(refreshed.refreshToken, host.refreshToken);
+
+    const validAccess = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}`, {
+      headers: { authorization: `Bearer ${refreshed.accessToken}` }
+    });
+    assert.equal(validAccess.status, 200);
+
+    const duplicate = await fetch(`${env.baseUrl}/v1/credentials/refresh`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ refreshToken: host.refreshToken, operationId })
+    });
+    assert.equal(duplicate.status, 409);
+
+    const stillValid = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}`, {
+      headers: { authorization: `Bearer ${refreshed.accessToken}` }
+    });
+    assert.equal(stillValid.status, 200);
+  } finally {
+    await env.close();
+  }
+});
+
+test("refresh token reuse from a different operation revokes the credential family", async () => {
+  const env = await setup();
+  try {
+    const host = await createSession(env.baseUrl);
+    const firstOperation = await fetch(`${env.baseUrl}/v1/credentials/refresh`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ refreshToken: host.refreshToken, operationId: randomUUID() })
+    });
+    assert.equal(firstOperation.status, 200);
+    const refreshed = await firstOperation.json();
+
+    const replay = await fetch(`${env.baseUrl}/v1/credentials/refresh`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ refreshToken: host.refreshToken, operationId: randomUUID() })
+    });
+    assert.equal(replay.status, 401);
+
+    const invalidatedAccess = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}`, {
+      headers: { authorization: `Bearer ${refreshed.accessToken}` }
+    });
+    assert.equal(invalidatedAccess.status, 401);
+  } finally {
+    await env.close();
+  }
+});
 
 test("session invitations expire and cannot be used after their expiry timestamp", async () => {
   let currentTime = Date.now();

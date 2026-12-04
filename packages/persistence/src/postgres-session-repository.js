@@ -45,7 +45,13 @@ export class PostgresSessionRepository {
     }
   }
 
-  async createSession({ session, accessTokenHash, inviteTokenHash, inviteExpiresAt }) {
+  async createSession({
+    session, accessTokenHash, refreshTokenHash, familyId,
+    accessLifetimeMs = 10 * 60 * 1000,
+    refreshIdleLifetimeMs = 30 * 24 * 60 * 60 * 1000,
+    refreshAbsoluteLifetimeMs = 90 * 24 * 60 * 60 * 1000,
+    inviteTokenHash, inviteExpiresAt
+  }) {
     return this.#transaction(async (client) => {
       await client.query(
         "INSERT INTO collaboration_sessions (id, status, created_at) VALUES ($1, $2, $3)",
@@ -58,21 +64,50 @@ export class PostgresSessionRepository {
          VALUES ($1, $2, $3, $4, $5)`,
         [session.id, owner.id, owner.displayName, owner.role, owner.joinedAt]
       );
-      await client.query(
-        `INSERT INTO session_access_tokens (token_hash, session_id, participant_id)
-         VALUES ($1, $2, $3)`,
-        [accessTokenHash, session.id, owner.id]
+      const family = await client.query(
+        `INSERT INTO session_credential_families
+          (id, session_id, participant_id, inactivity_expires_at, absolute_expires_at)
+         VALUES ($1, $2, $3,
+           clock_timestamp() + ($4 * INTERVAL '1 millisecond'),
+           clock_timestamp() + ($5 * INTERVAL '1 millisecond'))
+         RETURNING inactivity_expires_at, absolute_expires_at`,
+        [familyId, session.id, owner.id, refreshIdleLifetimeMs, refreshAbsoluteLifetimeMs]
+      );
+      const access = await client.query(
+        `INSERT INTO session_access_tokens
+          (token_hash, session_id, participant_id, family_id, expires_at, generation)
+         VALUES ($1, $2, $3, $4,
+           LEAST(clock_timestamp() + ($5 * INTERVAL '1 millisecond'), $6), 0)
+         RETURNING expires_at`,
+        [accessTokenHash, session.id, owner.id, familyId, accessLifetimeMs, family.rows[0].absolute_expires_at]
       );
       await client.query(
-        "INSERT INTO session_invites (session_id, token_hash, expires_at) VALUES ($1, $2, COALESCE($3::timestamptz, NOW() + INTERVAL '24 hours'))",
-        [session.id, inviteTokenHash, inviteExpiresAt ?? null]
+        "INSERT INTO session_refresh_tokens (token_hash, family_id, generation) VALUES ($1, $2, 0)",
+        [refreshTokenHash, familyId]
       );
+      await client.query(
+        "INSERT INTO session_invites (session_id, token_hash, expires_at) VALUES ($1, $2, $3)",
+        [session.id, inviteTokenHash, inviteExpiresAt]
+      );
+      return {
+        accessExpiresAt: asIso(access.rows[0].expires_at),
+        refreshExpiresAt: asIso(family.rows[0].inactivity_expires_at),
+        refreshAbsoluteExpiresAt: asIso(family.rows[0].absolute_expires_at)
+      };
     });
   }
 
   async getAccessIdentity(accessTokenHash) {
     const result = await this.pool.query(
-      "SELECT session_id, participant_id FROM session_access_tokens WHERE token_hash = $1",
+      `SELECT access.session_id, access.participant_id
+       FROM session_access_tokens AS access
+       JOIN session_credential_families AS family ON family.id = access.family_id
+       WHERE access.token_hash = $1
+         AND access.expires_at > clock_timestamp()
+         AND access.generation = family.generation
+         AND family.revoked_at IS NULL
+         AND family.inactivity_expires_at > clock_timestamp()
+         AND family.absolute_expires_at > clock_timestamp()`,
       [accessTokenHash]
     );
     const row = result.rows[0];
@@ -95,7 +130,12 @@ export class PostgresSessionRepository {
     return mapSession(row, participantsResult.rows);
   }
 
-  async joinSession({ sessionId, inviteTokenHash, participant, accessTokenHash }) {
+  async joinSession({
+    sessionId, inviteTokenHash, participant, accessTokenHash, refreshTokenHash, familyId,
+    accessLifetimeMs = 10 * 60 * 1000,
+    refreshIdleLifetimeMs = 30 * 24 * 60 * 60 * 1000,
+    refreshAbsoluteLifetimeMs = 90 * 24 * 60 * 60 * 1000
+  }) {
     return this.#transaction(async (client) => {
       const sessionResult = await client.query(
         "SELECT id, status FROM collaboration_sessions WHERE id = $1 FOR UPDATE",
@@ -115,14 +155,37 @@ export class PostgresSessionRepository {
          VALUES ($1, $2, $3, 'viewer', $4)`,
         [sessionId, participant.id, participant.displayName, participant.joinedAt]
       );
+      const family = await client.query(
+        `INSERT INTO session_credential_families
+          (id, session_id, participant_id, inactivity_expires_at, absolute_expires_at)
+         VALUES ($1, $2, $3,
+           clock_timestamp() + ($4 * INTERVAL '1 millisecond'),
+           clock_timestamp() + ($5 * INTERVAL '1 millisecond'))
+         RETURNING inactivity_expires_at, absolute_expires_at`,
+        [familyId, sessionId, participant.id, refreshIdleLifetimeMs, refreshAbsoluteLifetimeMs]
+      );
+      const access = await client.query(
+        `INSERT INTO session_access_tokens
+          (token_hash, session_id, participant_id, family_id, expires_at, generation)
+         VALUES ($1, $2, $3, $4,
+           LEAST(clock_timestamp() + ($5 * INTERVAL '1 millisecond'), $6), 0)
+         RETURNING expires_at`,
+        [accessTokenHash, sessionId, participant.id, familyId, accessLifetimeMs, family.rows[0].absolute_expires_at]
+      );
       await client.query(
-        `INSERT INTO session_access_tokens (token_hash, session_id, participant_id)
-         VALUES ($1, $2, $3)`,
-        [accessTokenHash, sessionId, participant.id]
+        "INSERT INTO session_refresh_tokens (token_hash, family_id, generation) VALUES ($1, $2, 0)",
+        [refreshTokenHash, familyId]
       );
 
-      const session = await this.#getSessionWithClient(client, sessionId);
-      return session;
+      const updatedSession = await this.#getSessionWithClient(client, sessionId);
+      return {
+        session: updatedSession,
+        credentials: {
+          accessExpiresAt: asIso(access.rows[0].expires_at),
+          refreshExpiresAt: asIso(family.rows[0].inactivity_expires_at),
+          refreshAbsoluteExpiresAt: asIso(family.rows[0].absolute_expires_at)
+        }
+      };
     });
   }
 
@@ -139,6 +202,104 @@ export class PostgresSessionRepository {
       [sessionId]
     );
     return mapSession(sessionResult.rows[0], participantsResult.rows);
+  }
+
+  async rotateRefreshToken({
+    refreshTokenHash, operationId, accessTokenHash, nextRefreshTokenHash,
+    accessLifetimeMs = 10 * 60 * 1000,
+    refreshIdleLifetimeMs = 30 * 24 * 60 * 60 * 1000
+  }) {
+    return this.#transaction(async (client) => {
+      const tokenResult = await client.query(
+        `SELECT family_id, generation, consumed_at, consumed_by_operation_id
+         FROM session_refresh_tokens WHERE token_hash = $1 FOR UPDATE`,
+        [refreshTokenHash]
+      );
+      const token = tokenResult.rows[0];
+      if (!token) return { status: "invalid" };
+
+      const familyResult = await client.query(
+        `SELECT id, session_id, participant_id, generation, inactivity_expires_at,
+                absolute_expires_at, revoked_at
+         FROM session_credential_families WHERE id = $1 FOR UPDATE`,
+        [token.family_id]
+      );
+      const family = familyResult.rows[0];
+      if (!family) return { status: "invalid" };
+
+      if (token.consumed_at) {
+        if (token.consumed_by_operation_id === operationId) return { status: "already_rotated" };
+        await client.query(
+          "UPDATE session_credential_families SET revoked_at = clock_timestamp(), revocation_reason = 'refresh_reuse' WHERE id = $1 AND revoked_at IS NULL",
+          [family.id]
+        );
+        await client.query("DELETE FROM session_access_tokens WHERE family_id = $1", [family.id]);
+        return { status: "reuse_detected" };
+      }
+
+      const expiry = await client.query(
+        `SELECT ($1::timestamptz <= clock_timestamp()) OR
+                ($2::timestamptz <= clock_timestamp()) AS expired`,
+        [family.inactivity_expires_at, family.absolute_expires_at]
+      );
+      if (family.revoked_at || expiry.rows[0].expired) {
+        await client.query(
+          "UPDATE session_credential_families SET revoked_at = COALESCE(revoked_at, clock_timestamp()), revocation_reason = COALESCE(revocation_reason, 'expired') WHERE id = $1",
+          [family.id]
+        );
+        await client.query("DELETE FROM session_access_tokens WHERE family_id = $1", [family.id]);
+        return { status: "expired" };
+      }
+
+      if (Number(token.generation) !== Number(family.generation)) {
+        await client.query(
+          "UPDATE session_credential_families SET revoked_at = clock_timestamp(), revocation_reason = 'refresh_reuse' WHERE id = $1",
+          [family.id]
+        );
+        await client.query("DELETE FROM session_access_tokens WHERE family_id = $1", [family.id]);
+        return { status: "reuse_detected" };
+      }
+
+      const nextGeneration = Number(family.generation) + 1;
+      await client.query(
+        "UPDATE session_refresh_tokens SET consumed_at = clock_timestamp(), consumed_by_operation_id = $2 WHERE token_hash = $1",
+        [refreshTokenHash, operationId]
+      );
+      const updatedFamily = await client.query(
+        `UPDATE session_credential_families
+         SET generation = $2,
+             last_rotated_at = clock_timestamp(),
+             inactivity_expires_at = LEAST(
+               clock_timestamp() + ($3 * INTERVAL '1 millisecond'),
+               absolute_expires_at
+             )
+         WHERE id = $1
+         RETURNING inactivity_expires_at, absolute_expires_at`,
+        [family.id, nextGeneration, refreshIdleLifetimeMs]
+      );
+      await client.query("DELETE FROM session_access_tokens WHERE family_id = $1", [family.id]);
+      const access = await client.query(
+        `INSERT INTO session_access_tokens
+          (token_hash, session_id, participant_id, family_id, expires_at, generation)
+         VALUES ($1, $2, $3, $4,
+           LEAST(clock_timestamp() + ($5 * INTERVAL '1 millisecond'), $6), $7)
+         RETURNING expires_at`,
+        [accessTokenHash, family.session_id, family.participant_id, family.id,
+          accessLifetimeMs, updatedFamily.rows[0].absolute_expires_at, nextGeneration]
+      );
+      await client.query(
+        "INSERT INTO session_refresh_tokens (token_hash, family_id, generation) VALUES ($1, $2, $3)",
+        [nextRefreshTokenHash, family.id, nextGeneration]
+      );
+      return {
+        status: "rotated",
+        credentials: {
+          accessExpiresAt: asIso(access.rows[0].expires_at),
+          refreshExpiresAt: asIso(updatedFamily.rows[0].inactivity_expires_at),
+          refreshAbsoluteExpiresAt: asIso(updatedFamily.rows[0].absolute_expires_at)
+        }
+      };
+    });
   }
 
   async rotateInvitation({ sessionId, actorId, inviteTokenHash, inviteExpiresAt }) {
