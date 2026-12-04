@@ -1,6 +1,6 @@
 # Local agent IPC and execution boundary
 
-**Status:** Proposed; no local agent or OS execution is implemented.
+**Status:** IPC bootstrap partially implemented on the feature branch; no OS execution is implemented.
 
 ## Context
 
@@ -53,7 +53,7 @@ Terminal sharing is disabled by default. The local host must explicitly start sh
 - The agent must not inherit the entire extension environment. Construct a minimal environment and an explicit working directory after local approval.
 - Do not claim OS sandboxing where none exists. A child process running as the same OS user can still access that user's resources; this limitation must be visible in the consent UI.
 
-The exact PTY implementation and native dependency strategy (including packaging for Windows, macOS, and Linux) require a separate implementation review before execution is enabled.
+The parent IPC client, child-process handshake, strict sequence envelope, and agent-side in-memory grant checks are implemented on the feature branch. The agent is not yet connected to VS Code activation or session messages. The exact PTY implementation and native dependency strategy (including packaging for Windows, macOS, and Linux) require a separate implementation review before execution is enabled.
 
 ### Revocation and emergency stop
 
