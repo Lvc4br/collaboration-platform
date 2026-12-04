@@ -23,7 +23,7 @@ export class LocalCapabilityBroker {
     this.#agent = agent;
     this.#hostParticipantId = hostParticipantId;
     this.#agent.on?.("agentError", () => {
-      this.#stopped = true;
+      this.#forceStop();
     });
   }
 
@@ -35,6 +35,12 @@ export class LocalCapabilityBroker {
 
   #forceStop() {
     this.#stopped = true;
+    try {
+      this.#authority.revokeSession({
+        actorParticipantId: this.#hostParticipantId,
+        reasonCode: "host-revoked"
+      });
+    } catch {}
     this.#agent.forceTerminate?.();
   }
 
