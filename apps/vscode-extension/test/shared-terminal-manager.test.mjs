@@ -29,6 +29,9 @@ function createVscodeMock() {
       l10n: { t: (message, ...values) => values.reduce((result, value, index) =>
         result.replace(`{${index}}`, String(value)), message) },
       window: {
+        showInformationMessage: async () => {},
+        showWarningMessage: async () => {},
+        showErrorMessage: async () => {},
         createTerminal(options) {
           const terminal = { ...options, shown: false, disposed: false,
             show() { this.shown = true; }, dispose() { this.disposed = true; } };
