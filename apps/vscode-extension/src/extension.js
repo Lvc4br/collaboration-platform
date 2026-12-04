@@ -69,7 +69,7 @@ async function api(path, options = {}) {
 }
 
 class RealtimeConnection {
-  constructor({ session, token, onState, onParticipants, onRoleChanged, onDocumentMessage, onDocumentTransfer, onTransferError }) {
+  constructor({ session, token, onState, onParticipants, onRoleChanged, onDocumentMessage, onDocumentTransfer, onTransferError, onTerminalMessage }) {
     this.session = session;
     this.token = token;
     this.onState = onState;
@@ -78,6 +78,7 @@ class RealtimeConnection {
     this.onDocumentMessage = onDocumentMessage;
     this.onDocumentTransfer = onDocumentTransfer;
     this.onTransferError = onTransferError;
+    this.onTerminalMessage = onTerminalMessage;
     this.transferReceiver = new DocumentTransferReceiver();
     this.sendQueue = Promise.resolve();
     this.socket = null;
@@ -176,6 +177,11 @@ class RealtimeConnection {
       } else if (event.type === "document.transfer.abort") {
         try { this.transferReceiver.abort(event.payload); }
         catch (error) { this.onTransferError?.(error); }
+      } else if (event.type.startsWith("terminal.")) {
+        try {
+          const result = this.onTerminalMessage?.(event);
+          result?.catch?.((error) => this.onTransferError?.(error));
+        } catch (error) { this.onTransferError?.(error); }
       } else if (event.type.startsWith("document.") || event.type === "protocol.error") {
         try {
           const result = this.onDocumentMessage?.(event);
@@ -259,6 +265,10 @@ class RealtimeConnection {
     return this.sendMessageAsync("document.transfer.complete", { documentId, transferId }, socket);
   }
   publishParticipants() { this.onParticipants([...this.participants.values()]); }
+
+  getParticipantRole(participantId) {
+    return this.participants.get(participantId)?.role ?? null;
+  }
 
   applyParticipantRoles(sessionParticipants) {
     this.participants = applyParticipantRoles(this.participants, sessionParticipants);
