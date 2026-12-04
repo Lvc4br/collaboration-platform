@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
+const extensionSource = await readFile(new URL("../src/extension.js", import.meta.url), "utf8");
+
 const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
 
 test("extension manifest contributes an Activity Bar container", () => {
@@ -24,6 +26,15 @@ test("owner invitation management commands are contributed and activated", () =>
   assert.ok(commands.includes("collaborationPlatform.revokeInvitation"));
   assert.ok(manifest.activationEvents.includes("onCommand:collaborationPlatform.copyInvitation"));
   assert.ok(manifest.activationEvents.includes("onCommand:collaborationPlatform.revokeInvitation"));
+});
+
+test("extension stores rotating access and refresh credentials in SecretStorage", () => {
+  assert.match(extensionSource, /context\.secrets\.store\(REFRESH_TOKEN_KEY/);
+  assert.match(extensionSource, /context\.secrets\.get\(REFRESH_TOKEN_KEY/);
+  assert.match(extensionSource, /api\("\/v1\/credentials\/refresh"/);
+  assert.match(extensionSource, /realtime\.updateToken\(result\.accessToken\)/);
+  assert.match(extensionSource, /scheduleCredentialRefresh\(session\)/);
+  assert.match(extensionSource, /stopRealtime\(\{ preserveDocumentSync: true \}\)/);
 });
 
 test("workspace sharing commands are explicitly available", () => {
