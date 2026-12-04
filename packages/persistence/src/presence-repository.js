@@ -472,6 +472,26 @@ export class PostgresPresenceRepository {
     }));
   }
 
+  async notifyParticipantRoleChange({ sessionId, participantId, role }) {
+    validateUuid(sessionId, "sessionId");
+    validateUuid(participantId, "participantId");
+    if (!["editor", "viewer"].includes(role)) throw new TypeError("role must be editor or viewer.");
+    await this.#transaction(async (client) => {
+      await client.query(
+        `UPDATE collaboration_presence_leases
+         SET role = $3
+         WHERE session_id = $1 AND participant_id = $2
+           AND lease_expires_at > clock_timestamp()`,
+        [sessionId, participantId, role]
+      );
+      await client.query(
+        "SELECT pg_notify('collaboration_presence_events', $1)",
+        [JSON.stringify({ type: "permission.changed", sessionId, participantId })]
+      );
+    });
+    return true;
+  }
+
   async subscribe(listener, options = {}) {
     if (typeof listener !== "function") throw new TypeError("A presence event listener is required.");
     return subscribePostgresNotifications(this.pool, {
@@ -540,6 +560,17 @@ export class InMemoryPresenceRepository {
       this.#awareness.delete(key);
       this.#publishAwareness(awareness, awareness.documentId);
     }
+  }
+
+  async notifyParticipantRoleChange({ sessionId, participantId, role }) {
+    validateUuid(sessionId, "sessionId");
+    validateUuid(participantId, "participantId");
+    if (!["editor", "viewer"].includes(role)) throw new TypeError("role must be editor or viewer.");
+    for (const lease of this.#leases.values()) {
+      if (lease.sessionId === sessionId && lease.participantId === participantId) lease.role = role;
+    }
+    this.#publish({ type: "permission.changed", sessionId, participantId });
+    return true;
   }
 
   async subscribe(listener) {

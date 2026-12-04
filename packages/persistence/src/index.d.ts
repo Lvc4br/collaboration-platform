@@ -102,6 +102,7 @@ export interface ActiveDocumentAwareness {
 
 export type PresenceEvent =
   | { sessionId: string; participantId: string }
+  | { type: "permission.changed"; sessionId: string; participantId: string }
   | { type: "awareness"; sessionId: string; documentId: string; participantId: string; gatewayId: string };
 
 export class PresenceCapacityError extends Error {
@@ -125,6 +126,7 @@ export interface PresenceRepository {
   setAwareness(input: DocumentAwarenessLeaseInput): Promise<boolean>;
   removeAwareness(input: { gatewayId: string; connectionId: string; documentId: string }): Promise<boolean>;
   listAwareness(input: { sessionId: string; documentId: string }): Promise<ActiveDocumentAwareness[]>;
+  notifyParticipantRoleChange(input: { sessionId: string; participantId: string; role: "editor" | "viewer" }): Promise<boolean>;
   expireLeases(input?: { limit?: number }): Promise<number>;
   removeGateway(input: { gatewayId: string }): Promise<number>;
   subscribe?(

@@ -186,6 +186,16 @@ test("Postgres presence repository writes lease changes and publishes transactio
   assert.deepEqual(expiryCall.values, [500]);
   await assert.rejects(repository.expireLeases({ limit: 0 }), /between 1 and 5000/);
   assert.equal(await repository.removeGateway({ gatewayId: gatewayA }), 3);
+  await repository.notifyParticipantRoleChange({ sessionId, participantId, role: "viewer" });
+  assert.ok(calls.some((call) =>
+    call.sql.includes("UPDATE collaboration_presence_leases") &&
+    call.sql.includes("SET role = $3") &&
+    call.values[0] === sessionId && call.values[1] === participantId && call.values[2] === "viewer"
+  ));
+  assert.ok(calls.some((call) =>
+    call.sql.includes("pg_notify('collaboration_presence_events'") &&
+    JSON.parse(call.values[0]).type === "permission.changed"
+  ));
   const awarenessInput = {
     ...lease(), documentId: "src-main.ts",
     state: { cursor: { line: 3, character: 7 } }
@@ -234,6 +244,10 @@ test("Postgres presence subscription validates events and reconnects its dedicat
   });
   clients[0].emit("notification", {
     channel: "collaboration_presence_events",
+    payload: JSON.stringify({ sessionId, participantId, type: "permission.changed" })
+  });
+  clients[0].emit("notification", {
+    channel: "collaboration_presence_events",
     payload: JSON.stringify({ sessionId, participantId: "invalid" })
   });
   clients[0].emit("notification", {
@@ -246,6 +260,7 @@ test("Postgres presence subscription validates events and reconnects its dedicat
   });
   assert.deepEqual(events, [
     { sessionId, participantId },
+    { sessionId, participantId, type: "permission.changed" },
     { type: "awareness", sessionId, participantId, documentId: "src-main.ts", gatewayId: gatewayB }
   ]);
 
@@ -603,3 +618,15 @@ test("PostgreSQL admission serializes capacity checks and reports the exceeded s
   assert.ok(queries.some((sql) => sql.includes("COUNT(*) FILTER")));
 });
 
+
+
+test("in-memory presence publishes participant permission change notifications", async () => {
+  const repository = new InMemoryPresenceRepository();
+  const events = [];
+  await repository.joinPresence(lease());
+  const unsubscribe = await repository.subscribe((event) => events.push(event));
+  await repository.notifyParticipantRoleChange({ sessionId, participantId, role: "viewer" });
+  assert.deepEqual(events, [{ type: "permission.changed", sessionId, participantId }]);
+  assert.equal((await repository.listActive({ sessionId }))[0].role, "viewer");
+  await unsubscribe();
+});

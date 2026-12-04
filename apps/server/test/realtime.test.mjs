@@ -23,11 +23,15 @@ async function setup({
   allowedOrigins,
   maxPendingUpgrades
 } = {}) {
-  const server = createCollaborationServer({ repository });
+  const activePresenceRepository = presenceRepository ?? new InMemoryPresenceRepository();
+  const server = createCollaborationServer({
+    repository,
+    onParticipantRoleChanged: (event) => activePresenceRepository.notifyParticipantRoleChange(event)
+  });
   const realtime = attachRealtime(server, {
     repository,
     documentRepository,
-    ...(presenceRepository === undefined ? {} : { presenceRepository }),
+    presenceRepository: activePresenceRepository,
     ...(gatewayId === undefined ? {} : { gatewayId }),
     ...(presenceLeaseMs === undefined ? {} : { presenceLeaseMs }),
     eventRateLimits,
@@ -825,6 +829,8 @@ test("active websocket connections use the latest owner-assigned participant rol
       body: JSON.stringify({ role: "editor" })
     });
     assert.equal(promote.status, 200);
+    const promotedEvent = await nextMessage(owner, "participant promotion event");
+    assert.deepEqual(promotedEvent.payload, { participantId: guest.participantId, role: "editor" });
 
     source.getText().insert(0, "editor write");
     sendEnvelope(editor, "document.update", {
@@ -835,12 +841,17 @@ test("active websocket connections use the latest owner-assigned participant rol
     const accepted = await nextMessage(owner, "write after editor promotion");
     assert.equal(accepted.type, "document.update");
 
+    const ownerDemotionEvent = nextMessage(owner, "participant demotion event for owner");
+    const editorDemotionEvent = nextMessage(editor, "participant demotion event for editor");
     const demote = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/participants/${guest.participantId}`, {
       method: "PATCH",
       headers: { "content-type": "application/json", authorization: `Bearer ${host.accessToken}` },
       body: JSON.stringify({ role: "viewer" })
     });
     assert.equal(demote.status, 200);
+    for (const event of await Promise.all([ownerDemotionEvent, editorDemotionEvent])) {
+      assert.deepEqual(event.payload, { participantId: guest.participantId, role: "viewer" });
+    }
 
     source.getText().insert(source.getText().length, " forbidden");
     sendEnvelope(editor, "document.update", {
@@ -1464,3 +1475,61 @@ test("session connection admission is enforced across separate realtime gateways
   }
 });
 
+
+
+test("participant role changes are broadcast to sockets on every realtime gateway", { timeout: 15000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  const gatewayA = await setup({ repository, presenceRepository });
+  const gatewayB = await setup({ repository, presenceRepository });
+  let owner;
+  let guestSocket;
+  try {
+    const host = await createSession(gatewayA.baseUrl);
+    owner = connect(gatewayA.wsUrl, host.accessToken);
+    const ownerSnapshot = nextMessage(owner, "permission fan-out owner snapshot");
+    await once(owner, "open");
+    assert.equal((await ownerSnapshot).type, "session.snapshot");
+
+    const joinResponse = await fetch(`${gatewayA.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Role target", inviteToken: host.inviteToken })
+    });
+    assert.equal(joinResponse.status, 201);
+    const guest = await joinResponse.json();
+
+    const ownerJoinEvent = nextMessage(owner, "permission fan-out guest join");
+    guestSocket = connect(gatewayB.wsUrl, guest.accessToken);
+    const guestSnapshot = nextMessage(guestSocket, "permission fan-out guest snapshot");
+    await once(guestSocket, "open");
+    assert.equal((await guestSnapshot).type, "session.snapshot");
+    assert.equal((await ownerJoinEvent).type, "session.join");
+
+    const ownerPermissionChange = nextMessage(owner, "owner permission change event");
+    const guestPermissionChange = nextMessage(guestSocket, "guest permission change event");
+    const response = await fetch(`${gatewayA.baseUrl}/v1/sessions/${host.sessionId}/participants/${guest.participantId}`, {
+      method: "PATCH",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${host.accessToken}`
+      },
+      body: JSON.stringify({ role: "editor" })
+    });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.session.participants.find((item) => item.id === guest.participantId).role, "editor");
+
+    const [ownerEvent, guestEvent] = await Promise.all([ownerPermissionChange, guestPermissionChange]);
+    for (const event of [ownerEvent, guestEvent]) {
+      assert.equal(event.type, "permission.changed");
+      assert.equal(event.senderId, "server");
+      assert.deepEqual(event.payload, { participantId: guest.participantId, role: "editor" });
+    }
+  } finally {
+    guestSocket?.terminate();
+    owner?.terminate();
+    await gatewayB.close();
+    await gatewayA.close();
+  }
+});

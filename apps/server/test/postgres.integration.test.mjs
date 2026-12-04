@@ -382,7 +382,10 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     const sharedDocuments = new PostgresDocumentRepository(scopedPool);
     const sharedPresence = new PostgresPresenceRepository(scopedPool);
     const createGateway = async () => {
-      const server = createCollaborationServer({ repository: sessions });
+      const server = createCollaborationServer({
+        repository: sessions,
+        onParticipantRoleChanged: (event) => sharedPresence.notifyParticipantRoleChange(event)
+      });
       const realtime = attachRealtime(server, {
         repository: sessions,
         documentRepository: sharedDocuments,
@@ -551,6 +554,61 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       })));
       const removedAwareness = await awarenessRemoval;
       assert.equal(removedAwareness.payload.participantId, host.participantId);
+
+      const ownerRoleEvent = nextSocketMessage(ownerSocket, "permission.changed");
+      const guestRoleEvent = nextSocketMessage(guestSocket, "permission.changed");
+      const ownerReplicaRoleEvent = nextSocketMessage(ownerReplicaSocket, "permission.changed");
+      const roleResponse = await fetch(
+        `${gatewayOne.baseUrl}/v1/sessions/${host.sessionId}/participants/${guest.participantId}`,
+        {
+          method: "PATCH",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${host.accessToken}`
+          },
+          body: JSON.stringify({ role: "editor" })
+        }
+      );
+      assert.equal(roleResponse.status, 200);
+      const roleResult = await roleResponse.json();
+      assert.equal(roleResult.session.participants.find((item) => item.id === guest.participantId).role, "editor");
+      for (const event of await Promise.all([ownerRoleEvent, guestRoleEvent, ownerReplicaRoleEvent])) {
+        assert.equal(event.payload.participantId, guest.participantId);
+        assert.equal(event.payload.role, "editor");
+      }
+
+      const ownerDemotionEvent = nextSocketMessage(ownerSocket, "permission.changed");
+      const guestDemotionEvent = nextSocketMessage(guestSocket, "permission.changed");
+      const ownerReplicaDemotionEvent = nextSocketMessage(ownerReplicaSocket, "permission.changed");
+      const demotionResponse = await fetch(
+        `${gatewayOne.baseUrl}/v1/sessions/${host.sessionId}/participants/${guest.participantId}`,
+        {
+          method: "PATCH",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${host.accessToken}`
+          },
+          body: JSON.stringify({ role: "viewer" })
+        }
+      );
+      assert.equal(demotionResponse.status, 200);
+      const demotionResult = await demotionResponse.json();
+      assert.equal(demotionResult.session.participants.find((item) => item.id === guest.participantId).role, "viewer");
+      for (const event of await Promise.all([ownerDemotionEvent, guestDemotionEvent, ownerReplicaDemotionEvent])) {
+        assert.equal(event.payload.participantId, guest.participantId);
+        assert.equal(event.payload.role, "viewer");
+      }
+
+      const readOnlyError = nextSocketMessage(guestSocket, "protocol.error");
+      guestSocket.send(JSON.stringify(createEnvelope({
+        type: "document.update", sessionId: host.sessionId, senderId: guest.participantId,
+        payload: {
+          documentId: "cross-gateway-awareness.ts",
+          updateBase64: Buffer.from([1, 2, 3]).toString("base64"),
+          clientSequence: 1
+        }
+      })));
+      assert.equal((await readOnlyError).payload.code, "READ_ONLY");
 
       const ownerLeavePromise = new Promise((resolve, reject) => {
         ownerSocket.once("message", (data) => resolve(JSON.parse(data.toString())));

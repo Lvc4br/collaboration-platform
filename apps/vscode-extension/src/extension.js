@@ -24,11 +24,12 @@ async function api(path, options = {}) {
 }
 
 class RealtimeConnection {
-  constructor({ session, token, onState, onParticipants, onDocumentMessage, onDocumentTransfer, onTransferError }) {
+  constructor({ session, token, onState, onParticipants, onRoleChanged, onDocumentMessage, onDocumentTransfer, onTransferError }) {
     this.session = session;
     this.token = token;
     this.onState = onState;
     this.onParticipants = onParticipants;
+    this.onRoleChanged = onRoleChanged;
     this.onDocumentMessage = onDocumentMessage;
     this.onDocumentTransfer = onDocumentTransfer;
     this.onTransferError = onTransferError;
@@ -99,6 +100,20 @@ class RealtimeConnection {
         const participant = this.participants.get(event.senderId);
         if (participant) {
           this.participants.set(event.senderId, { ...participant, state: event.payload.state });
+          this.publishParticipants();
+        }
+      } else if (event.type === "permission.changed") {
+        const participant = this.participants.get(event.payload.participantId);
+        if (participant) {
+          this.participants.set(event.payload.participantId, { ...participant, role: event.payload.role });
+          if (participant.self) {
+            this.session = { ...this.session, role: event.payload.role };
+            const result = this.onRoleChanged?.({
+              participantId: event.payload.participantId,
+              role: event.payload.role
+            });
+            result?.catch?.(() => {});
+          }
           this.publishParticipants();
         }
       } else if (event.type === "document.transfer.start") {
@@ -383,6 +398,15 @@ function activate(context) {
       onParticipants: (items) => {
         participants.setParticipants(items);
         documentSync?.setParticipants(items);
+      },
+      onRoleChanged: async ({ participantId, role }) => {
+        if (participantId !== session.participantId) return;
+        const current = context.globalState.get(SESSION_KEY);
+        if (!current || current.role === role) return;
+        const updatedSession = { ...current, role };
+        await context.globalState.update(SESSION_KEY, updatedSession);
+        if (documentSync) documentSync.session = updatedSession;
+        refresh();
       },
       onDocumentMessage: (event) => documentSync?.handleMessage(event),
       onDocumentTransfer: (transfer) => documentSync?.handleTransfer(transfer),

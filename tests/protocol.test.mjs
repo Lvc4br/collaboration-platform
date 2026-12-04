@@ -84,3 +84,27 @@ test("rejects document updates that mix client and server sequence fields", () =
   });
   assert.equal(result.valid, false);
 });
+
+
+test("validates server permission change events", () => {
+  const envelope = createEnvelope({
+    ...validInput,
+    type: "permission.changed",
+    senderId: "server",
+    payload: { participantId: "user-2", role: "viewer" }
+  });
+  assert.equal(validateEnvelope(envelope).valid, true);
+});
+
+test("rejects permission change events with unsupported roles", () => {
+  const result = validateEnvelope({
+    ...createEnvelope({
+      ...validInput,
+      type: "permission.changed",
+      senderId: "server",
+      payload: { participantId: "user-2", role: "editor" }
+    }),
+    payload: { participantId: "user-2", role: "owner" }
+  });
+  assert.equal(result.valid, false);
+});

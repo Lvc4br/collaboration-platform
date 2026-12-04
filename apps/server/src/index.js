@@ -65,7 +65,11 @@ function bearerToken(request) {
   return match[1];
 }
 
-export function createCollaborationServer({ repository = new InMemorySessionRepository(), rateLimits = {} } = {}) {
+export function createCollaborationServer({
+  repository = new InMemorySessionRepository(),
+  rateLimits = {},
+  onParticipantRoleChanged
+} = {}) {
   const limits = { ...DEFAULT_RATE_LIMITS, ...rateLimits };
   for (const [name, limit] of Object.entries(limits)) {
     if (!Number.isSafeInteger(limit) || limit < 1) {
@@ -210,6 +214,12 @@ export function createCollaborationServer({ repository = new InMemorySessionRepo
           throw new HttpError(status, error.message);
         }
         if (!session) throw new HttpError(404, "Session not found.");
+        try {
+          await onParticipantRoleChanged?.({ sessionId, participantId: targetId, role: body.role });
+        } catch {
+          // The role is already committed. Notifications are best-effort; clients
+          // also reconcile permissions from the authoritative session API.
+        }
         return send(response, 200, { session });
       }
 
