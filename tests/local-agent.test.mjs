@@ -79,10 +79,10 @@ test("local agent rejects invalid, expired, cross-session, and wrong-host grants
     })), (error) => error.code === "INVALID_GRANT");
     await assert.rejects(agent.registerGrant(createGrant({
       sessionId: "session-2"
-    })), (error) => error.code === "INVALID_GRANT");
+    })), /active grant for this local host and session/);
     await assert.rejects(agent.registerGrant(createGrant({
       hostParticipantId: "host-2"
-    })), (error) => error.code === "INVALID_GRANT");
+    })), /active grant for this local host and session/);
   } finally {
     await agent.shutdown();
   }
