@@ -70,6 +70,7 @@ test("terminal broker binds a grant to the canonical workspace directory", async
 test("terminal input authorization uses the grant's workspace scope", async () => {
   const root = mkdtempSync(join(tmpdir(), "collaboration-terminal-"));
   const workspace = join(root, "workspace");
+  mkdirSync(workspace);
   const { broker, grant, calls } = setupBroker(workspace);
   try {
     await broker.requestGrant({});
