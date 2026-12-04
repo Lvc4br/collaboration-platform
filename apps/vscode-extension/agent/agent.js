@@ -343,6 +343,9 @@ function handle(message) {
         payload.hostParticipantId !== trustedHostParticipantId) {
       return error(requestId, "HOST_APPROVAL_REQUIRED", "Only the registered local host can revoke this grant.");
     }
+    for (const terminal of terminals.values()) {
+      if (terminal.grantId === payload.grantId) terminateTerminal(terminal);
+    }
     grants.delete(payload.grantId);
     return send(requestId, "agent.ack", { acknowledgedType: type, grantId: payload.grantId });
   }
@@ -357,6 +360,7 @@ function handle(message) {
         return error(requestId, "HOST_APPROVAL_REQUIRED", "Host identity does not match registered grants.");
       }
     }
+    terminateAllTerminals();
     grants.clear();
     emergencyStopped = true;
     return send(requestId, "agent.ack", { acknowledgedType: type, stopped: true });
@@ -371,8 +375,37 @@ function handle(message) {
     return send(requestId, "agent.ack", { acknowledgedType: type, stopped: false });
   }
 
+  if (type === "terminal.start") {
+    if (emergencyStopped) return error(requestId, "EMERGENCY_STOP", "Local agent is emergency-stopped.");
+    return startTerminal(payload, requestId);
+  }
+
+  if (type === "terminal.input") {
+    if (emergencyStopped) return error(requestId, "EMERGENCY_STOP", "Local agent is emergency-stopped.");
+    return writeTerminalInput(payload, requestId);
+  }
+
+  if (type === "terminal.resize") {
+    return error(requestId, "TERMINAL_PTY_UNAVAILABLE", "This agent currently provides a pipe-based shell, not a resize-capable PTY.");
+  }
+
+  if (type === "terminal.close") {
+    if (Object.keys(payload).some((key) => !["terminalId", "grantId", "hostParticipantId"].includes(key)) ||
+        !safeId(payload.terminalId) || !UUID.test(payload.grantId ?? "") ||
+        payload.hostParticipantId !== trustedHostParticipantId) {
+      return error(requestId, "TERMINAL_CLOSE_INVALID", "Terminal close request is invalid.");
+    }
+    const terminal = terminals.get(payload.terminalId);
+    if (!terminal || terminal.grantId !== payload.grantId) {
+      return error(requestId, "TERMINAL_NOT_FOUND", "The local terminal does not exist.");
+    }
+    terminateTerminal(terminal);
+    return send(requestId, "agent.ack", { acknowledgedType: type, terminalId: terminal.terminalId });
+  }
+
   if (type === "agent.shutdown") {
     if (Object.keys(payload).length !== 0) return error(requestId, "INVALID_PAYLOAD", "Shutdown payload must be empty.");
+    terminateAllTerminals();
     grants.clear();
     emergencyStopped = true;
     send(requestId, "agent.ack", { acknowledgedType: type, stopped: true });
@@ -386,6 +419,7 @@ function handle(message) {
 process.on("message", handle);
 process.channel?.ref();
 process.on("disconnect", () => {
+  terminateAllTerminals();
   grants.clear();
   process.exit(0);
 });
