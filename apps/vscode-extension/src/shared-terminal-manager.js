@@ -41,7 +41,7 @@ class SharedTerminalManager {
       const [{ LocalAgentClient }, { LocalCapabilityBroker }, { LocalCapabilityAuthority }] = await Promise.all([
         import("./local-agent-client.mjs"),
         import("./local-capability-broker.mjs"),
-        import("../../../packages/capabilities/src/index.js")
+        import("./local-capability-authority.mjs")
       ]);
       this.agent = new LocalAgentClient({
         agentPath: path.join(__dirname, "../agent/agent.mjs")
