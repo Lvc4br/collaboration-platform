@@ -437,7 +437,6 @@ export class LocalCapabilityAuthority {
 
   async resetEmergencyStop({ actorParticipantId }) {
     this.#assertHost(actorParticipantId);
-    if (!this.#emergencyStopped) return true;
     const approved = await this.#promptForConsent(Object.freeze({
       sessionId: this.#sessionId,
       hostParticipantId: this.#hostParticipantId,
