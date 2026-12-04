@@ -1,0 +1,36 @@
+name: Package VS Code extension
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "apps/vscode-extension/**"
+      - "packages/**"
+      - ".github/workflows/package-extension.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Build VSIX artifact
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install workspace dependencies
+        run: npm install
+      - name: Package extension
+        run: npm run package:vsix --workspace collaboration-platform-vscode
+      - name: Upload VSIX artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: collaboration-platform-vsix
+          path: apps/vscode-extension/collaboration-platform.vsix
+          if-no-files-found: error
+          retention-days: 14

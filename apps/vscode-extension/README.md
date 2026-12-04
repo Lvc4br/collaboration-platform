@@ -25,6 +25,17 @@ The first VS Code extension for the Collaboration Platform.
 - Basic cursor and selection awareness is shared with a 50 ms debounce and rendered as participant-colored editor decorations.
 - Configurable server URL and display name.
 
+## Build a VSIX package
+
+From the repository root, install workspace dependencies and run:
+
+```bash
+npm install
+npm run package:vsix --workspace collaboration-platform-vscode
+```
+
+The generated `collaboration-platform.vsix` is written to this directory. Pull requests that change the extension or shared packages also build and upload a 14-day VSIX artifact in GitHub Actions; this is a validation artifact, not a Marketplace publication.
+
 ## Start the local server
 
 From the repository root:
