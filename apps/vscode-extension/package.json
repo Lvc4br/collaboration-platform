@@ -5,6 +5,11 @@
   "version": "0.1.0",
   "publisher": "lvc4br",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Lvc4br/collaboration-platform.git",
+    "directory": "apps/vscode-extension"
+  },
   "engines": {
     "vscode": "^1.95.0"
   },
@@ -156,7 +161,8 @@
   },
   "scripts": {
     "lint": "node --check src/extension.js && node --check src/participant-roles.js && node --check src/session-summary.js && node --check src/document-transfer.js && node --check src/document-sync.js",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "package:vsix": "node ../../scripts/package-vsix.mjs"
   },
   "dependencies": {
     "ws": "^8.18.3",

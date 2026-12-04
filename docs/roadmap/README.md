@@ -58,7 +58,8 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] Owner-managed participant editor/viewer roles from the VS Code Participants view, backed by server-side authorization.
 - [x] Live cross-gateway participant role-change notifications and local VS Code permission-state reconciliation.
 - [x] Live session summary with connection, participant, role, activity, and aggregate connection counts.
-- [ ] VSIX packaging, accessibility, localization, UX polish, and marketplace release.
+- [x] Reproducible VSIX packaging with a downloadable CI artifact (not a Marketplace release).
+- [ ] Accessibility, localization, UX polish, and Marketplace release.
 
 ## M5 — Secure local capabilities
 - [x] Scoped capability-grant domain with local-host consent, editor-only grants, expiry, resource/action checks, revocation, and structured audit events.
