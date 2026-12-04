@@ -32,7 +32,8 @@
     "onCommand:collaborationPlatform.disableWorkspaceSync",
     "onCommand:collaborationPlatform.changeParticipantRole",
     "onCommand:collaborationPlatform.copyInvitation",
-    "onCommand:collaborationPlatform.revokeInvitation"
+    "onCommand:collaborationPlatform.revokeInvitation",
+    "onCommand:collaborationPlatform.requestTerminal"
   ],
   "contributes": {
     "viewsContainers": {
@@ -107,6 +108,10 @@
         "command": "collaborationPlatform.revokeInvitation",
         "title": "%revokeInvitationCommand%",
         "icon": "$(circle-slash)"
+      },
+      {
+        "command": "collaborationPlatform.requestTerminal",
+        "title": "%requestSharedTerminalCommand%"
       }
     ],
     "menus": {
