@@ -45,8 +45,6 @@ test("local agent binds shell startup to a registered grant and emits bounded ou
     );
 
     await client.startTerminal({ terminalId: "terminal-allowed", grantId, cwd: workspace });
-    await client.sendTerminalInput({
-      terminalId: "terminal-allowed", grantId, participantId: granteeParticipantId,
     const lineEnding = process.platform === "win32" ? String.fromCharCode(13, 10) : String.fromCharCode(10);
     const command = process.platform === "win32"
       ? "echo COLLABORATION_AGENT_OK" + lineEnding + "exit" + lineEnding
@@ -54,7 +52,6 @@ test("local agent binds shell startup to a registered grant and emits bounded ou
     await client.sendTerminalInput({
       terminalId: "terminal-allowed", grantId, participantId: granteeParticipantId,
       dataBase64: Buffer.from(command).toString("base64")
-    });
     });
 
     const deadline = Date.now() + 5_000;
