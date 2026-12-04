@@ -108,7 +108,7 @@ export function createCollaborationServer({
       bucket = { startedAt: currentTime, count: 0 };
       rateLimitBuckets.set(bucketKey, bucket);
     } else if (currentTime - bucket.startedAt >= RATE_LIMIT_WINDOW_MS) {
-      bucket.startedAt = now;
+      bucket.startedAt = currentTime;
       bucket.count = 0;
     }
     if (bucket.count >= limit) {
@@ -192,7 +192,7 @@ export function createCollaborationServer({
         });
       }
 
-      const invitationMatch = /^\\/v1\\/sessions\\/([0-9a-f-]+)\\/invitation(?:\\/(rotate))?$/.exec(path);
+      const invitationMatch = /^\/v1\\/sessions\\/([0-9a-f-]+)\\/invitation(?:\\/(rotate))?$/.exec(path);
       if (invitationMatch && (request.method === "POST" || request.method === "DELETE")) {
         const [, sessionId, rotatePath] = invitationMatch;
         const rotate = request.method === "POST" && rotatePath === "rotate";
