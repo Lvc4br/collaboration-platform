@@ -380,13 +380,15 @@ function activate(context) {
   const refresh = () => {
     const active = Boolean(context.globalState.get(SESSION_KEY));
     const labels = {
-      connecting: "Connecting",
-      connected: "Connected",
-      reconnecting: "Reconnecting",
-      offline: "Offline"
+      connecting: vscode.l10n.t("Connecting"),
+      connected: vscode.l10n.t("Connected"),
+      reconnecting: vscode.l10n.t("Reconnecting"),
+      offline: vscode.l10n.t("Offline")
     };
-    status.text = `$(radio-tower) Collaboration: ${active ? labels[connectionState] : "Offline"}`;
-    status.tooltip = active ? `Collaboration session · ${connectionState}` : "No active collaboration session";
+    status.text = `$(radio-tower) ${vscode.l10n.t("Collaboration")}: ${active ? labels[connectionState] : labels.offline}`;
+    status.tooltip = active
+      ? vscode.l10n.t("Collaboration session · {0}", labels[connectionState])
+      : vscode.l10n.t("No active collaboration session");
     sessions.setConnectionState(active ? connectionState : "offline");
   };
 
@@ -442,12 +444,13 @@ function activate(context) {
     stopRealtime();
     let consent = context.globalState.get(WORKSPACE_SYNC_CONSENT_KEY);
     if (!consent || consent.sessionId !== session.sessionId) {
+      const shareWorkspaceFilesLabel = vscode.l10n.t("Share workspace files");
       const choice = await vscode.window.showWarningMessage(
-        "Share text from files opened inside this workspace with participants in this collaboration session?",
+        vscode.l10n.t("Share text from files opened inside this workspace with participants in this collaboration session?"),
         { modal: true },
-        "Share workspace files"
+        shareWorkspaceFilesLabel
       );
-      consent = { sessionId: session.sessionId, enabled: choice === "Share workspace files" };
+      consent = { sessionId: session.sessionId, enabled: choice === shareWorkspaceFilesLabel };
       await context.globalState.update(WORKSPACE_SYNC_CONSENT_KEY, consent);
     }
     realtime = new RealtimeConnection({
@@ -503,9 +506,9 @@ function activate(context) {
     const configured = vscode.workspace.getConfiguration("collaborationPlatform").get("displayName");
     if (configured && configured.trim().length >= 2) return configured.trim();
     return vscode.window.showInputBox({
-      prompt: "How should collaborators see your name?",
-      placeHolder: "Your display name",
-      validateInput: value => value.trim().length < 2 ? "Enter at least 2 characters." : undefined
+      prompt: vscode.l10n.t("How should collaborators see your name?"),
+      placeHolder: vscode.l10n.t("Your display name"),
+      validateInput: value => value.trim().length < 2 ? vscode.l10n.t("Enter at least 2 characters.") : undefined
     });
   }
 
@@ -532,22 +535,22 @@ function activate(context) {
         const result = await api("/v1/sessions", { method: "POST", body: JSON.stringify({ displayName: name }) });
         await saveSession(result, name);
         await vscode.env.clipboard.writeText(`${result.sessionId}:${result.inviteToken}`);
-        void vscode.window.showInformationMessage("Session created. Invitation copied to clipboard.");
+        void vscode.window.showInformationMessage(vscode.l10n.t("Session created. Invitation copied to clipboard."));
       } catch (error) {
-        void vscode.window.showErrorMessage(`Could not start session: ${error.message}`);
+        void vscode.window.showErrorMessage(vscode.l10n.t("Could not start session: {0}", error.message));
       }
     }),
     vscode.commands.registerCommand("collaborationPlatform.joinSession", async () => {
       try {
         const invitation = await vscode.window.showInputBox({
-          prompt: "Paste the invitation copied by the session owner",
-          placeHolder: "session-id:invitation-token",
+          prompt: vscode.l10n.t("Paste the invitation copied by the session owner"),
+          placeHolder: vscode.l10n.t("session-id:invitation-token"),
           ignoreFocusOut: true
         });
         if (!invitation) return;
         const separator = invitation.indexOf(":");
         if (separator < 1 || separator === invitation.length - 1) {
-          throw new Error("Invitation format is invalid. Ask the owner to copy the invitation again.");
+          throw new Error(vscode.l10n.t("Invitation format is invalid. Ask the owner to copy the invitation again."));
         }
         const sessionId = invitation.slice(0, separator).trim();
         const inviteToken = invitation.slice(separator + 1).trim();
@@ -557,26 +560,27 @@ function activate(context) {
           method: "POST", body: JSON.stringify({ displayName: name, inviteToken })
         });
         await saveSession(result, name);
-        void vscode.window.showInformationMessage("You joined the session.");
+        void vscode.window.showInformationMessage(vscode.l10n.t("You joined the session."));
       } catch (error) {
-        void vscode.window.showErrorMessage(`Could not join session: ${error.message}`);
+        void vscode.window.showErrorMessage(vscode.l10n.t("Could not join session: {0}", error.message));
       }
     }),
     vscode.commands.registerCommand("collaborationPlatform.enableWorkspaceSync", async () => {
       const session = context.globalState.get(SESSION_KEY);
       if (!session) {
-        void vscode.window.showInformationMessage("Start or join a session before sharing workspace files.");
+        void vscode.window.showInformationMessage(vscode.l10n.t("Start or join a session before sharing workspace files."));
         return;
       }
+      const shareWorkspaceFilesLabel = vscode.l10n.t("Share workspace files");
       const choice = await vscode.window.showWarningMessage(
-        "Share text from files opened inside this workspace with all participants in this session?",
+        vscode.l10n.t("Share text from files opened inside this workspace with all participants in this session?"),
         { modal: true },
-        "Share workspace files"
+        shareWorkspaceFilesLabel
       );
-      if (choice !== "Share workspace files") return;
+      if (choice !== shareWorkspaceFilesLabel) return;
       await context.globalState.update(WORKSPACE_SYNC_CONSENT_KEY, { sessionId: session.sessionId, enabled: true });
       enableDocumentSync(session);
-      void vscode.window.showInformationMessage("Workspace text sharing is enabled.");
+      void vscode.window.showInformationMessage(vscode.l10n.t("Workspace text sharing is enabled."));
     }),
     vscode.commands.registerCommand("collaborationPlatform.disableWorkspaceSync", async () => {
       const session = context.globalState.get(SESSION_KEY);
@@ -585,17 +589,17 @@ function activate(context) {
       documentSync = null;
       publishPresenceActivity();
       await context.globalState.update(WORKSPACE_SYNC_CONSENT_KEY, { sessionId: session.sessionId, enabled: false });
-      void vscode.window.showInformationMessage("Workspace text sharing is disabled.");
+      void vscode.window.showInformationMessage(vscode.l10n.t("Workspace text sharing is disabled."));
     }),
     vscode.commands.registerCommand("collaborationPlatform.changeParticipantRole", async (selectedParticipant) => {
       const session = context.globalState.get(SESSION_KEY);
       const token = await context.secrets.get(TOKEN_KEY);
       if (!session || !token) {
-        void vscode.window.showInformationMessage("Join a session before managing participant roles.");
+        void vscode.window.showInformationMessage(vscode.l10n.t("Join a session before managing participant roles."));
         return;
       }
       if (session.role !== "owner") {
-        void vscode.window.showWarningMessage("Only the session owner can change participant roles.");
+        void vscode.window.showWarningMessage(vscode.l10n.t("Only the session owner can change participant roles."));
         return;
       }
 
@@ -604,29 +608,30 @@ function activate(context) {
         : await vscode.window.showQuickPick(
           participants.items.filter((item) => !item.self).map((item) => ({
             label: item.displayName,
-            description: item.role,
+            description: localizedRole(item.role),
             participantId: item.participantId,
             role: item.role
           })),
-          { placeHolder: "Choose a participant whose role you want to change", ignoreFocusOut: true }
+          { placeHolder: vscode.l10n.t("Choose a participant whose role you want to change"), ignoreFocusOut: true }
         );
       if (!target || target.self || target.participantId === session.participantId) return;
 
       const roleChoice = await vscode.window.showQuickPick([
-        { label: "Editor", description: "Can edit shared documents", role: "editor" },
-        { label: "Viewer", description: "Can read but cannot edit shared documents", role: "viewer" }
+        { label: vscode.l10n.t("Editor"), description: vscode.l10n.t("Can edit shared documents"), role: "editor" },
+        { label: vscode.l10n.t("Viewer"), description: vscode.l10n.t("Can read but cannot edit shared documents"), role: "viewer" }
       ], {
-        placeHolder: `Choose a role for ${target.displayName ?? target.label}`,
+        placeHolder: vscode.l10n.t("Choose a role for {0}", target.displayName ?? target.label),
         ignoreFocusOut: true
       });
       if (!roleChoice || roleChoice.role === (target.role ?? target.participantRole)) return;
 
+      const changeRoleLabel = vscode.l10n.t("Change role");
       const confirmation = await vscode.window.showWarningMessage(
-        `Change ${target.displayName ?? target.label} from ${target.role ?? target.participantRole} to ${roleChoice.role}?`,
+        vscode.l10n.t("Change {0} from {1} to {2}?", target.displayName ?? target.label, localizedRole(target.role ?? target.participantRole), localizedRole(roleChoice.role)),
         { modal: true },
-        "Change role"
+        changeRoleLabel
       );
-      if (confirmation !== "Change role") return;
+      if (confirmation !== changeRoleLabel) return;
 
       try {
         const result = await api(
@@ -639,17 +644,17 @@ function activate(context) {
         );
         await reconcileSessionParticipants(result.session.participants);
         void vscode.window.showInformationMessage(
-          `${target.displayName ?? target.label} is now a ${roleChoice.role}. The server checks the new permission on their next realtime operation.`
+          vscode.l10n.t("{0} is now a {1}. The server checks the new permission on their next realtime operation.", target.displayName ?? target.label, localizedRole(roleChoice.role))
         );
       } catch (error) {
-        void vscode.window.showErrorMessage(`Could not change participant role: ${error.message}`);
+        void vscode.window.showErrorMessage(vscode.l10n.t("Could not change participant role: {0}", error.message));
       }
     }),
     vscode.commands.registerCommand("collaborationPlatform.leaveSession", async () => {
       const session = context.globalState.get(SESSION_KEY);
       const token = await context.secrets.get(TOKEN_KEY);
       if (!session || !token) {
-        void vscode.window.showInformationMessage("You are not in a session.");
+        void vscode.window.showInformationMessage(vscode.l10n.t("You are not in a session."));
         return;
       }
       try {
@@ -661,9 +666,9 @@ function activate(context) {
         await context.globalState.update(SESSION_KEY, undefined);
         await context.globalState.update(WORKSPACE_SYNC_CONSENT_KEY, undefined);
         refresh();
-        void vscode.window.showInformationMessage("You left the session.");
+        void vscode.window.showInformationMessage(vscode.l10n.t("You left the session."));
       } catch (error) {
-        void vscode.window.showErrorMessage(`Could not leave session: ${error.message}`);
+        void vscode.window.showErrorMessage(vscode.l10n.t("Could not leave session: {0}", error.message));
       }
     }),
     vscode.commands.registerCommand("collaborationPlatform.refresh", async () => {
@@ -677,9 +682,9 @@ function activate(context) {
           });
           await reconcileSessionParticipants(result.session.participants);
         }
-        void vscode.window.showInformationMessage("Collaboration server and participant permissions are up to date.");
+        void vscode.window.showInformationMessage(vscode.l10n.t("Collaboration server and participant permissions are up to date."));
       } catch (error) {
-        void vscode.window.showErrorMessage(`Could not refresh collaboration state: ${error.message}`);
+        void vscode.window.showErrorMessage(vscode.l10n.t("Could not refresh collaboration state: {0}", error.message));
       }
       refresh();
     }),
