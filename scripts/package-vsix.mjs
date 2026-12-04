@@ -16,7 +16,7 @@ function run(command, args, cwd) {
 }
 
 try {
-  for (const directory of ["src", "resources"]) {
+  for (const directory of ["src", "resources", "agent"]) {
     await cp(join(extensionRoot, directory), join(stagingRoot, directory), { recursive: true });
   }
   for (const file of ["package.json", "README.md", "LICENSE", ".vscodeignore"]) {
