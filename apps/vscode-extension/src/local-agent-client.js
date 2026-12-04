@@ -58,6 +58,9 @@ export class LocalAgentClient extends EventEmitter {
     }
     this.#sessionId = sessionId;
     this.#hostParticipantId = hostParticipantId;
+    this.#nextSequence = 0;
+    this.#lastResponseSequence = 0;
+    this.#pending.clear();
     this.#closing = false;
     this.#handshakeComplete = false;
     this.#child = this.#spawn(this.#agentPath, [], {
@@ -156,6 +159,7 @@ export class LocalAgentClient extends EventEmitter {
   }
 
   async registerGrant(grant) {
+    if (!this.ready) throw new Error("Local agent handshake is not complete.");
     if (!grant || grant.status !== "active" || grant.hostParticipantId !== this.#hostParticipantId ||
         grant.sessionId !== this.#sessionId) {
       throw new TypeError("Only an active grant for this local host and session can be registered.");
@@ -173,6 +177,7 @@ export class LocalAgentClient extends EventEmitter {
   }
 
   async authorize({ grantId, participantId, capability, resourceId, action }) {
+    if (!this.ready) throw new Error("Local agent handshake is not complete.");
     if (!safeId(participantId)) throw new TypeError("participantId must be a safe identifier.");
     return this.#request("grant.authorize", {
       grantId, sessionId: this.#sessionId, participantId, capability, resourceId, action
