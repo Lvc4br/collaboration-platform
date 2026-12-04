@@ -168,6 +168,7 @@ function handle(message) {
   }
 
   if (type === "agent.shutdown") {
+    if (Object.keys(payload).length !== 0) return error(requestId, "INVALID_PAYLOAD", "Shutdown payload must be empty.");
     grants.clear();
     emergencyStopped = true;
     send(requestId, "agent.ack", { acknowledgedType: type, stopped: true });
