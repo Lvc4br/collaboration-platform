@@ -73,6 +73,7 @@ export function createCollaborationServer({
   rateLimits = {},
   invitationLifetimeMs = 24 * 60 * 60 * 1000,
   accessTokenLifetimeMs = 10 * 60 * 1000,
+  credentialRefreshEnabled = false,
   refreshIdleLifetimeMs = 30 * 24 * 60 * 60 * 1000,
   refreshAbsoluteLifetimeMs = 90 * 24 * 60 * 60 * 1000,
   now = () => Date.now(),
@@ -82,6 +83,9 @@ export function createCollaborationServer({
       invitationLifetimeMs < 5 * 60 * 1000 ||
       invitationLifetimeMs > 7 * 24 * 60 * 60 * 1000) {
     throw new RangeError("invitationLifetimeMs must be between 5 minutes and 7 days.");
+  }
+  if (typeof credentialRefreshEnabled !== "boolean") {
+    throw new TypeError("credentialRefreshEnabled must be a boolean.");
   }
   if (!Number.isSafeInteger(accessTokenLifetimeMs) || accessTokenLifetimeMs < 60_000 || accessTokenLifetimeMs > 60 * 60 * 1000) {
     throw new RangeError("accessTokenLifetimeMs must be between 1 minute and 1 hour.");
@@ -96,6 +100,8 @@ export function createCollaborationServer({
     throw new RangeError("refreshAbsoluteLifetimeMs must be at least the inactivity lifetime and no more than 90 days.");
   }
   if (typeof now !== "function") throw new TypeError("now must be a function.");
+  const effectiveAccessTokenLifetimeMs = credentialRefreshEnabled
+    ? accessTokenLifetimeMs : refreshAbsoluteLifetimeMs;
   const limits = { ...DEFAULT_RATE_LIMITS, ...rateLimits };
   for (const [name, limit] of Object.entries(limits)) {
     if (!Number.isSafeInteger(limit) || limit < 1) {
@@ -163,7 +169,7 @@ export function createCollaborationServer({
           operationId: body.operationId,
           accessTokenHash: tokenHash(accessToken),
           nextRefreshTokenHash: tokenHash(refreshToken),
-          accessLifetimeMs: accessTokenLifetimeMs,
+          accessLifetimeMs: effectiveAccessTokenLifetimeMs,
           refreshIdleLifetimeMs
         });
         if (result.status === "already_rotated") {
@@ -202,7 +208,7 @@ export function createCollaborationServer({
           accessTokenHash: tokenHash(accessToken),
           refreshTokenHash: tokenHash(refreshToken),
           familyId: credentialFamilyId,
-          accessLifetimeMs: accessTokenLifetimeMs,
+          accessLifetimeMs: effectiveAccessTokenLifetimeMs,
           refreshIdleLifetimeMs,
           refreshAbsoluteLifetimeMs,
           inviteTokenHash: tokenHash(inviteToken),
@@ -245,7 +251,7 @@ export function createCollaborationServer({
           accessTokenHash: tokenHash(accessToken),
           refreshTokenHash: tokenHash(refreshToken),
           familyId: credentialFamilyId,
-          accessLifetimeMs: accessTokenLifetimeMs,
+          accessLifetimeMs: effectiveAccessTokenLifetimeMs,
           refreshIdleLifetimeMs,
           refreshAbsoluteLifetimeMs
         });
