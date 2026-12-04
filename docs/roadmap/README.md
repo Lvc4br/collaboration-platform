@@ -13,9 +13,9 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] Local HTTP API: create, join, read, change role, leave.
 - [x] In-memory and PostgreSQL repositories and migrations.
 - [x] PostgreSQL runtime bootstrap and real-database integration tests on the feature line.
-- [ ] Account identity, hardened auth, audit persistence, and organization management.
-- [ ] Automatic expiry and rotation for session credentials. Current access tokens are revoked on leave/session close but do not expire by time; the proposed access/refresh lifecycle is documented in docs/architecture/session-credential-lifecycle.md.
-- [ ] Invitation expiry, owner-controlled rotation/revocation, atomic join semantics, and abuse controls. The design proposal is documented in docs/architecture/invitation-credential-lifecycle.md; current invitations remain reusable until session close.
+- [ ] Account identity, hardened account auth, audit persistence, and organization management.
+- [x] Short-lived access credentials, refresh-token families, atomic rotation, operation-ID duplicate handling, reuse detection, and leave/close revocation (PRs #80/#81). Defaults: 10-minute access, 30-day inactivity, 90-day absolute lifetime. Legacy access tokens are invalidated by migration 010 and participants must rejoin after rollout.
+- [x] Invitation expiry, owner-only rotation/revocation, database-time validation, and PostgreSQL cross-gateway integration coverage (PRs #78/#79). Default lifetime is 24 hours, configurable from 5 minutes to 7 days.
 - [x] Active socket invalidation on credential revocation and participant role refresh.
 
 ## M2 — Realtime presence and transport
@@ -25,7 +25,7 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] Join/leave presence fan-out, including multi-connection counting.
 - [x] Ping/pong heartbeat and bounded frame sizes.
 - [x] Transfer rate limits, per-connection memory bounds, timeouts, and outbound backpressure.
-- [x] Per-address HTTP rate limits for session creation, join, read, role change, and leave.
+- [x] Per-address HTTP rate limits for session creation, join, read, role change, leave, and credential refresh.
 - [x] VS Code connection status, participant list, and bounded reconnect.
 - [x] Per-connection rate limits for presence and document events, plus bounded pending-message queues.
 - [ ] Broader abuse, load, and distributed-rate-limit testing.
@@ -60,7 +60,9 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] Live session summary with connection, participant, role, activity, and aggregate connection counts.
 - [x] Reproducible VSIX packaging with a downloadable CI artifact (not a Marketplace release).
 - [x] Screen-reader labels for session/participant trees and Brazilian Portuguese localization for manifest and runtime UI.
-- [ ] Owner invitation rotation/revocation commands, invitation expiry display, broader accessibility audit, additional locales, UX polish, and Marketplace release.
+- [x] Owner-only invitation rotation/revocation commands, expiry display, and pt-BR localization.
+- [x] Atomic SecretStorage credential pair, proactive refresh, cross-window operation coordination, realtime reconnect with rotated access token, and rejoin recovery that preserves unsent local edits in memory.
+- [ ] Broader accessibility audit, additional locales, UX polish, and Marketplace release.
 
 ## M5 — Secure local capabilities
 - [x] Scoped capability-grant domain with local-host consent, editor-only grants, expiry, resource/action checks, revocation, and structured audit events.
