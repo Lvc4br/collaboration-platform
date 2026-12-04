@@ -573,7 +573,8 @@ function activate(context) {
 
   async function getCurrentAccessToken() {
     const session = context.globalState.get(SESSION_KEY);
-    const expiresAt = Date.parse(session?.accessExpiresAt);
+    const credentials = await readCredentials();
+    const expiresAt = Date.parse(credentials?.accessExpiresAt ?? session?.accessExpiresAt);
     if (session && Number.isFinite(expiresAt) && expiresAt <= Date.now() + 30_000) {
       try {
         await refreshCredentials();
