@@ -14,7 +14,7 @@ The first adapter targets VS Code. It translates editor events and capabilities 
 
 ### Control plane
 
-Owns session lifecycle, invitations, authorization, and persistence. The current feature line implements create/join/read/role-change/leave flows, owner/editor/viewer roles, hashed bearer credentials, credential revocation, and in-memory and PostgreSQL persistence. PostgreSQL runtime bootstrap and migrations are covered by real-database integration tests.
+Owns session lifecycle, invitations, authorization, and persistence. The current feature line implements create/join/read/role-change/leave flows, owner/editor/viewer roles, finite-lived invitation credentials with owner-only rotation/revocation, short-lived access tokens, rotating refresh-token families, reuse detection, and in-memory and PostgreSQL persistence. Access and refresh secrets are stored only as hashes server-side; the VS Code client stores its credential pair atomically in SecretStorage. PostgreSQL runtime bootstrap and migrations are covered by real-database integration tests.
 
 Full account identity, hardened user authentication, organization management, SSO, and durable organization-level audit management are not implemented.
 
@@ -30,7 +30,7 @@ The current feature line implements:
 - Multi-instance document update fan-out through PostgreSQL notifications, with consistent snapshot/journal reads.
 - Per-connection and PostgreSQL-backed cluster-wide rate limits, connection admission controls, bounded queues, payload limits, heartbeat, and backpressure.
 
-The gateway still uses in-process rooms for its local connection lifecycle; PostgreSQL coordinates the implemented cross-gateway presence and document fan-out paths. Broader sustained-load, fuzz, abuse, and distributed-failure testing remains planned.
+Access credentials are revalidated at realtime authorization checkpoints. When a credential family rotates, the extension reconnects with the new access token; expired or revoked credentials fail closed. The gateway still uses in-process rooms for its local connection lifecycle; PostgreSQL coordinates the implemented cross-gateway presence and document fan-out paths. Broader sustained-load, fuzz, abuse, and distributed-failure testing remains planned.
 
 ### Execution plane
 
@@ -79,7 +79,7 @@ Split signaling, relay, or execution services only when measured operational or 
 ## Planned work
 
 The roadmap remains the source of truth for milestone tracking. Major areas not yet implemented include:
-- Production account identity, hardened authentication, organizations, and SSO.
+- Production account identity, organizations, SSO, and organization-level authentication policies.
 - A local agent wired to OS-level capability execution.
 - Shared/private terminal, debugging, and port forwarding.
 - Local emergency stop and broader capability lifecycle UX.
