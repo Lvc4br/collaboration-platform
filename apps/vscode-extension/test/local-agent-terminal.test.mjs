@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { LocalAgentClient } from "../src/local-agent-client.js";
+import { LocalAgentClient } from "../src/local-agent-client.mjs";
 
 test("local agent binds shell startup to a registered grant and emits bounded output", {
   skip: process.platform === "win32",
