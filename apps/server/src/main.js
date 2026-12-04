@@ -56,6 +56,22 @@ if (!Number.isInteger(invitationLifetimeMs) || invitationLifetimeMs < 300_000 ||
   throw new Error("COLLABORATION_INVITATION_LIFETIME_MS must be an integer between 300000 and 604800000.");
 }
 
+const accessTokenLifetimeMs = Number.parseInt(process.env.COLLABORATION_ACCESS_TOKEN_LIFETIME_MS ?? "600000", 10);
+if (!Number.isInteger(accessTokenLifetimeMs) || accessTokenLifetimeMs < 60_000 || accessTokenLifetimeMs > 3_600_000) {
+  throw new Error("COLLABORATION_ACCESS_TOKEN_LIFETIME_MS must be between 60000 and 3600000.");
+}
+
+const refreshIdleLifetimeMs = Number.parseInt(process.env.COLLABORATION_REFRESH_IDLE_LIFETIME_MS ?? "2592000000", 10);
+if (!Number.isInteger(refreshIdleLifetimeMs) || refreshIdleLifetimeMs < 86_400_000 || refreshIdleLifetimeMs > 2_592_000_000) {
+  throw new Error("COLLABORATION_REFRESH_IDLE_LIFETIME_MS must be between 86400000 and 2592000000.");
+}
+
+const refreshAbsoluteLifetimeMs = Number.parseInt(process.env.COLLABORATION_REFRESH_ABSOLUTE_LIFETIME_MS ?? "7776000000", 10);
+if (!Number.isInteger(refreshAbsoluteLifetimeMs) ||
+    refreshAbsoluteLifetimeMs < refreshIdleLifetimeMs || refreshAbsoluteLifetimeMs > 7_776_000_000) {
+  throw new Error("COLLABORATION_REFRESH_ABSOLUTE_LIFETIME_MS must be at least the inactivity lifetime and no more than 7776000000.");
+}
+
 let pool;
 let server;
 let realtime;
@@ -98,6 +114,9 @@ async function start() {
   server = createCollaborationServer({
     repository,
     invitationLifetimeMs,
+    accessTokenLifetimeMs,
+    refreshIdleLifetimeMs,
+    refreshAbsoluteLifetimeMs,
     onParticipantRoleChanged: (event) => presenceRepository.notifyParticipantRoleChange(event)
   });
   const allowedOrigins = (process.env.COLLABORATION_ALLOWED_ORIGINS ?? "")
