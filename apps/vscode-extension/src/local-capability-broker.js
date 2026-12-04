@@ -3,6 +3,7 @@ export class LocalCapabilityBroker {
   #agent;
   #hostParticipantId;
   #stopped = false;
+  #stoppedReason = null;
 
   constructor({ authority, agent, hostParticipantId }) {
     if (!authority || typeof authority.requestGrant !== "function" ||
@@ -31,14 +32,23 @@ export class LocalCapabilityBroker {
   }
 
   #assertAvailable() {
-    if (this.#stopped || this.#agent.ready === false) {
-      throw new Error("Local capability broker is stopped or its agent is unavailable.");
+    if (this.#stopped) {
+      const error = new Error("Local capability broker is stopped.");
+      error.code = this.#stoppedReason ?? "BROKER_STOPPED";
+      throw error;
+    }
+    if (this.#agent.ready === false) {
+      this.#forceStop();
+      const error = new Error("Local agent is unavailable; all local grants were revoked.");
+      error.code = "AGENT_UNAVAILABLE";
+      throw error;
     }
   }
 
   #forceStop() {
     if (this.#stopped) return;
     this.#stopped = true;
+    this.#stoppedReason = "AGENT_UNAVAILABLE";
     try {
       this.#authority.revokeSession({
         actorParticipantId: this.#hostParticipantId,
@@ -142,10 +152,11 @@ export class LocalCapabilityBroker {
     await this.#authority.emergencyStop({ actorParticipantId: this.#hostParticipantId });
     try {
       await this.#agent.emergencyStop();
+      this.#stopped = true;
+      this.#stoppedReason = "EMERGENCY_STOP";
     } catch {
       this.#forceStop();
     }
-    this.#stopped = true;
     return true;
   }
 
@@ -158,6 +169,7 @@ export class LocalCapabilityBroker {
     });
     await this.#agent.resetEmergencyStop({ locallyApproved: true });
     this.#stopped = false;
+    this.#stoppedReason = null;
     return true;
   }
 
