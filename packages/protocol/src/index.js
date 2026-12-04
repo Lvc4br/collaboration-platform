@@ -5,6 +5,9 @@ export const MAX_STATE_VECTOR_BYTES = 64 * 1024;
 export const MAX_DOCUMENT_TRANSFER_BYTES = 16 * 1024 * 1024;
 export const MAX_DOCUMENT_TRANSFER_CHUNK_BYTES = 48 * 1024;
 export const MAX_DOCUMENT_PATH_LENGTH = 2048;
+export const MAX_TERMINAL_INPUT_BYTES = 4 * 1024;
+export const MAX_TERMINAL_OUTPUT_BYTES = 24 * 1024;
+export const MAX_TERMINAL_GRANT_TTL_MS = 60 * 60 * 1000;
 
 export const MESSAGE_TYPES = Object.freeze([
   "session.join",
@@ -23,6 +26,14 @@ export const MESSAGE_TYPES = Object.freeze([
   "document.transfer.complete",
   "document.transfer.abort",
   "permission.changed",
+  "terminal.request",
+  "terminal.grant",
+  "terminal.deny",
+  "terminal.input",
+  "terminal.output",
+  "terminal.resize",
+  "terminal.close",
+  "terminal.exit",
   "protocol.error"
 ]);
 
@@ -54,6 +65,12 @@ const isBase64WithinLimit = (value, maxBytes) => {
 const isDocumentRef = (p) => isRecord(p) && isSafeIdentifier(p.documentId);
 const isTransferId = (value) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 const isSha256 = (value) => typeof value === "string" && /^[a-f0-9]{64}$/i.test(value);
+const hasOnlyKeys = (value, keys) => Object.keys(value).every((key) => keys.includes(key));
+const TERMINAL_ACTIONS = Object.freeze(["start", "input", "resize", "readOutput", "terminate"]);
+const isTerminalActions = (value, { min = 1, max = TERMINAL_ACTIONS.length } = {}) =>
+  Array.isArray(value) && value.length >= min && value.length <= max &&
+  new Set(value).size === value.length && value.every((action) => TERMINAL_ACTIONS.includes(action));
+const isTerminalRef = (p) => isRecord(p) && isSafeIdentifier(p.terminalId);
 
 const payloadValidators = {
   "session.join": (p) =>
@@ -123,6 +140,51 @@ const payloadValidators = {
     isRecord(p) &&
     isNonEmptyString(p.participantId, 128) &&
     ["editor", "viewer"].includes(p.role),
+  "terminal.request": (p) =>
+    isRecord(p) && hasOnlyKeys(p, ["requestId", "requestedActions", "requestedTtlMs"]) &&
+    isTransferId(p.requestId) && isTerminalActions(p.requestedActions, { max: 4 }) &&
+    Number.isSafeInteger(p.requestedTtlMs) &&
+    p.requestedTtlMs >= 60_000 && p.requestedTtlMs <= MAX_TERMINAL_GRANT_TTL_MS,
+  "terminal.grant": (p) =>
+    isTerminalRef(p) && hasOnlyKeys(p, [
+      "terminalId", "requestId", "grantId", "recipientParticipantId", "actions", "expiresAt"
+    ]) &&
+    isTransferId(p.requestId) && isTransferId(p.grantId) &&
+    isSafeIdentifier(p.recipientParticipantId) && isTerminalActions(p.actions) && isIsoDate(p.expiresAt),
+  "terminal.deny": (p) =>
+    isRecord(p) && hasOnlyKeys(p, ["requestId", "recipientParticipantId", "reasonCode"]) &&
+    isTransferId(p.requestId) && isSafeIdentifier(p.recipientParticipantId) &&
+    ["host-denied", "request-expired", "not-available"].includes(p.reasonCode),
+  "terminal.input": (p) =>
+    isTerminalRef(p) && hasOnlyKeys(p, ["terminalId", "grantId", "dataBase64"]) &&
+    isTransferId(p.grantId) && isBase64WithinLimit(p.dataBase64, MAX_TERMINAL_INPUT_BYTES),
+  "terminal.output": (p) =>
+    isTerminalRef(p) && hasOnlyKeys(p, [
+      "terminalId", "recipientParticipantId", "sequence", "dataBase64"
+    ]) &&
+    isSafeIdentifier(p.recipientParticipantId) &&
+    Number.isSafeInteger(p.sequence) && p.sequence >= 0 &&
+    isBase64WithinLimit(p.dataBase64, MAX_TERMINAL_OUTPUT_BYTES),
+  "terminal.resize": (p) =>
+    isTerminalRef(p) && hasOnlyKeys(p, ["terminalId", "grantId", "cols", "rows"]) &&
+    isTransferId(p.grantId) &&
+    Number.isInteger(p.cols) && p.cols >= 1 && p.cols <= 500 &&
+    Number.isInteger(p.rows) && p.rows >= 1 && p.rows <= 300,
+  "terminal.close": (p) =>
+    isTerminalRef(p) && hasOnlyKeys(p, [
+      "terminalId", "grantId", "recipientParticipantId", "reasonCode"
+    ]) &&
+    (p.grantId === undefined || isTransferId(p.grantId)) &&
+    (p.recipientParticipantId === undefined || isSafeIdentifier(p.recipientParticipantId)) &&
+    ["host-closed", "participant-closed", "session-ended", "revoked"].includes(p.reasonCode),
+  "terminal.exit": (p) =>
+    isTerminalRef(p) && hasOnlyKeys(p, [
+      "terminalId", "recipientParticipantId", "exitCode", "signal"
+    ]) &&
+    isSafeIdentifier(p.recipientParticipantId) &&
+    (p.exitCode === undefined || Number.isInteger(p.exitCode)) &&
+    (p.signal === undefined || isNonEmptyString(p.signal, 32)) &&
+    (p.exitCode !== undefined || p.signal !== undefined),
   "protocol.error": (p) =>
     isRecord(p) &&
     isNonEmptyString(p.code, 80) &&
