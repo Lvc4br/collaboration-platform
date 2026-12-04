@@ -33,7 +33,7 @@ test("extension stores rotating access and refresh credentials in SecretStorage"
   assert.match(extensionSource, /context\.secrets\.get\(CREDENTIALS_KEY/);
   assert.match(extensionSource, /operationId: current\.operationId/);
   assert.match(extensionSource, /api\("\/v1\/credentials\/refresh"/);
-  assert.match(extensionSource, /realtime\.updateToken\(result\.accessToken\)/);
+  assert.match(extensionSource, /realtime\.updateToken\(credentials\.accessToken\)/);
   assert.match(extensionSource, /scheduleCredentialRefresh\(session\)/);
   assert.match(extensionSource, /stopRealtime\(\{ preserveDocumentSync: true \}\)/);
 });
