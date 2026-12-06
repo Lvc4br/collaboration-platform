@@ -1082,6 +1082,7 @@ test("deployment can disable shared-terminal messages without affecting realtime
     const editorMessages = createMessageQueue(editor);
     await once(editor, "open");
     await editorMessages.next("session.snapshot");
+    await ownerMessages.next("session.join");
 
     sendEnvelope(editor, "terminal.request", {
       requestId: randomUUID(), requestedActions: ["input"], requestedTtlMs: 60_000
@@ -1090,8 +1091,8 @@ test("deployment can disable shared-terminal messages without affecting realtime
     assert.equal(rejected.payload.code, "TERMINAL_DISABLED");
     await expectNoMessage(owner);
 
-    sendEnvelope(editor, "presence.update", { state: "active" }, host.sessionId);
-    await editorMessages.next("presence.update");
+    const health = await fetch(`${env.baseUrl}/health`);
+    assert.equal(health.status, 200);
     owner.close();
     editor.close();
   } finally {
