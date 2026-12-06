@@ -4,7 +4,7 @@
 - Source code and workspace contents.
 - Credentials, environment variables, SSH material, and tokens.
 - Session identity, invitations, and access grants.
-- Terminal and process access (future capability).
+- Terminal and process access (limited, consent-gated shared-shell pilot on the host computer).
 - Debugger state and forwarded network ports (future capabilities).
 - Collaboration history and audit records.
 
@@ -23,7 +23,7 @@
 - Replay, session fixation, and stolen invitation tokens.
 - Cross-session/document event leakage.
 - WebSocket connection exhaustion, oversized frames, and message flooding.
-- Abuse of future port forwarding or shared terminals.
+- Abuse of shared-terminal execution and future port forwarding.
 - Denial of service through oversized or high-frequency messages.
 
 ## Mitigations implemented on the current feature line
@@ -33,7 +33,7 @@
 - Runtime schema validation, frame-size limits, 16 MiB transfer ceiling, 48 KiB chunks, SHA-256 verification, timeout cleanup, and transfer rate limits.
 - Per-address HTTP API rate limits with bounded in-memory bucket cardinality and Retry-After responses.
 - Per-connection presence/document event limits and a bounded pending-message queue; document transfers have separate start/chunk/control limits.
-- A capability-grant domain that requires explicit local-host consent, restricts grants to editors and exact resources/actions, limits TTL to one hour, supports host revocation, and rejects arbitrary audit metadata.
+- A capability-grant domain and VS Code host flow that require explicit local-host consent, restrict shared-shell grants to editors and the terminal capability, bound grant lifetime, support host revocation/emergency stop, and reject arbitrary audit metadata.
 - Self-host Compose baseline keeps PostgreSQL private, binds the app to host loopback, mounts database credentials as secrets, and runs the server as a non-root read-only container with dropped capabilities.
 - Document subscription checks and subscriber-scoped broadcasts.
 - Durable update journal, optimistic sequence checks, snapshot compaction, and idempotency receipts.
@@ -62,4 +62,4 @@
 
 ## Current pre-alpha limitations
 
-The current feature line has PostgreSQL support, but development defaults to in-memory state. Realtime rooms and awareness are single-process; multi-instance fan-out is not implemented. Workspace exclusions are defense-in-depth, not a guarantee that every secret is detected. The extension and server are not security-certified. Do not expose the prototype to untrusted networks or use it with sensitive workspaces.
+The current feature line has PostgreSQL support, while local development defaults to in-memory state. PostgreSQL-backed presence, document awareness, and document-update fan-out support multi-gateway coordination; the supplied self-host Compose deployment still starts a single server instance, and shared-terminal relay remains same-gateway only. Workspace exclusions are defense-in-depth, not a guarantee that every secret is detected. The shared shell is not a sandbox: commands run with the host user's OS permissions. The extension and server are not security-certified. Do not expose the prototype to untrusted networks or use it with sensitive workspaces.
