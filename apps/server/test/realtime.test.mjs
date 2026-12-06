@@ -751,6 +751,7 @@ test("chunked Yjs updates are permission-checked, persisted as snapshots, and re
     const observerSnapshot = nextMessage(observer, "chunk transfer observer snapshot");
     await once(observer, "open");
     await observerSnapshot;
+    const observerMessages = createMessageQueue(observer);
 
     for (const socket of [owner, viewer, observer]) {
       sendEnvelope(socket, "document.open", { documentId: "large-doc" }, host.sessionId);
@@ -760,8 +761,8 @@ test("chunked Yjs updates are permission-checked, persisted as snapshots, and re
     source.getText().insert(0, "large collaborative payload ".repeat(5000));
     const update = Buffer.from(source.encodeState());
     assert.ok(update.byteLength > 64 * 1024);
-    const outboundStartPromise = nextMessage(observer, "outbound transfer start");
-    const outboundCompletePromise = nextMessageType(observer, "document.transfer.complete", "outbound transfer complete");
+    const outboundStartPromise = observerMessages.next("document.transfer.start");
+    const outboundCompletePromise = observerMessages.next("document.transfer.complete");
     const ownerTransferErrorPromise = nextMessage(owner, "owner transfer error");
     const transferId = randomUUID();
     const chunkSize = 48 * 1024;
@@ -788,7 +789,7 @@ test("chunked Yjs updates are permission-checked, persisted as snapshots, and re
     const received = Buffer.alloc(start.payload.totalBytes);
     const chunkCount = Math.ceil(start.payload.totalBytes / start.payload.chunkSize);
     for (let index = 0; index < chunkCount; index += 1) {
-      const chunkMessage = await nextMessage(observer, "outbound transfer chunk");
+      const chunkMessage = await observerMessages.next("document.transfer.chunk");
       assert.equal(chunkMessage.type, "document.transfer.chunk");
       const chunk = Buffer.from(chunkMessage.payload.dataBase64, "base64");
       chunk.copy(received, chunkMessage.payload.chunkIndex * start.payload.chunkSize);
@@ -1190,6 +1191,7 @@ test("revoked participant access closes an already-established websocket on its 
     await once(guestSocket, "open");
     await guestSnapshot;
     assert.equal((await nextMessage(owner, "revocation guest join")).type, "session.join");
+    const ownerMessages = createMessageQueue(owner);
 
     const leave = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/participants/me`, {
       method: "DELETE",
@@ -1201,7 +1203,7 @@ test("revoked participant access closes an already-established websocket on its 
     sendEnvelope(guestSocket, "presence.update", { state: "active" }, host.sessionId);
     const [code] = await closed;
     assert.equal(code, 1008);
-    const departure = await nextMessage(owner, "revoked participant leave event");
+    const departure = await ownerMessages.next("session.leave");
     assert.equal(departure.type, "session.leave");
     owner.close();
   } finally {
