@@ -121,7 +121,8 @@ export function attachRealtime(server, {
   maxConnectionsPerSession = 32,
   maxTotalConnections = 500,
   allowedOrigins = [],
-  maxPendingUpgrades = 64
+  maxPendingUpgrades = 64,
+  terminalEnabled = true
 }) {
   if (!Number.isSafeInteger(maxConnectionsPerSession) || maxConnectionsPerSession < 1 || maxConnectionsPerSession > 1000) {
     throw new RangeError('maxConnectionsPerSession must be an integer between 1 and 1000.');
@@ -798,6 +799,10 @@ export function attachRealtime(server, {
   }
   function handleTerminalMessage(socket, message, participant, session) {
     const { type, payload } = message;
+    if (!terminalEnabled) {
+      sendProtocolError(socket, socket.sessionId, "TERMINAL_DISABLED", "Shared terminal is disabled by this deployment.");
+      return;
+    }
     const owner = session.participants.find((item) => item.role === "owner");
     if (!owner) {
       sendProtocolError(socket, socket.sessionId, "TERMINAL_HOST_UNAVAILABLE", "The session owner is unavailable.");
