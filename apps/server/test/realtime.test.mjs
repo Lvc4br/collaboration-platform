@@ -22,6 +22,7 @@ async function setup({
   maxTotalConnections,
   allowedOrigins,
   maxPendingUpgrades,
+  terminalEnabled,
   invitationLifetimeMs,
   accessTokenLifetimeMs,
   refreshIdleLifetimeMs,
@@ -48,7 +49,8 @@ async function setup({
     ...(maxConnectionsPerSession === undefined ? {} : { maxConnectionsPerSession }),
     ...(maxTotalConnections === undefined ? {} : { maxTotalConnections }),
     ...(allowedOrigins === undefined ? {} : { allowedOrigins }),
-    ...(maxPendingUpgrades === undefined ? {} : { maxPendingUpgrades })
+    ...(maxPendingUpgrades === undefined ? {} : { maxPendingUpgrades }),
+    ...(terminalEnabled === undefined ? {} : { terminalEnabled })
   });
   await realtime.ready;
   server.listen(0, "127.0.0.1");
@@ -1056,6 +1058,43 @@ test("active websocket connections use the latest owner-assigned participant rol
     editor.close();
   } finally {
     source.destroy();
+    await env.close();
+  }
+});
+
+test("deployment can disable shared-terminal messages without affecting realtime sessions", { timeout: 20000 }, async () => {
+  const env = await setup({ terminalEnabled: false });
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const ownerMessages = createMessageQueue(owner);
+    await once(owner, "open");
+    await ownerMessages.next("session.snapshot");
+
+    const join = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Disabled terminal editor", inviteToken: host.inviteToken })
+    });
+    assert.equal(join.status, 201);
+    const guest = await join.json();
+    const editor = connect(env.wsUrl, guest.accessToken);
+    const editorMessages = createMessageQueue(editor);
+    await once(editor, "open");
+    await editorMessages.next("session.snapshot");
+
+    sendEnvelope(editor, "terminal.request", {
+      requestId: randomUUID(), requestedActions: ["input"], requestedTtlMs: 60_000
+    }, host.sessionId);
+    const rejected = await editorMessages.next("protocol.error");
+    assert.equal(rejected.payload.code, "TERMINAL_DISABLED");
+    await expectNoMessage(owner);
+
+    sendEnvelope(editor, "presence.update", { state: "active" }, host.sessionId);
+    await editorMessages.next("presence.update");
+    owner.close();
+    editor.close();
+  } finally {
     await env.close();
   }
 });
