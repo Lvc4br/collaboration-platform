@@ -83,9 +83,6 @@ export function createCollaborationServer({
       invitationLifetimeMs > 7 * 24 * 60 * 60 * 1000) {
     throw new RangeError("invitationLifetimeMs must be between 5 minutes and 7 days.");
   }
-  if (!Number.isSafeInteger(accessTokenLifetimeMs) || accessTokenLifetimeMs < 60_000 || accessTokenLifetimeMs > 60 * 60 * 1000) {
-    throw new RangeError("accessTokenLifetimeMs must be between 1 minute and 1 hour.");
-  }
   if (!Number.isSafeInteger(refreshIdleLifetimeMs) || refreshIdleLifetimeMs < 24 * 60 * 60 * 1000 ||
       refreshIdleLifetimeMs > 30 * 24 * 60 * 60 * 1000) {
     throw new RangeError("refreshIdleLifetimeMs must be between 1 and 30 days.");
@@ -94,6 +91,14 @@ export function createCollaborationServer({
       refreshAbsoluteLifetimeMs < refreshIdleLifetimeMs ||
       refreshAbsoluteLifetimeMs > 90 * 24 * 60 * 60 * 1000) {
     throw new RangeError("refreshAbsoluteLifetimeMs must be at least the inactivity lifetime and no more than 90 days.");
+  }
+  // During the legacy-client compatibility window, access tokens intentionally
+  // remain valid until the credential family's absolute expiry. Once refresh is
+  // enabled, the entrypoint supplies the configured short access-token lifetime.
+  if (!Number.isSafeInteger(accessTokenLifetimeMs) ||
+      accessTokenLifetimeMs < 60_000 ||
+      accessTokenLifetimeMs > refreshAbsoluteLifetimeMs) {
+    throw new RangeError("accessTokenLifetimeMs must be at least 1 minute and no greater than refreshAbsoluteLifetimeMs.");
   }
   if (typeof now !== "function") throw new TypeError("now must be a function.");
   const limits = { ...DEFAULT_RATE_LIMITS, ...rateLimits };
