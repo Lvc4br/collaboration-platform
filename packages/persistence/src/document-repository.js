@@ -198,6 +198,19 @@ export class PostgresDocumentRepository {
          VALUES ($1, $2, $3, $4, 'sha256', $5)`,
         [sessionId, documentId, updateId, hashUpdate(update), sequence]
       );
+      const eventId = `document.updated:${sessionId}:${documentId}:${updateId}`;
+      await client.query(
+        `INSERT INTO collaboration_event_outbox
+          (event_id, event_type, aggregate_id, aggregate_sequence, payload)
+         VALUES ($1, 'document.updated', $2, $3, $4::jsonb)
+         ON CONFLICT (event_id) DO NOTHING`,
+        [
+          eventId,
+          `${sessionId}:${documentId}`,
+          sequence,
+          JSON.stringify({ sessionId, documentId, updateId, sequence })
+        ]
+      );
       await client.query(
         "SELECT pg_notify('collaboration_document_events', $1)",
         [JSON.stringify({ sessionId, documentId, sequence })]
