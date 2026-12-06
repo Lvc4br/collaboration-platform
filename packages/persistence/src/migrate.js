@@ -35,7 +35,7 @@ export async function runMigrations(pool, { migrationsDirectory = DEFAULT_DIRECT
     `);
 
     const names = (await readdir(migrationsDirectory))
-      .filter((name) => /^\\d+_[a-z0-9_-]+\\.sql$/.test(name))
+      .filter((name) => name.endsWith(".sql") && /^[0-9]+_[a-z0-9_-]+$/.test(name.slice(0, -4)))
       .sort();
 
     for (const name of names) {
