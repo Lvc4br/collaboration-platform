@@ -50,6 +50,8 @@ The current server creates one `pg.Pool` per process, defaults `DATABASE_POOL_MA
 
 Before selecting a provider and connection string, prove that the chosen PostgreSQL service supports the repository's long-lived `LISTEN/NOTIFY` connections on the selected endpoint. A transaction-mode pooler must not be assumed to support session-pinned listeners. Set and test a conservative per-instance pool size, account for maximum concurrent function instances, and test listener reconnect behavior under function termination.
 
+**Neon-specific finding (documentation checked 6 December 2026):** Neon requires a direct, non-pooled connection for `LISTEN/NOTIFY`; its PgBouncer transaction pooler does not support session-scoped `LISTEN`. Neon's Free plan compute suspends after five minutes of inactivity and terminates listeners; notifications sent while no listener is connected are not replayed. The repository's listener reconnect path and authoritative-state reconciliation may recover state after reconnect, but that is not equivalent to durable event delivery and must be tested. A continuously available Neon listener would require disabling scale-to-zero, which Neon documents as a paid-plan capability. Do not assume Neon Free is suitable for dependable realtime or enable a paid compute without explicit approval. [Neon: pooling modes](https://neon.com/faqs/enable-disable-connection-pooling-neon) · [Neon: LISTEN/NOTIFY](https://neon.com/guides/pub-sub-listen-notify).
+
 ### 4. Function lifecycle and initialization
 
 The Vercel entrypoint must not call `listen()` itself. It must export the HTTP server in the way Vercel's WebSocket Functions documentation specifies. Initialization must complete before the first request is served, and failures must fail closed. The implementation must be checked against Vercel's actual Node.js runtime and deployment build, not only a local mock.
@@ -76,7 +78,7 @@ Evaluate a provider against these requirements before provisioning:
 
 - PostgreSQL 16-compatible SQL and migrations.
 - Secure TLS connection from Vercel Functions.
-- Session-pinned connections for two dedicated `LISTEN/NOTIFY` listeners per active server instance, or a reviewed alternative transport.
+- Session-pinned direct connections for two dedicated `LISTEN/NOTIFY` listeners per active server instance, or a reviewed alternative transport; transaction poolers are not compatible with those listeners.
 - Explicit connection limits and a documented pooling mode.
 - A free/low-cost tier suitable for a short private pilot, with current quotas checked before enabling.
 - Backup/export and deletion controls.
@@ -90,7 +92,8 @@ Do not create a paid resource without explicit owner approval.
 - [ ] Function build includes all required npm workspace modules and migrations.
 - [ ] Hobby maximum WebSocket duration and reconnect are tested end-to-end.
 - [x] Terminal is unavailable in Vercel mode until cross-instance relay is implemented (unit test passed).
-- [ ] PostgreSQL `LISTEN/NOTIFY` works with the chosen connection endpoint across multiple function instances.
+- [ ] PostgreSQL `LISTEN/NOTIFY` works with the chosen direct/session endpoint across multiple function instances; Neon transaction-pooler URLs are explicitly excluded for listener connections.
+- [ ] Listener suspension/reconnect and missed-notification reconciliation are tested; Neon Free scale-to-zero is not treated as durable pub/sub.
 - [ ] Per-instance pool sizing respects provider limits under concurrent instances.
 - [ ] Secrets are configured only through Vercel environment variables.
 - [ ] Preview deployment passes the full two-computer acceptance checklist.
