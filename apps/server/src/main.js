@@ -27,7 +27,7 @@ async function start() {
 async function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
-  process.stdout.write("Received " + signal + "; shutting down.\\n");
+  process.stdout.write("Received " + signal + "; shutting down.\n");
   await runtime?.close();
 }
 
