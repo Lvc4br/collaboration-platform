@@ -4,7 +4,11 @@ import { createRuntimeServer } from "../src/runtime.js";
 
 test("runtime factory prepares HTTP and realtime without binding a port", async () => {
   const runtime = await createRuntimeServer({
-    env: { NODE_ENV: "test", COLLABORATION_STORAGE: "memory" }
+    env: {
+      NODE_ENV: "test",
+      COLLABORATION_STORAGE: "memory",
+      DATABASE_POOL_MAX: "not-used-in-memory-mode"
+    }
   });
 
   try {
