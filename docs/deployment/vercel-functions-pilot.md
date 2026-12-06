@@ -64,6 +64,32 @@ The Vercel entrypoint must not call `listen()` itself. It must export the HTTP s
 
 The shared terminal executes commands on the host with the host OS user's permissions; the workspace is not a sandbox. It must remain opt-in and unavailable in the Vercel pilot until cross-instance relay and feature gating are complete. This investigation does not authorize weakening the local host consent model.
 
+## Cross-instance event transport evaluation
+
+Research checked 6 December 2026. These services are candidates only; none has been provisioned or connected to this repository.
+
+| Candidate | Useful properties | Important limitation | Current assessment |
+|---|---|---|---|
+| PostgreSQL `LISTEN/NOTIFY` (current) | Minimal extra infrastructure; durable document state remains in PostgreSQL | Requires a direct session connection per listener and scales connection count with Function instances; Neon Free can suspend and drop listeners | Keep as baseline for self-hosting, not yet accepted for Vercel scale-out |
+| Upstash Redis Pub/Sub | Marketplace integration; REST API is designed for serverless access | Pub/Sub has no message history and is at-most-once; REST access does not turn it into a durable event log | Not a reliability improvement over the current notification channel by itself |
+| Upstash Redis Streams | Persisted event log; REST API supports Streams commands including non-blocking reads | REST API does not support blocking `XREAD`/`XREADGROUP`; gateways would need polling, independent cursors, retention/trim rules, duplicate handling, and reconciliation. Polling adds command and latency costs | Strongest candidate if durable per-gateway replay is required, but needs a measured prototype |
+| Supabase Realtime Broadcast | Managed WebSocket fan-out; REST publishing; database-origin Broadcast replay retained for 72 hours | Free plan currently lists 200 concurrent connections and 2 million messages/month. Each subscribed server process consumes a connection and is counted as a recipient. Replay applies only to Broadcast messages created from the database, with at most 25 messages per replay request | Best managed push/fan-out experiment, but not a drop-in durable queue and adds a second provider |
+
+References: [Vercel Marketplace storage](https://vercel.com/docs/marketplace-storage), [Upstash REST API support matrix](https://upstash.com/docs/redis/features/restapi), [Upstash Redis pricing](https://upstash.com/pricing/redis), [Redis Pub/Sub delivery semantics](https://redis.io/docs/latest/develop/pubsub/), [Redis Streams](https://redis.io/docs/latest/develop/data-types/stream/), [Supabase Realtime limits](https://supabase.com/docs/guides/realtime/limits), [Supabase Realtime pricing](https://supabase.com/docs/guides/realtime/pricing), [Supabase Broadcast and replay](https://supabase.com/docs/guides/realtime/broadcast).
+
+### Recommended direction
+
+Do not replace the document journal or PostgreSQL source of truth with a pub/sub service. Keep the transport payload small (session/document identifier and committed sequence); gateways must always load authoritative document state from PostgreSQL before publishing updates to their connected clients.
+
+For the next architecture spike, compare two isolated adapters behind a transport interface:
+
+1. **Supabase Realtime Broadcast adapter:** one server-side subscriber connection per warm Function instance, multiplexing document and presence topics. Test private-channel authorization, reconnect detection, replay limitations, connection accounting, and message fan-out cost. A disconnected gateway must reconcile loaded documents from PostgreSQL before it resumes service.
+2. **Upstash Streams adapter:** append committed event identifiers to a stream and let each gateway keep its own cursor. Use non-blocking REST reads; measure polling frequency, command usage, lag, stream trimming, cursor expiry, and duplicate/reordered events. Do not use consumer groups in a way that distributes one event to only one gateway; every gateway needs its own independent view of the event log.
+
+Upstash Free currently lists 250 MB, 500,000 commands/month, and 10 GB monthly bandwidth. Free over-limit behavior and account payment settings must be checked before use; do not assume a budget cap is available on the Free tier. Pay-as-you-go currently starts at $0.20 per 100,000 commands. Supabase Free currently lists 200 concurrent Realtime connections and 2 million messages/month; overage pricing is $2.50 per million messages and $10 per 1,000 peak connections on paid plans. These are published quotas, not a cost forecast for this workload.
+
+**Provisional recommendation:** prototype Supabase Realtime first for managed fan-out, and Upstash Streams second only if the first adapter's replay/recovery behavior or provider coupling is unacceptable. Do not select either for production until a two-instance test proves that every gateway converges to the same persisted document state after disconnect, missed messages, reconnect, and concurrent writes. If the team needs to stay with one provider only, retain PostgreSQL and block Vercel scale-out until its listener connection budget and availability are solved.
+
 ## Proposed implementation sequence
 
 1. [x] **Extract server construction:** create a reusable async factory for environment validation, PostgreSQL setup, migrations, HTTP server creation, realtime attachment, and readiness. Keep the self-hosted process bootstrap and graceful shutdown.
