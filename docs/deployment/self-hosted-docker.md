@@ -136,6 +136,7 @@ The realtime gateway limits each session to 32 simultaneous WebSocket connection
 - No P2P/relay connectivity.
 - The optional Caddy overlay handles TLS termination only; no SSO, account identity, organization management, or reverse-proxy authentication.
 - No automated backup schedule, off-host replication, backup encryption, retention management, or disaster-recovery service.
-- No local agent, shared terminal, debugger, or port-forwarding capability.
+- The self-hosted server does not host or supervise client-side local agents. The VS Code extension includes an early host-approved shared-shell pilot; the shell process runs on the consenting participant's computer, not in the server container. See the TCC pilot guide for its same-gateway and pipe-based limitations.
+- Debugging and port forwarding are not available.
 
 This guide is a deployment convenience, not a recommendation to expose the pre-alpha service to untrusted networks.
