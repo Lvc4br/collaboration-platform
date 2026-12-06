@@ -67,6 +67,14 @@ test("Postgres journal uses a transaction and stores binary updates idempotently
   assert.deepEqual(result, { stored: true, duplicate: false, sequence: 1 });
   assert.equal(calls[0].sql, "BEGIN");
   assert.ok(calls.some((call) => call.sql.includes("INSERT INTO collaboration_document_updates")));
+  const outboxInsert = calls.find((call) => call.sql.includes("INSERT INTO collaboration_event_outbox"));
+  assert.ok(outboxInsert, "document update and outbox event must share the transaction");
+  assert.match(outboxInsert.values[0], /^document\.updated:session-a:doc:message-1$/);
+  assert.equal(outboxInsert.values[1], "session-a:doc");
+  assert.equal(outboxInsert.values[2], 1);
+  assert.deepEqual(JSON.parse(outboxInsert.values[3]), {
+    sessionId: "session-a", documentId: "doc", updateId: "message-1", sequence: 1
+  });
   assert.equal(calls.at(-2).sql, "COMMIT");
   assert.equal(calls.at(-1).sql, "RELEASE");
 });
