@@ -1,37 +1,28 @@
 # @collaboration-platform/persistence
 
-Persistence boundary for collaboration sessions.
+Repository adapters for collaboration sessions.
 
 ## Adapters
 
-- `InMemorySessionRepository`: deterministic development/test adapter.
-- `PostgresSessionRepository`: adapter for an injected node-postgres compatible pool.
+- `InMemorySessionRepository`: local development and unit tests.
+- `PostgresSessionRepository`: accepts a `node-postgres` Pool instance.
 
-The package intentionally does not install or construct a PostgreSQL driver. The application owns connection configuration, TLS, pool sizing, secrets, and lifecycle.
+## PostgreSQL bootstrap
 
-## PostgreSQL setup
+The server selects PostgreSQL when `DATABASE_URL` is set. On startup it dynamically loads the `pg` driver, applies pending SQL migrations, then injects `PostgresSessionRepository` into the HTTP API. Without `DATABASE_URL`, it uses in-memory storage.
 
-Apply `migrations/001_initial.sql` to a PostgreSQL database before using the adapter. Then inject a configured `pg.Pool`:
+Environment:
 
-```js
-import pg from "pg";
-import { PostgresSessionRepository } from "@collaboration-platform/persistence";
+- `DATABASE_URL`: PostgreSQL connection string.
+- `DATABASE_SSL=true`: enable TLS with certificate verification. Required in production when `DATABASE_URL` is set.
+- `DATABASE_POOL_MAX`: maximum pool size (default: 10).
 
-const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-const repository = new PostgresSessionRepository(pool);
-```
+Never commit connection strings or credentials. Use your deployment platform's secret manager. For managed databases, configure TLS and trust the provider's CA rather than disabling certificate verification.
 
-The adapter stores only SHA-256 hashes of bearer and invitation tokens. Raw tokens are returned only at creation/join time and are never persisted.
+## Migrations
 
-## Transaction and concurrency model
+`runMigrations(pool)` discovers numbered SQL files in `migrations/`, sorts them, and records their SHA-256 checksums in `schema_migrations`. A PostgreSQL advisory lock serializes concurrent startup migration attempts. Each migration and its ledger insert run in one transaction.
 
-Session creation, joining, role changes, and leaving use transactions. Operations that mutate a session lock its session row with `SELECT ... FOR UPDATE`, serializing concurrent membership and permission changes for that session.
+Applied migration files are immutable. If a stored checksum differs from the file, startup fails and requires a new forward migration; do not edit an already-applied migration.
 
-## Operational requirements
-
-- Use TLS for remote database connections.
-- Keep `DATABASE_URL` in a secret manager/environment, never in source control.
-- Use a least-privilege database role.
-- Apply migrations through a controlled deployment process.
-- Back up the database and test restoration.
-- This adapter is not yet wired into the default local server bootstrap; the next integration step will select it from deployment configuration.
+The runner does not perform destructive schema resets or rollbacks. Back up production data before deploying schema changes.
