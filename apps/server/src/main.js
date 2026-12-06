@@ -61,6 +61,15 @@ if (!Number.isInteger(accessTokenLifetimeMs) || accessTokenLifetimeMs < 60_000 |
   throw new Error("COLLABORATION_ACCESS_TOKEN_LIFETIME_MS must be between 60000 and 3600000.");
 }
 
+const credentialRefreshEnabledValue = process.env.COLLABORATION_CREDENTIAL_REFRESH_ENABLED ?? "false";
+if (!["true", "false"].includes(credentialRefreshEnabledValue)) {
+  throw new Error("COLLABORATION_CREDENTIAL_REFRESH_ENABLED must be either true or false.");
+}
+const credentialRefreshEnabled = credentialRefreshEnabledValue === "true";
+const effectiveAccessTokenLifetimeMs = credentialRefreshEnabled
+  ? accessTokenLifetimeMs
+  : refreshAbsoluteLifetimeMs;
+
 const refreshIdleLifetimeMs = Number.parseInt(process.env.COLLABORATION_REFRESH_IDLE_LIFETIME_MS ?? "2592000000", 10);
 if (!Number.isInteger(refreshIdleLifetimeMs) || refreshIdleLifetimeMs < 86_400_000 || refreshIdleLifetimeMs > 2_592_000_000) {
   throw new Error("COLLABORATION_REFRESH_IDLE_LIFETIME_MS must be between 86400000 and 2592000000.");
@@ -114,7 +123,7 @@ async function start() {
   server = createCollaborationServer({
     repository,
     invitationLifetimeMs,
-    accessTokenLifetimeMs,
+    accessTokenLifetimeMs: effectiveAccessTokenLifetimeMs,
     refreshIdleLifetimeMs,
     refreshAbsoluteLifetimeMs,
     onParticipantRoleChanged: (event) => presenceRepository.notifyParticipantRoleChange(event)
