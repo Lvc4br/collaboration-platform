@@ -1,6 +1,6 @@
 # Vercel Functions pilot — architecture gate
 
-**Status:** investigation / not deployable yet  
+**Status:** adapter implemented in branch; deployment blocked pending database provisioning and platform acceptance  
 **Target:** a low-cost, single-team TCC pilot using the existing VS Code extension  
 **Base:** `release/tcc-pilot-0.2.0`  
 **Decision:** Vercel is a viable candidate for the HTTP and WebSocket entry point, but the current server must not be deployed unchanged. The Vercel pilot remains blocked until the runtime adapter, cross-instance terminal behavior, and PostgreSQL listener topology are implemented and tested.
@@ -30,7 +30,7 @@ The current entrypoint is `apps/server/src/main.js`. It:
 6. Awaits `realtime.ready` so PostgreSQL document and presence listeners are established before listening.
 7. Calls `server.listen()` and handles SIGINT/SIGTERM shutdown.
 
-This is a long-running process bootstrap, not a Vercel Function entrypoint. It cannot simply be copied into `api/` or deployed as-is. The HTTP and WebSocket server construction should be extracted into a reusable asynchronous factory, with a Vercel Node.js entrypoint that exports the initialized HTTP server using the documented Vercel WebSocket integration pattern. The self-hosted `main.js` must continue to work unchanged in behavior.
+This is a long-running process bootstrap, not a Vercel Function entrypoint. The reusable asynchronous factory now lives in `apps/server/src/runtime.js`; the self-hosted `main.js` uses it and retains listener binding and graceful shutdown. The initial Vercel adapter now lives in `api/[...path].js`, exports the initialized HTTP server, and `vercel.json` rewrites public application paths through the catch-all Function. The adapter strips only the internal `/api` prefix before existing HTTP and WebSocket handlers process the request. This routing assumption still requires validation in a real Vercel Preview Deployment.
 
 ## Blocking compatibility risks
 
@@ -42,7 +42,7 @@ Vercel documents that WebSocket connections are pinned to the Function instance 
 
 Vercel documents that later connections are not guaranteed to land on the same Function instance. This is incompatible with the current shared-terminal pilot's explicit limitation: terminal relay only works when participants are connected through the same realtime gateway. PostgreSQL document/presence fan-out does not currently make terminal input/output cross-gateway.
 
-**Pilot gate:** disable shared-terminal requests on the Vercel deployment until terminal events have a separately tested cross-instance relay, or until a server-side capability makes the feature unavailable for this deployment. Do not rely on users happening to land on one gateway.
+**Pilot gate:** the Vercel entrypoint hard-codes `COLLABORATION_TERMINAL_ENABLED=false`. The realtime gateway rejects terminal events with `TERMINAL_DISABLED`; a test verifies the disabled mode while ordinary realtime health remains available. Self-hosted deployments retain the existing default (`true`) unless explicitly disabled. Do not re-enable terminal on Vercel until cross-instance relay is implemented and tested.
 
 ### 3. PostgreSQL listener topology
 
@@ -60,9 +60,9 @@ The shared terminal executes commands on the host with the host OS user's permis
 
 ## Proposed implementation sequence
 
-1. **Extract server construction:** create a reusable async factory for environment validation, PostgreSQL setup, migrations, HTTP server creation, realtime attachment, and readiness. Keep the self-hosted process bootstrap and graceful shutdown.
-2. **Add Vercel entrypoint:** create a Node.js Function entrypoint that exports the initialized HTTP server and supports both existing HTTP routes and `/v1/realtime` WebSocket upgrades.
-3. **Add deployment capability flags:** explicitly disable shared-terminal request/relay for the Vercel pilot. Defaults must remain safe for existing self-host deployments. Add tests proving the disabled mode cannot issue or accept terminal grants.
+1. [x] **Extract server construction:** create a reusable async factory for environment validation, PostgreSQL setup, migrations, HTTP server creation, realtime attachment, and readiness. Keep the self-hosted process bootstrap and graceful shutdown.
+2. [x] **Add Vercel entrypoint:** create a Node.js Function entrypoint that exports the initialized HTTP server and routes existing HTTP endpoints and `/v1/realtime` WebSocket upgrades through the catch-all function. Validate routing in a real preview before treating it as accepted.
+3. [x] **Add deployment capability flags:** explicitly disable shared-terminal request/relay for the Vercel pilot. Defaults remain unchanged for self-host deployments. Tests verify the disabled mode rejects terminal events.
 4. **Resolve PostgreSQL fan-out:** verify a PostgreSQL endpoint with session-level listener support, set a safe pool budget, and test simultaneous Vercel instances. If that cannot be guaranteed, introduce a dedicated cross-instance pub/sub transport as a separate reviewed design.
 5. **Configure project root and build:** Vercel project root should be repository root so npm workspaces and packages are available. Configure the correct Node.js runtime, include the workspace files needed by the function, and keep secrets in Vercel Environment Variables. Do not commit `.env`, database URLs, or credentials.
 6. **Deploy only a preview first:** verify `/health`, session creation/join, WebSocket upgrade, edits in both directions, presence, role changes, PostgreSQL durability, forced reconnect, and cleanup.
@@ -85,11 +85,11 @@ Do not create a paid resource without explicit owner approval.
 
 ## Acceptance criteria for this architecture branch
 
-- [ ] Reusable server factory preserves self-hosted startup and shutdown behavior.
-- [ ] Vercel Node.js Function exports the initialized HTTP server and handles WebSocket upgrade.
+- [x] Reusable server factory preserves self-hosted startup and shutdown behavior (CI passed).
+- [x] Vercel Node.js Function exports the initialized HTTP server and registers WebSocket upgrade handling (real Vercel routing still needs preview acceptance).
 - [ ] Function build includes all required npm workspace modules and migrations.
 - [ ] Hobby maximum WebSocket duration and reconnect are tested end-to-end.
-- [ ] Terminal is unavailable in Vercel mode until cross-instance relay is implemented.
+- [x] Terminal is unavailable in Vercel mode until cross-instance relay is implemented (unit test passed).
 - [ ] PostgreSQL `LISTEN/NOTIFY` works with the chosen connection endpoint across multiple function instances.
 - [ ] Per-instance pool sizing respects provider limits under concurrent instances.
 - [ ] Secrets are configured only through Vercel environment variables.
@@ -98,4 +98,4 @@ Do not create a paid resource without explicit owner approval.
 
 ## Current conclusion
 
-**Vercel is a credible deployment target, not a drop-in host for the current process.** The first implementation should be a small, isolated adapter branch. Until all blocking gates pass, keep the existing self-host Docker/PostgreSQL/Caddy deployment as the validated reference and keep the release PR in Draft.
+**Vercel is a credible deployment target, not a drop-in host for the current process.** The isolated adapter and terminal capability gate are implemented on `feat/vercel-functions-pilot`. The adapter has not yet been exercised on Vercel because no remote PostgreSQL database or Vercel project has been provisioned. Keep the existing self-host Docker/PostgreSQL/Caddy deployment as the validated reference and keep both release and Vercel PRs in Draft until the Preview and two-computer acceptance gates pass.
