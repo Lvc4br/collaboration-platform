@@ -66,9 +66,6 @@ if (!["true", "false"].includes(credentialRefreshEnabledValue)) {
   throw new Error("COLLABORATION_CREDENTIAL_REFRESH_ENABLED must be either true or false.");
 }
 const credentialRefreshEnabled = credentialRefreshEnabledValue === "true";
-const effectiveAccessTokenLifetimeMs = credentialRefreshEnabled
-  ? accessTokenLifetimeMs
-  : refreshAbsoluteLifetimeMs;
 
 const refreshIdleLifetimeMs = Number.parseInt(process.env.COLLABORATION_REFRESH_IDLE_LIFETIME_MS ?? "2592000000", 10);
 if (!Number.isInteger(refreshIdleLifetimeMs) || refreshIdleLifetimeMs < 86_400_000 || refreshIdleLifetimeMs > 2_592_000_000) {
@@ -80,6 +77,10 @@ if (!Number.isInteger(refreshAbsoluteLifetimeMs) ||
     refreshAbsoluteLifetimeMs < refreshIdleLifetimeMs || refreshAbsoluteLifetimeMs > 7_776_000_000) {
   throw new Error("COLLABORATION_REFRESH_ABSOLUTE_LIFETIME_MS must be at least the inactivity lifetime and no more than 7776000000.");
 }
+
+const effectiveAccessTokenLifetimeMs = credentialRefreshEnabled
+  ? accessTokenLifetimeMs
+  : refreshAbsoluteLifetimeMs;
 
 let pool;
 let server;
