@@ -120,6 +120,31 @@ test("session joining has an independent rate limit", async () => {
   }, { rateLimits: { joinSession: 1 } });
 });
 
+test("legacy compatibility access tokens may use the credential family's absolute lifetime", async () => {
+  const compatibilityLifetimeMs = 90 * 24 * 60 * 60 * 1000;
+  await withServer(async (base) => {
+    const before = Date.now();
+    const response = await fetch(`${base}/v1/sessions`, json({ displayName: "Legacy host" }));
+    assert.equal(response.status, 201);
+    const created = await response.json();
+    const lifetime = Date.parse(created.accessExpiresAt) - before;
+    assert.ok(Math.abs(lifetime - compatibilityLifetimeMs) < 2_000);
+  }, {
+    accessTokenLifetimeMs: compatibilityLifetimeMs,
+    refreshAbsoluteLifetimeMs: compatibilityLifetimeMs
+  });
+});
+
+test("access token lifetime cannot exceed the credential family's absolute lifetime", () => {
+  assert.throws(
+    () => createCollaborationServer({
+      accessTokenLifetimeMs: 90 * 24 * 60 * 60 * 1000 + 1,
+      refreshAbsoluteLifetimeMs: 90 * 24 * 60 * 60 * 1000
+    }),
+    /no greater than refreshAbsoluteLifetimeMs/
+  );
+});
+
 test("invalid HTTP rate-limit configuration is rejected during server creation", () => {
   assert.throws(
     () => createCollaborationServer({ rateLimits: { createSession: 0 } }),
