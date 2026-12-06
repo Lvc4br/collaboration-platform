@@ -77,6 +77,17 @@ Research checked 6 December 2026. These services are candidates only; none has b
 
 References: [Vercel Marketplace storage](https://vercel.com/docs/marketplace-storage), [Upstash REST API support matrix](https://upstash.com/docs/redis/features/restapi), [Upstash Redis pricing](https://upstash.com/pricing/redis), [Redis Pub/Sub delivery semantics](https://redis.io/docs/latest/develop/pubsub/), [Redis Streams](https://redis.io/docs/latest/develop/data-types/stream/), [Supabase Realtime limits](https://supabase.com/docs/guides/realtime/limits), [Supabase Realtime pricing](https://supabase.com/docs/guides/realtime/pricing), [Supabase Broadcast and replay](https://supabase.com/docs/guides/realtime/broadcast).
 
+### Transactional outbox foundation
+
+The first durable-outbox slice is now implemented for persisted document updates:
+
+- Migration `003_event_outbox.sql` creates `collaboration_event_outbox`, with stable unique event IDs, event type, aggregate key/sequence, JSON payload, retry scheduling, lease timestamp, attempt count, and a partial index for pending rows.
+- `PostgresDocumentRepository.appendUpdate()` inserts the document journal row, idempotency receipt, and `document.updated` outbox row in the same PostgreSQL transaction. A failure in any insert rolls back all three.
+- The event ID is deterministic from session, document, and update IDs, so retries cannot create a second logical event. The existing `pg_notify` remains only a best-effort wake-up hint; the outbox row is the durable record.
+- A test now asserts the outbox insert and document update occur before the same transaction's COMMIT.
+
+This is deliberately not yet a complete dispatcher or end-to-end outbox implementation. Snapshot transfers/compaction and presence mutations do not yet emit outbox records. There is no claim/lease worker, retry loop, Upstash adapter, pruning policy, or real PostgreSQL integration test for migration 003 yet. The next slice must implement safe concurrent claiming (for example, `FOR UPDATE SKIP LOCKED`), lease expiry, bounded retries, and idempotent publishing; only then can multiple gateways consume the stream safely.
+
 ### Recommended direction
 
 Do not replace the document journal or PostgreSQL source of truth with a pub/sub service. Keep transport payloads small (session/document identifier, event type, and committed sequence); gateways must load authoritative document state from PostgreSQL before publishing updates to connected clients.
