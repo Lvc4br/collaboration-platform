@@ -16,8 +16,8 @@ test("self-host Docker Compose keeps the database private and app port loopback-
 
 test("server can read its PostgreSQL connection string from a mounted secret", async () => {
   const runtime = await readFile(new URL("../apps/server/src/runtime.js", import.meta.url), "utf8");
-  assert.match(runtime, /env\\.DATABASE_URL_FILE/);
-  assert.match(runtime, /readFile\\(env\\.DATABASE_URL_FILE, "utf8"\\)/);
+  assert.match(runtime, /env\.DATABASE_URL_FILE/);
+  assert.match(runtime, /readFile\(env\.DATABASE_URL_FILE, "utf8"\)/);
   assert.match(runtime, /Production deployments must use PostgreSQL persistence/);
 });
 
