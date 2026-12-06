@@ -19,6 +19,15 @@ export type CollaborationMessage =
       state: PresenceState;
       cursor?: { documentUri: string; line: number; character: number };
     }>
+  | ProtocolEnvelope<"document.transfer.start", {
+      documentId: string; transferId: string; totalBytes: number; chunkSize: number; sha256: string; syncStateVectorBase64?: string;
+    }>
+  | ProtocolEnvelope<"document.transfer.chunk", {
+      documentId: string; transferId: string; chunkIndex: number; dataBase64: string;
+    }>
+  | ProtocolEnvelope<"document.transfer.complete" | "document.transfer.abort", {
+      documentId: string; transferId: string;
+    }>
   | ProtocolEnvelope<"document.update", {
       documentUri: string;
       updateBase64: string;
@@ -32,6 +41,8 @@ export type CollaborationMessage =
 
 export const PROTOCOL_VERSION: 1;
 export const MESSAGE_TYPES: readonly string[];
+export const MAX_DOCUMENT_TRANSFER_BYTES: 16777216;
+export const MAX_DOCUMENT_TRANSFER_CHUNK_BYTES: 49152;
 
 export function validateEnvelope(value: unknown): {
   valid: boolean;

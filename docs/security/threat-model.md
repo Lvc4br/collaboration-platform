@@ -4,14 +4,14 @@
 - Source code and workspace contents.
 - Credentials, environment variables, SSH material, and tokens.
 - Session identity, invitations, and access grants.
-- Terminal and process access.
-- Debugger state and forwarded network ports.
+- Terminal and process access (limited, consent-gated shared-shell pilot on the host computer).
+- Debugger state and forwarded network ports (future capabilities).
 - Collaboration history and audit records.
 
 ## Trust boundaries
-1. Editor extension to local agent.
-2. Local agent to remote control/realtime services.
-3. Host participant to invited participants.
+1. Editor extension to collaboration server.
+2. Host participant to invited participants.
+3. Editor extension to future local agent.
 4. Cloud deployment to self-hosted deployment.
 5. P2P peers and relay infrastructure.
 
@@ -21,18 +21,45 @@
 - Accidental exposure of secrets or sensitive files.
 - Compromised extension or local agent.
 - Replay, session fixation, and stolen invitation tokens.
-- Abuse of port forwarding or shared terminals.
+- Cross-session/document event leakage.
+- WebSocket connection exhaustion, oversized frames, and message flooding.
+- Abuse of shared-terminal execution and future port forwarding.
 - Denial of service through oversized or high-frequency messages.
 
-## Required mitigations before execution features
+## Mitigations implemented on the current feature line
+- Random bearer credentials and server-side token-hash lookup.
+- Owner/editor/viewer authorization for session and document writes, refreshed for already-connected sockets.
+- WebSocket authentication before session-room admission; credentials stay out of URLs.
+- Runtime schema validation, frame-size limits, 16 MiB transfer ceiling, 48 KiB chunks, SHA-256 verification, timeout cleanup, and transfer rate limits.
+- Per-address HTTP API rate limits with bounded in-memory bucket cardinality and Retry-After responses.
+- Per-connection presence/document event limits and a bounded pending-message queue; document transfers have separate start/chunk/control limits.
+- A capability-grant domain and VS Code host flow that require explicit local-host consent, restrict shared-shell grants to editors and the terminal capability, bound grant lifetime, support host revocation/emergency stop, and reject arbitrary audit metadata.
+- Self-host Compose baseline keeps PostgreSQL private, binds the app to host loopback, mounts database credentials as secrets, and runs the server as a non-root read-only container with dropped capabilities.
+- Document subscription checks and subscriber-scoped broadcasts.
+- Durable update journal, optimistic sequence checks, snapshot compaction, and idempotency receipts.
+- Active WebSocket grants are revalidated on inbound messages and heartbeat; revoked tokens/participants are disconnected.
+- VS Code SecretStorage for access tokens.
+- Explicit workspace-sharing consent, workspace-relative paths, and default exclusions for common secret files/directories and binary/out-of-workspace content.
+
+## Additional mitigations before expanding execution features
 - Strong identity and short-lived, revocable credentials.
 - Server-side authorization for every privileged operation.
 - Local consent and capability allowlists.
-- Schema validation, size limits, and rate limits.
-- No automatic remote shell execution.
-- Secret-aware file exclusions and redaction.
 - Auditable grants, revocations, and sensitive actions.
+- No automatic remote shell execution.
+- Stronger secret discovery/redaction and symlink/path traversal review.
 - Security tests for cross-session and cross-role access.
+- Isolation and resource limits for terminal/debug/port-forwarding agents.
 
-## Current local API limitations
-The initial API binds only to loopback, uses in-memory state, and returns bearer secrets once. It is a development prototype, not a production security boundary. Do not expose it to a network or use it with sensitive workspaces.
+## Realtime transport requirements
+- Authenticate before accepting a WebSocket into a session room.
+- Derive participant identity server-side from a token hash lookup.
+- Never place bearer credentials in query strings or log them.
+- Enforce frame-size, transfer-size, and transfer-operation limits.
+- Validate each event and restrict event types.
+- Scope broadcasts to authenticated session and document subscriptions.
+- Clean up awareness and transfer state on close, timeout, and gateway shutdown.
+
+## Current pre-alpha limitations
+
+The current feature line has PostgreSQL support, while local development defaults to in-memory state. PostgreSQL-backed presence, document awareness, and document-update fan-out support multi-gateway coordination; the supplied self-host Compose deployment still starts a single server instance, and shared-terminal relay remains same-gateway only. Workspace exclusions are defense-in-depth, not a guarantee that every secret is detected. The shared shell is not a sandbox: commands run with the host user's OS permissions. The extension and server are not security-certified. Do not expose the prototype to untrusted networks or use it with sensitive workspaces.

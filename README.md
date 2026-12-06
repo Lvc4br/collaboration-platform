@@ -1,92 +1,101 @@
 # Collaboration Platform
 
-> Temporary codename: `collaboration-platform`
+> Open-source collaborative development platform for code editors. The first client is Visual Studio Code; the protocol and server are designed to remain editor-independent.
 
-An open-source, real-time collaborative development platform for code editors. The initial implementation targets Visual Studio Code while keeping the collaboration protocol and core domain independent from any specific editor.
+**Project status: pre-alpha / active development.** The current feature branch chain implements real-time collaborative text editing, participant presence, cursor and selection awareness, session roles, PostgreSQL-backed multi-gateway coordination, invitation expiry/rotation/revocation, rotating session credentials, a VS Code extension, and an early host-approved shared-terminal workflow. The terminal uses a pipe-based shell rather than a true PTY and is not full Live Share parity. Work is developed through stacked draft pull requests; these changes are not yet merged into `main` or declared production-ready.
 
-**Status:** pre-alpha. The versioned protocol, session domain, local-only HTTP API, and persistence adapters are implemented. The default server still uses in-memory storage; PostgreSQL is not yet selected by the bootstrap.
+## What works on the current feature line
 
-## Implemented foundations
+### Collaboration and sessions
+- Create, join, inspect, and leave collaboration sessions.
+- Owner, editor, and viewer roles with server-side authorization.
+- Authenticated WebSocket transport, reconnect handling, presence snapshots, and live participant activity.
+- Live role-change notifications across PostgreSQL-backed gateways.
+- Per-session participant and connection limits, distributed rate limits, and bounded message queues.
 
-- `@collaboration-platform/protocol`: versioned envelopes and runtime message validation.
-- `@collaboration-platform/sessions`: immutable session lifecycle and owner/editor/viewer authorization.
-- `@collaboration-platform/persistence`: repository contract, in-memory adapter, PostgreSQL adapter, and initial relational migration.
-- `@collaboration-platform/server`: loopback-only HTTP API using an injectable repository.
+### Collaborative editing
+- Yjs-based shared text documents with durable PostgreSQL snapshots and update journal.
+- Cross-gateway document update fan-out and consistent document-state recovery.
+- Chunked large-document transfers with integrity verification and bounded resource use.
+- Offline update reconciliation after reconnect.
+- Participant-colored cursor and selection awareness using Yjs-relative anchors.
 
-## Product direction
+### Visual Studio Code extension
+- Sessions and Participants views, session lifecycle commands, and owner-managed participant roles.
+- Live session summary and connection status.
+- Workspace text sharing only after explicit user consent.
+- VSIX packaging and CI validation artifact.
+- Screen-reader labels and Brazilian Portuguese localization; English is the fallback.
 
-- Real-time collaborative editing, presence, cursors, and selections.
-- Session lifecycle, invitations, roles, and granular permissions.
-- Secure local execution agent for terminals, debugging, and port forwarding.
-- Cloud, peer-to-peer, relay, and self-hosted connectivity modes.
-- Web dashboard and editor-independent SDK/protocol.
-- Optional communication and AI integrations.
+### Self-hosting foundations
+- Docker Compose deployment baseline with PostgreSQL.
+- Numbered database migrations, backup/restore commands, retention safeguards, and Caddy TLS reverse-proxy example.
+- PostgreSQL-backed leases and notification streams for multi-gateway coordination.
 
-## Architecture principles
+## What is not implemented yet
 
-1. Editor independence through versioned contracts.
-2. Secure by default: local execution is opt-in, least-privilege, auditable, and permission-gated.
-3. Modular monolith first; split services only when justified.
-4. Resilient collaboration with reconnect, conflict handling, and state recovery.
-5. P2P is opportunistic; authenticated relay/server paths remain available.
-6. Security, threat models, and design decisions are documented.
+- Production identity, hardened account authentication, organization management, and SSO.
+- Full PTY terminal parity, debugger, port forwarding, and remote execution beyond the explicitly approved shared-terminal pilot.
+- A local execution agent wired to operating-system capabilities.
+- Browser dashboard, public SDK, additional editor clients, P2P transport, and authenticated relay.
+- Production operations, monitoring, disaster-recovery exercises, multi-region guarantees, and Marketplace publication.
 
-## Repository layout
+The shared-terminal pilot can execute commands on the host only after an explicit local approval prompt, starting in the selected workspace directory and bounded by the grant lifetime. The workspace is not a filesystem sandbox: commands run with the host user's normal OS permissions and may access other files. It is pipe-based: full-screen interactive programs and TTY-dependent tools are unsupported; avoid detached/background processes because process-tree cleanup is platform-dependent. Cross-gateway terminal relay is not implemented. Arbitrary filesystem access is not provided. Do not expose an unreviewed deployment to untrusted networks.
 
-```text
-apps/
-  server/                   # Local-only HTTP session API
-  vscode-extension/
-  web-dashboard/
-packages/
-  protocol/                 # Versioned message envelope and validation
-  sessions/                 # Session lifecycle and authorization
-  persistence/              # Repository contract and database adapters
-  collaboration-engine/
-  permissions/
-  sdk/
-  shared/
-services/
-  signaling/
-  relay/
-infrastructure/
-  docker/
-  deployment/
-docs/
-  architecture/
-  decisions/
-  roadmap/
-  security/
-scripts/
-tests/
-```
+## Architecture
 
-## Getting started
+The repository is a modular monorepo:
 
-Requirements: Node.js 22+, npm 10+, Git.
+- `apps/server` — HTTP session API and authenticated realtime gateway.
+- `apps/vscode-extension` — initial VS Code client.
+- `packages/protocol` — versioned realtime message contracts and validation.
+- `packages/sessions` — session lifecycle and authorization domain.
+- `packages/persistence` — in-memory and PostgreSQL repository adapters.
+- `packages/documents` — Yjs document engine and durable document state.
+- `packages/permissions` — scoped local capability-grant domain.
+- `docs/architecture`, `docs/security`, `docs/decisions`, and `docs/roadmap` — design and project status.
+
+See [the architecture overview](docs/architecture/overview.md), [the roadmap](docs/roadmap/README.md), and [the security policy](SECURITY.md).
+
+## Requirements
+
+- Node.js 22 or newer
+- npm 10 or newer
+- Git
+- Visual Studio Code 1.95 or newer to run the extension
+
+## Run locally
+
+Install dependencies and start the development server from the repository root:
 
 ```bash
 npm install
 npm run validate
 npm test
+npm run test:extension
+npm run lint:extension
 npm run start --workspace @collaboration-platform/server
 ```
 
-The local API binds to `127.0.0.1:4317`. It uses in-memory storage by default. Read [the server guide](apps/server/README.md) and [persistence guide](packages/persistence/README.md). Do not expose the prototype publicly.
+The development server binds to `127.0.0.1:4317`; the default server still uses in-memory storage. For a PostgreSQL-backed deployment, set `COLLABORATION_STORAGE=postgres` and provide `DATABASE_URL` (or `DATABASE_URL_FILE`). Read [the server guide](apps/server/README.md) for the full configuration and [the VS Code guide](apps/vscode-extension/README.md) to launch two Extension Development Hosts and try a collaboration session.
+
+To build the VS Code package:
+
+```bash
+npm run package:vsix --workspace collaboration-platform-vscode
+```
+
+The resulting VSIX is a local build artifact. CI artifacts are temporary validation outputs, not Marketplace releases.
+
+For a small team pilot using PostgreSQL and HTTPS, follow the [TCC pilot deployment and two-computer acceptance guide](docs/deployment/tcc-pilot.md).
 
 ## Development workflow
 
-- Work on feature branches; do not commit directly to `main`.
-- Use Conventional Commits (for example, `feat(protocol): define session events`).
-- Keep pull requests focused and include tests and documentation.
-- Never commit credentials, tokens, private keys, user data, or real session recordings.
-- Security-sensitive changes require threat-model review.
-
-## Current milestone
-
-**M1 — Session protocol, API, and persistence boundary.** Next: PostgreSQL bootstrap integration, WebSocket transport, and realtime sync.
-
-See [the roadmap](docs/roadmap/README.md).
+- Do not commit directly to `main`; use focused feature branches and pull requests.
+- Follow Conventional Commits.
+- Include tests and documentation with behavior changes.
+- Keep security-sensitive functionality opt-in, least-privilege, and auditable.
+- Never commit credentials, access tokens, private keys, or real session data.
 
 ## License
 
