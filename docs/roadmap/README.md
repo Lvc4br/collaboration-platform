@@ -79,6 +79,7 @@ This roadmap distinguishes delivered work on the current feature line from plann
 ## M6 — Deployment and ecosystem
 - [x] Single-host Docker Compose self-hosting baseline with PostgreSQL, mounted secrets, loopback binding, and container hardening.
 - [x] PostgreSQL backup/restore, safe backup retention, Caddy TLS/reverse-proxy baseline, and self-hosted restart/persistence CI verification.
+- [ ] Vercel Functions deployment adapter, Hobby-duration reconnect acceptance, cross-instance terminal feature gating/relay, and PostgreSQL LISTEN/NOTIFY connection-topology validation (architecture investigation documented; not deployable yet).
 - [ ] Broader production operations, monitoring, disaster-recovery drills, and multi-region deployment.
 - [ ] P2P and authenticated relay fallback.
 - [ ] Public SDK, plugin API, and additional editor adapters.
