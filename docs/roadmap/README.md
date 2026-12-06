@@ -69,12 +69,12 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] Host-owned in-memory LocalCapabilityAuthority with private grant registry, local approval callback, current-role rechecks, participant/session revocation, structured audit, and emergency stop.
 - [x] Implement an isolated child-process IPC bootstrap with session/host-bound handshake, strict sequence validation, private in-memory grant registry, per-action authorization, revocation, and emergency stop.
 - [x] Add a LocalCapabilityBroker that synchronizes the host consent authority and agent registry, rolling back grants or force-stopping the agent on IPC failures.
-- [ ] Wire LocalCapabilityAuthority and LocalAgentClient into VS Code host-consent UI and authenticated session request flow.
-- [ ] Local agent and explicit capability grants wired to OS-level operations.
+- [x] Wire LocalCapabilityAuthority and LocalAgentClient into VS Code host-consent UI and authenticated session request flow for the early shared-shell pilot.
+- [x] Local agent and explicit capability grants wired to the OS-level shell process for the early shared-shell pilot; this is not OS sandboxing.
 - [x] Early host-approved shared-shell pilot with editor-only grants, bounded IPC, expiry/revocation, and emergency stop. Limitations: pipe-based (not PTY), same-gateway relay, host-user OS permissions; workspace is only the initial working directory.
 - [ ] True PTY terminal parity, cross-gateway terminal relay, and OS-level process isolation.
 - [ ] Debugging and port forwarding with consent and audit.
-- [ ] Revocation and local emergency stop.
+- [x] Host revocation and local emergency stop for the early shared-shell pilot.
 
 ## M6 — Deployment and ecosystem
 - [x] Single-host Docker Compose self-hosting baseline with PostgreSQL, mounted secrets, loopback binding, and container hardening.
