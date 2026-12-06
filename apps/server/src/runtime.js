@@ -56,6 +56,12 @@ function readRuntimeConfig(env) {
     description: "COLLABORATION_ACCESS_TOKEN_LIFETIME_MS"
   });
 
+  const terminalEnabledValue = env.COLLABORATION_TERMINAL_ENABLED ?? "true";
+  if (!["true", "false"].includes(terminalEnabledValue)) {
+    throw new Error("COLLABORATION_TERMINAL_ENABLED must be either true or false.");
+  }
+  const terminalEnabled = terminalEnabledValue === "true";
+
   const credentialRefreshEnabledValue = env.COLLABORATION_CREDENTIAL_REFRESH_ENABLED ?? "false";
   if (!["true", "false"].includes(credentialRefreshEnabledValue)) {
     throw new Error("COLLABORATION_CREDENTIAL_REFRESH_ENABLED must be either true or false.");
@@ -72,6 +78,7 @@ function readRuntimeConfig(env) {
 
   return {
     storageMode,
+    terminalEnabled,
     maxPendingUpgrades,
     maxConnectionsPerSession,
     maxTotalConnections,
@@ -152,7 +159,8 @@ export async function createRuntimeServer({
       maxPendingUpgrades: config.maxPendingUpgrades,
       presenceLeaseMs: config.presenceLeaseMs,
       maxConnectionsPerSession: config.maxConnectionsPerSession,
-      maxTotalConnections: config.maxTotalConnections
+      maxTotalConnections: config.maxTotalConnections,
+      terminalEnabled: config.terminalEnabled
     });
 
     // Do not return a server that can accept upgrades before durable event
