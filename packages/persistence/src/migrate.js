@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const DEFAULT_DIRECTORY = fileURLToPath(new URL("../migrations/", import.meta.url));
@@ -38,7 +39,7 @@ export async function runMigrations(pool, { migrationsDirectory = DEFAULT_DIRECT
       .sort();
 
     for (const name of names) {
-      const sql = await readFile(new URL(`file://${migrationsDirectory.replace(/\\\\/g, "/")}/${name}`), "utf8");
+      const sql = await readFile(join(migrationsDirectory, name), "utf8");
       const digest = checksum(sql);
       const existing = await client.query(
         "SELECT checksum FROM schema_migrations WHERE name = $1",
