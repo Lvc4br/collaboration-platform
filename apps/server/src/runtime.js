@@ -39,10 +39,12 @@ function readRuntimeConfig(env) {
   const maxTotalConnections = readInteger(env, "COLLABORATION_MAX_TOTAL_CONNECTIONS", 500, {
     min: 1, max: 5000
   });
-  const poolMax = readInteger(env, "DATABASE_POOL_MAX", 10, {
-    min: 3, max: 100,
-    description: "DATABASE_POOL_MAX (two dedicated event listeners plus application queries)"
-  });
+  const poolMax = storageMode === "postgres"
+    ? readInteger(env, "DATABASE_POOL_MAX", 10, {
+      min: 3, max: 100,
+      description: "DATABASE_POOL_MAX (two dedicated event listeners plus application queries)"
+    })
+    : 10;
   const presenceLeaseMs = readInteger(env, "COLLABORATION_PRESENCE_LEASE_MS", 90000, {
     min: 10000, max: 600000
   });
