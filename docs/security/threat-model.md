@@ -41,7 +41,7 @@
 - VS Code SecretStorage for access tokens.
 - Explicit workspace-sharing consent, workspace-relative paths, and default exclusions for common secret files/directories and binary/out-of-workspace content.
 
-## Required mitigations before execution features
+## Additional mitigations before expanding execution features
 - Strong identity and short-lived, revocable credentials.
 - Server-side authorization for every privileged operation.
 - Local consent and capability allowlists.
