@@ -4,3 +4,5 @@ export { InMemoryDocumentRepository, PostgresDocumentRepository } from "./docume
 export { InMemoryPresenceRepository, PostgresPresenceRepository, PresenceCapacityError } from "./presence-repository.js";
 export { runMigrations } from "./migrate.js";
 export { createInMemoryEventTransport } from "./event-transport.js";
+
+export { PostgresOutboxRepository, dispatchOutboxBatch } from "./outbox-repository.js";
