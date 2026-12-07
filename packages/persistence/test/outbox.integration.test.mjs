@@ -102,11 +102,19 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
       sessionId, documentId: "outbox-document", updateId: "dead-letter-update",
       update: Uint8Array.from([7, 8, 9])
     });
+    const retryBatch = await outbox.claim({ workerId: "gateway-retry", limit: 10 });
+    assert.equal(retryBatch.length, 1);
+    assert.deepEqual(await outbox.retry({
+      workerId: "gateway-retry", eventId: retryBatch[0].eventId,
+      delayMs: 1, error: new Error("temporary failure"), maxAttempts: 2
+    }), { scheduled: true, deadLettered: false });
+    await new Promise((resolve) => setTimeout(resolve, 10));
     const deadLetterBatch = await outbox.claim({ workerId: "gateway-dead", limit: 10 });
     assert.equal(deadLetterBatch.length, 1);
+    assert.equal(deadLetterBatch[0].attempts, 2);
     assert.deepEqual(await outbox.retry({
       workerId: "gateway-dead", eventId: deadLetterBatch[0].eventId,
-      delayMs: 100, error: new Error("permanent failure"), maxAttempts: 1
+      delayMs: 100, error: new Error("permanent failure"), maxAttempts: 2
     }), { scheduled: false, deadLettered: true });
     const deadLetter = await pool.query(
       "SELECT dead_lettered_at, last_error FROM collaboration_event_outbox WHERE event_id = $1",
