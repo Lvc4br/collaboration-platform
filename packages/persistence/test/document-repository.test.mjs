@@ -70,7 +70,7 @@ test("Postgres journal uses a transaction and stores binary updates idempotently
   const outboxInsert = calls.find((call) => call.sql.includes("INSERT INTO collaboration_event_outbox"));
   assert.ok(outboxInsert, "document update and outbox event must share the transaction");
   assert.match(outboxInsert.values[0], /^document\.updated:session-a:doc:message-1$/);
-  assert.equal(outboxInsert.values[1], "session-a:doc");
+  assert.match(outboxInsert.values[1], /^document:[a-f0-9]{64}$/);
   assert.equal(outboxInsert.values[2], 1);
   assert.deepEqual(JSON.parse(outboxInsert.values[3]), {
     sessionId: "session-a", documentId: "doc", updateId: "message-1", sequence: 1
