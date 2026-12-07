@@ -237,6 +237,10 @@ export class PostgresPresenceRepository {
         [input.gatewayId, input.connectionId, input.sessionId, input.participantId,
           input.displayName.trim(), input.role, leaseMs]
       );
+      await this.#appendLifecycleEvent(client, {
+        sessionId: input.sessionId, participantId: input.participantId,
+        connectionId: input.connectionId, change: "joined"
+      });
       await client.query(
         "SELECT pg_notify('collaboration_presence_events', $1)",
         [presenceEvent(input.sessionId, input.participantId)]
@@ -261,6 +265,10 @@ export class PostgresPresenceRepository {
         sessionId: row.session_id, participantId: row.participant_id,
         connectionId, change: "left"
       });
+      await client.query(
+        "SELECT pg_notify('collaboration_presence_events', $1)",
+        [presenceEvent(row.session_id, row.participant_id)]
+      );
       return { removed: true, sessionId: row.session_id, participantId: row.participant_id };
     });
   }
