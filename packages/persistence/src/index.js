@@ -6,3 +6,5 @@ export { runMigrations } from "./migrate.js";
 export { createInMemoryEventTransport } from "./event-transport.js";
 
 export { PostgresOutboxRepository, dispatchOutboxBatch } from "./outbox-repository.js";
+
+export { createUpstashStreamsTransport } from "./upstash-stream-transport.js";
