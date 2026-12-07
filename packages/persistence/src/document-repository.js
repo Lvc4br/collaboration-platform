@@ -295,6 +295,20 @@ export class PostgresDocumentRepository {
          WHERE session_id = $1 AND document_id = $2 AND sequence <= $3`,
         [sessionId, documentId, throughSequence]
       );
+      const aggregateId = `document:${createHash("sha256").update(JSON.stringify([sessionId, documentId])).digest("hex")}`;
+      const eventId = `document.compacted:${createHash("sha256").update(JSON.stringify([sessionId, documentId, throughSequence])).digest("hex")}`;
+      await client.query(
+        `INSERT INTO collaboration_event_outbox
+          (event_id, event_type, aggregate_id, aggregate_sequence, payload)
+         VALUES ($1, 'document.compacted', $2, $3, $4::jsonb)
+         ON CONFLICT (event_id) DO NOTHING`,
+        [eventId, aggregateId, throughSequence + 1,
+          JSON.stringify({ sessionId, documentId, sequence: throughSequence })]
+      );
+      await client.query(
+        "SELECT pg_notify('collaboration_document_events', $1)",
+        [JSON.stringify({ sessionId, documentId, sequence: throughSequence })]
+      );
       return { compacted: true, removedUpdates: deleted.rowCount ?? 0, sequence: throughSequence };
     });
   }
@@ -337,6 +351,16 @@ export class PostgresDocumentRepository {
           (session_id, document_id, update_id, payload_hash, hash_algorithm, sequence)
          VALUES ($1, $2, $3, $4, 'sha256', $5)`,
         [sessionId, documentId, transferId, hashUpdate(update), expectedSequence]
+      );
+      const aggregateId = `document:${createHash("sha256").update(JSON.stringify([sessionId, documentId])).digest("hex")}`;
+      const eventId = `document.snapshot.stored:${createHash("sha256").update(JSON.stringify([sessionId, documentId, transferId])).digest("hex")}`;
+      await client.query(
+        `INSERT INTO collaboration_event_outbox
+          (event_id, event_type, aggregate_id, aggregate_sequence, payload)
+         VALUES ($1, 'document.snapshot.stored', $2, $3, $4::jsonb)
+         ON CONFLICT (event_type, aggregate_id, aggregate_sequence) DO NOTHING`,
+        [eventId, aggregateId, expectedSequence + 1,
+          JSON.stringify({ sessionId, documentId, sequence: expectedSequence })]
       );
       await client.query(
         "SELECT pg_notify('collaboration_document_events', $1)",
