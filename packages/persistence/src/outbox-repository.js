@@ -70,7 +70,8 @@ export class PostgresOutboxRepository {
     const result = await this.pool.query(
       `UPDATE collaboration_event_outbox
        SET published_at = NOW(), locked_by = NULL, locked_until = NULL, last_error = NULL
-       WHERE event_id = $1 AND locked_by = $2 AND published_at IS NULL
+       WHERE event_id = $1 AND locked_by = $2 AND locked_until > NOW()
+         AND published_at IS NULL
        RETURNING event_id`,
       [eventId, workerId]
     );
@@ -93,7 +94,8 @@ export class PostgresOutboxRepository {
              ELSE NOW() + ($3 * INTERVAL '1 millisecond') END,
            dead_lettered_at = CASE WHEN attempts >= $4 THEN NOW() ELSE NULL END,
            last_error = $5
-       WHERE event_id = $1 AND locked_by = $2 AND published_at IS NULL
+       WHERE event_id = $1 AND locked_by = $2 AND locked_until > NOW()
+         AND published_at IS NULL
        RETURNING dead_lettered_at`,
       [eventId, workerId, delayMs, maxAttempts, message]
     );
