@@ -36,7 +36,7 @@ test("outbox acknowledge and retry require current lease ownership", async () =>
   assert.deepEqual(await repository.retry({
     workerId: "gateway-a", eventId: "event-2", delayMs: 1_000, error: new Error("offline")
   }), { scheduled: true, deadLettered: false });
-  assert.ok(calls.every((call) => call.sql.includes("locked_by = $2")));
+  assert.ok(calls.every((call) => call.sql.includes("locked_by = $2") && call.sql.includes("locked_until > NOW()")));
   assert.equal(calls[0].values[0], "event-1");
   assert.equal(calls[1].values[4], "offline");
 });
