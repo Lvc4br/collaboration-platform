@@ -1,7 +1,7 @@
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const SAFE_TYPE = /^[a-z][a-z0-9._-]{0,95}$/;
 
-function validateEvent(event) {
+export function validateCollaborationEvent(event) {
   if (!event || typeof event !== "object" || Array.isArray(event)) {
     throw new TypeError("event must be an object.");
   }
@@ -43,7 +43,7 @@ export function createInMemoryEventTransport() {
   return {
     async publish(input) {
       if (closed) throw new Error("Event transport is closed.");
-      const event = validateEvent(input);
+      const event = validateCollaborationEvent(input);
       const results = await Promise.all([...subscribers.values()].map(async (subscriber) => {
         await subscriber(cloneEvent(event));
       }));
