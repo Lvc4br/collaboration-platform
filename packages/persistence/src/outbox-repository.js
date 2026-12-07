@@ -20,8 +20,8 @@ function validateDuration(value, name, maximum = 300_000) {
 
 export class PostgresOutboxRepository {
   constructor(pool) {
-    if (!pool || typeof pool.connect !== "function") {
-      throw new TypeError("A node-postgres compatible pool is required.");
+    if (!pool || typeof pool.query !== "function") {
+      throw new TypeError("A node-postgres compatible query pool is required.");
     }
     this.pool = pool;
   }
@@ -39,8 +39,8 @@ export class PostgresOutboxRepository {
            AND available_at <= NOW()
            AND (locked_until IS NULL OR locked_until <= NOW())
          ORDER BY outbox_id
-         FOR UPDATE SKIP LOCKED
          LIMIT $1
+         FOR UPDATE SKIP LOCKED
        )
        UPDATE collaboration_event_outbox AS outbox
        SET locked_by = $2,
