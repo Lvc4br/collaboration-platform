@@ -64,7 +64,7 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     });
 
     assert.deepEqual(await runMigrations(scopedPool), [
-      "001_initial.sql", "002_document_journal.sql", "003_document_snapshots.sql", "004_presence_leases.sql", "005_presence_delete_notifications.sql", "006_document_awareness_leases.sql", "007_presence_activity_leases.sql", "008_realtime_rate_limits.sql", "009_invitation_expiry.sql", "010_session_credential_families.sql"
+      "001_initial.sql", "002_document_journal.sql", "003_document_snapshots.sql", "004_presence_leases.sql", "005_presence_delete_notifications.sql", "006_document_awareness_leases.sql", "007_presence_activity_leases.sql", "008_realtime_rate_limits.sql", "009_invitation_expiry.sql", "010_session_credential_families.sql", "011_event_outbox.sql"
     ]);
     assert.deepEqual(await runMigrations(scopedPool), []);
 
