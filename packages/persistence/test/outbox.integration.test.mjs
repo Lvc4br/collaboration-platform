@@ -1,0 +1,122 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { Pool } from "pg";
+import {
+  PostgresDocumentRepository,
+  PostgresOutboxRepository,
+  runMigrations
+} from "../src/index.js";
+
+const databaseUrl = process.env.COLLABORATION_TEST_DATABASE_URL;
+
+test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and acknowledgement", {
+  skip: !databaseUrl,
+  timeout: 30_000
+}, async () => {
+  const adminPool = new Pool({ connectionString: databaseUrl, max: 2 });
+  const schema = "collab_outbox_" + randomUUID().replaceAll("-", "");
+  let pool;
+
+  try {
+    await adminPool.query("CREATE SCHEMA " + schema);
+    pool = new Pool({
+      connectionString: databaseUrl,
+      max: 6,
+      options: "-c search_path=" + schema
+    });
+    const migrations = await runMigrations(pool);
+    assert.ok(migrations.includes("011_event_outbox.sql"));
+    assert.deepEqual(await runMigrations(pool), []);
+
+    const sessionId = randomUUID();
+    await pool.query(
+      "INSERT INTO collaboration_sessions (id, status, created_at) VALUES ($1, 'active', NOW())",
+      [sessionId]
+    );
+    const documents = new PostgresDocumentRepository(pool);
+    await documents.ensureDocument({ sessionId, documentId: "outbox-document" });
+
+    await pool.query(`
+      CREATE FUNCTION reject_outbox_insert() RETURNS trigger
+      LANGUAGE plpgsql AS $$
+      BEGIN
+        RAISE EXCEPTION 'outbox insert intentionally rejected';
+      END;
+      $$;
+      CREATE TRIGGER reject_outbox_insert
+      BEFORE INSERT ON collaboration_event_outbox
+      FOR EACH ROW EXECUTE FUNCTION reject_outbox_insert();
+    `);
+    await assert.rejects(documents.appendUpdate({
+      sessionId, documentId: "outbox-document", updateId: "rollback-update",
+      update: Uint8Array.from([1, 2, 3])
+    }), /outbox insert intentionally rejected/);
+    const rolledBack = await pool.query(`
+      SELECT
+        (SELECT COUNT(*)::int FROM collaboration_document_updates
+         WHERE session_id = $1 AND document_id = 'outbox-document') AS updates,
+        (SELECT COUNT(*)::int FROM collaboration_document_update_receipts
+         WHERE session_id = $1 AND document_id = 'outbox-document') AS receipts,
+        (SELECT COUNT(*)::int FROM collaboration_event_outbox
+         WHERE aggregate_id IS NOT NULL) AS outbox
+    `, [sessionId]);
+    assert.equal(rolledBack.rows[0].updates, 0, "document journal write must roll back");
+    assert.equal(rolledBack.rows[0].receipts, 0, "idempotency receipt must roll back");
+    assert.equal(rolledBack.rows[0].outbox, 0, "outbox write must roll back");
+    await pool.query("DROP TRIGGER reject_outbox_insert ON collaboration_event_outbox");
+    await pool.query("DROP FUNCTION reject_outbox_insert()");
+
+    const first = await documents.appendUpdate({
+      sessionId, documentId: "outbox-document", updateId: "committed-update",
+      update: Uint8Array.from([4, 5, 6])
+    });
+    assert.deepEqual(first, { stored: true, duplicate: false, sequence: 1 });
+    const stored = await pool.query(
+      "SELECT event_id, event_type, aggregate_id, aggregate_sequence, payload FROM collaboration_event_outbox"
+    );
+    assert.equal(stored.rows.length, 1);
+    assert.match(stored.rows[0].event_id, /^document\\.updated:[a-f0-9]{64}$/);
+    assert.match(stored.rows[0].aggregate_id, /^document:[a-f0-9]{64}$/);
+    assert.equal(stored.rows[0].event_type, "document.updated");
+    assert.equal(Number(stored.rows[0].aggregate_sequence), 1);
+    assert.deepEqual(stored.rows[0].payload, {
+      sessionId, documentId: "outbox-document", updateId: "committed-update", sequence: 1
+    });
+
+    const outbox = new PostgresOutboxRepository(pool);
+    const [claimedA, claimedB] = await Promise.all([
+      outbox.claim({ workerId: "gateway-a", limit: 10, leaseMs: 30_000 }),
+      outbox.claim({ workerId: "gateway-b", limit: 10, leaseMs: 30_000 })
+    ]);
+    assert.equal(claimedA.length + claimedB.length, 1,
+      "concurrent workers must not claim the same pending row");
+    const claimed = claimedA[0] ?? claimedB[0];
+    const owner = claimedA.length ? "gateway-a" : "gateway-b";
+    const other = owner === "gateway-a" ? "gateway-b" : "gateway-a";
+    assert.equal(await outbox.acknowledge({ workerId: other, eventId: claimed.eventId }), false);
+    assert.equal(await outbox.acknowledge({ workerId: owner, eventId: claimed.eventId }), true);
+    assert.equal(await outbox.acknowledge({ workerId: owner, eventId: claimed.eventId }), false);
+
+    await documents.appendUpdate({
+      sessionId, documentId: "outbox-document", updateId: "dead-letter-update",
+      update: Uint8Array.from([7, 8, 9])
+    });
+    const deadLetterBatch = await outbox.claim({ workerId: "gateway-dead", limit: 10 });
+    assert.equal(deadLetterBatch.length, 1);
+    assert.deepEqual(await outbox.retry({
+      workerId: "gateway-dead", eventId: deadLetterBatch[0].eventId,
+      delayMs: 100, error: new Error("permanent failure"), maxAttempts: 1
+    }), { scheduled: false, deadLettered: true });
+    const deadLetter = await pool.query(
+      "SELECT dead_lettered_at, last_error FROM collaboration_event_outbox WHERE event_id = $1",
+      [deadLetterBatch[0].eventId]
+    );
+    assert.ok(deadLetter.rows[0].dead_lettered_at);
+    assert.equal(deadLetter.rows[0].last_error, "permanent failure");
+  } finally {
+    await pool?.end();
+    await adminPool.query("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    await adminPool.end();
+  }
+});
