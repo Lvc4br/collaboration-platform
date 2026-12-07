@@ -172,3 +172,38 @@ export interface EventTransport {
 }
 
 export function createInMemoryEventTransport(): EventTransport;
+
+export interface OutboxEvent extends CollaborationEvent {
+  outboxId: number;
+  attempts: number;
+}
+
+export class PostgresOutboxRepository {
+  constructor(pool: { query(text: string, values?: unknown[]): Promise<unknown> });
+  claim(input: { workerId: string; limit?: number; leaseMs?: number }): Promise<OutboxEvent[]>;
+  acknowledge(input: { workerId: string; eventId: string }): Promise<boolean>;
+  retry(input: {
+    workerId: string;
+    eventId: string;
+    delayMs: number;
+    error: unknown;
+    maxAttempts?: number;
+  }): Promise<{ scheduled: boolean; deadLettered: boolean } | false>;
+}
+
+export function dispatchOutboxBatch(input: {
+  repository: PostgresOutboxRepository;
+  transport: EventTransport;
+  workerId: string;
+  limit?: number;
+  leaseMs?: number;
+  maxAttempts?: number;
+  baseRetryMs?: number;
+  maxRetryMs?: number;
+}): Promise<{
+  claimed: number;
+  published: number;
+  retried: number;
+  deadLettered: number;
+  leaseLost: number;
+}>;
