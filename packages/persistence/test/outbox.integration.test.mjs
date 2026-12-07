@@ -150,6 +150,31 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     );
     assert.ok(deadLetter.rows[0].dead_lettered_at);
     assert.equal(deadLetter.rows[0].last_error, "permanent failure");
+
+    assert.deepEqual(await documents.compactDocument({
+      sessionId, documentId: "outbox-document", snapshot: Uint8Array.from([9, 9]),
+      throughSequence: 4
+    }), { compacted: true, removedUpdates: 3, sequence: 4 });
+    const compactedEvent = await pool.query(
+      "SELECT event_id, event_type, aggregate_sequence, payload FROM collaboration_event_outbox WHERE event_type = 'document.compacted'"
+    );
+    assert.equal(compactedEvent.rows.length, 1);
+    assert.match(compactedEvent.rows[0].event_id, /^document\.compacted:[a-f0-9]{64}$/);
+    assert.equal(Number(compactedEvent.rows[0].aggregate_sequence), 5);
+    assert.deepEqual(compactedEvent.rows[0].payload, { sessionId, documentId: "outbox-document", sequence: 4 });
+
+    assert.deepEqual(await documents.storeSnapshot({
+      sessionId, documentId: "outbox-document", transferId: randomUUID(),
+      update: Uint8Array.from([3, 3]), snapshot: Uint8Array.from([8, 8, 8]),
+      expectedSequence: 4
+    }), { stored: true, duplicate: false, sequence: 4 });
+    const snapshotEvent = await pool.query(
+      "SELECT event_id, event_type, aggregate_sequence, payload FROM collaboration_event_outbox WHERE event_type = 'document.snapshot.stored'"
+    );
+    assert.equal(snapshotEvent.rows.length, 1);
+    assert.match(snapshotEvent.rows[0].event_id, /^document\.snapshot\.stored:[a-f0-9]{64}$/);
+    assert.equal(Number(snapshotEvent.rows[0].aggregate_sequence), 5);
+    assert.deepEqual(snapshotEvent.rows[0].payload, { sessionId, documentId: "outbox-document", sequence: 4 });
   } finally {
     await pool?.end();
     await adminPool.query("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
