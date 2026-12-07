@@ -1,0 +1,135 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createUpstashStreamsTransport } from "../src/upstash-stream-transport.js";
+
+const event = {
+  eventId: "document.updated:stable-event",
+  type: "document.updated",
+  aggregateId: "document:aggregate",
+  sequence: 7,
+  payload: { sessionId: "session-a", documentId: "src/main.js", sequence: 7 }
+};
+
+function response(result, { ok = true, statusText = "OK" } = {}) {
+  return {
+    ok,
+    statusText,
+    async json() { return { result }; }
+  };
+}
+
+test("Upstash transport publishes validated events using XADD with bounded approximate trimming", async () => {
+  const requests = [];
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io/",
+    token: "secret",
+    streamKey: "collaboration:events",
+    maxLength: 5_000,
+    fetchImpl: async (url, init) => {
+      requests.push({ url, init, command: JSON.parse(init.body) });
+      return response("1733500000000-0");
+    }
+  });
+
+  const published = await transport.publish(event);
+  assert.deepEqual(published, {
+    accepted: true, deliveredTo: 0, eventId: event.eventId, streamId: "1733500000000-0"
+  });
+  assert.equal(requests[0].url, "https://example.upstash.io");
+  assert.equal(requests[0].init.headers.authorization, "Bearer secret");
+  assert.deepEqual(requests[0].command, [
+    "XADD", "collaboration:events", "MAXLEN", "~", 5_000, "*",
+    "eventId", event.eventId,
+    "type", event.type,
+    "aggregateId", event.aggregateId,
+    "sequence", "7",
+    "payload", JSON.stringify(event.payload)
+  ]);
+  await transport.close();
+});
+
+test("Upstash transport captures the current stream tail before state reconciliation", async () => {
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    fetchImpl: async (_url, init) => {
+      assert.deepEqual(JSON.parse(init.body), ["XREVRANGE", "collaboration:events", "+", "-", "COUNT", 1]);
+      return response([["collaboration:events", [["1733500000000-4", ["eventId", "old"]]]]]);
+    }
+  });
+  assert.equal(await transport.captureCursor(), "1733500000000-4");
+  await transport.close();
+});
+
+test("Upstash subscribers independently XREAD after their cursor and advance only after handling", async () => {
+  const commands = [];
+  const delivered = [];
+  let reads = 0;
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    pollIntervalMs: 100,
+    fetchImpl: async (_url, init) => {
+      const command = JSON.parse(init.body);
+      commands.push(command);
+      if (command[0] === "XREAD" && reads++ === 0) {
+        return response([["collaboration:events", [[
+          "1733500000000-5",
+          ["eventId", event.eventId, "type", event.type, "aggregateId", event.aggregateId,
+            "sequence", "7", "payload", JSON.stringify(event.payload)]
+        ]]]]);
+      }
+      return response(null);
+    }
+  });
+
+  const unsubscribe = await transport.subscribe({
+    consumerId: "gateway-a",
+    cursor: "1733500000000-4",
+    onEvent: async (received) => delivered.push(received)
+  });
+  assert.deepEqual(delivered, [event]);
+  await new Promise((resolve) => setTimeout(resolve, 130));
+  const readsIssued = commands.filter((command) => command[0] === "XREAD");
+  assert.equal(readsIssued.length, 2);
+  assert.deepEqual(readsIssued[0], [
+    "XREAD", "COUNT", 100, "STREAMS", "collaboration:events", "1733500000000-4"
+  ]);
+  assert.equal(readsIssued[1].at(-1), "1733500000000-5");
+
+  await unsubscribe();
+  const countAtUnsubscribe = commands.length;
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.equal(commands.length, countAtUnsubscribe);
+  await transport.close();
+});
+
+test("Upstash subscribe requires a cursor captured before reconciliation", async () => {
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    fetchImpl: async () => response(null)
+  });
+  await assert.rejects(transport.subscribe({
+    consumerId: "gateway-a", onEvent() {}
+  }), /cursor from captureCursor/);
+  await transport.close();
+});
+
+test("Upstash transport validates configuration, events, and API failures", async () => {
+  assert.throws(() => createUpstashStreamsTransport({
+    url: "ftp://example.upstash.io", token: "secret"
+  }), /HTTP or HTTPS/);
+  assert.throws(() => createUpstashStreamsTransport({
+    url: "https://example.upstash.io", token: ""
+  }), /token is required/);
+
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    fetchImpl: async () => response(null, { ok: false, statusText: "Unauthorized" })
+  });
+  await assert.rejects(transport.publish(event), /Unauthorized/);
+  await assert.rejects(transport.publish({ ...event, sequence: 0 }), /positive safe integer/);
+  await transport.close();
+});
