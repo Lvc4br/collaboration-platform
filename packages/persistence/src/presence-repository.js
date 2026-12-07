@@ -445,6 +445,10 @@ export class PostgresPresenceRepository {
           sessionId: entry.sessionId, participantId: entry.participantId,
           connectionId: entry.connectionIds[0], change: "expired"
         });
+        await client.query(
+          "SELECT pg_notify('collaboration_presence_events', $1)",
+          [presenceEvent(entry.sessionId, entry.participantId)]
+        );
       }
       return result.rows.length;
     });
@@ -586,6 +590,10 @@ export class PostgresPresenceRepository {
           sessionId: entry.sessionId, participantId: entry.participantId,
           connectionId: entry.connectionIds[0], change: "gateway_removed"
         });
+        await client.query(
+          "SELECT pg_notify('collaboration_presence_events', $1)",
+          [presenceEvent(entry.sessionId, entry.participantId)]
+        );
       }
       return result.rowCount ?? result.rows.length;
     });
