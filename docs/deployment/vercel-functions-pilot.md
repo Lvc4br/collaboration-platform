@@ -81,7 +81,7 @@ References: [Vercel Marketplace storage](https://vercel.com/docs/marketplace-sto
 
 The durable-outbox foundation now includes atomic document event writes and a leased batch dispatcher:
 
-- Migration `003_event_outbox.sql` creates `collaboration_event_outbox`, with stable unique event IDs, event type, aggregate key/sequence, JSON payload, retry scheduling, lease owner/expiry, attempt count, dead-letter timestamp, and a partial index for eligible pending rows.
+- Migration `011_event_outbox.sql` creates `collaboration_event_outbox`, with stable unique event IDs, event type, aggregate key/sequence, JSON payload, retry scheduling, lease owner/expiry, attempt count, dead-letter timestamp, and a partial index for eligible pending rows.
 - `PostgresDocumentRepository.appendUpdate()` inserts the document journal row, idempotency receipt, and `document.updated` outbox row in the same PostgreSQL transaction. A failure in any insert rolls back all three.
 - The event ID is deterministic from session, document, and update IDs, so retries cannot create a second logical event. The existing `pg_notify` remains only a best-effort wake-up hint; the outbox row is the durable record.
 - Tests assert the outbox insert and document update occur before the same transaction's COMMIT, verify SQL lease claiming uses `FOR UPDATE SKIP LOCKED`, and cover acknowledgement, retry, dead-letter, and dispatch outcomes.
@@ -89,7 +89,7 @@ The durable-outbox foundation now includes atomic document event writes and a le
 - `dispatchOutboxBatch()` publishes claimed events to the transport and acknowledges successful publication. Delivery is intentionally at-least-once: a crash after transport publication but before acknowledgement can cause a duplicate after lease expiry, so consumers must deduplicate by stable `eventId`.
 - Event and aggregate identifiers are deterministic SHA-256-derived safe IDs, avoiding transport identifier length limits even when source IDs are long.
 
-Remaining gaps: snapshot transfers/compaction and presence mutations do not yet emit outbox records; no Upstash adapter, polling scheduler, pruning/retention policy, or real PostgreSQL integration test for migration 003 exists yet. Worker IDs must be unique per concurrently running worker process. The dispatcher is a callable batch primitive, not a continuously running service; no worker has been scheduled in Vercel.
+Remaining gaps: snapshot transfers/compaction and presence mutations do not yet emit outbox records; no Upstash adapter, polling scheduler, or pruning/retention policy exists yet. A real PostgreSQL integration test now covers migration 011, atomic rollback when outbox insertion fails, concurrent claims, lease ownership, scheduled retry, and dead-lettering. It is included in the CI test command, but has not yet been observed passing on the latest branch head. Worker IDs must be unique per worker process. The dispatcher is a callable batch primitive, not a continuously running service; no worker has been scheduled in Vercel.
 
 ### Recommended direction
 
