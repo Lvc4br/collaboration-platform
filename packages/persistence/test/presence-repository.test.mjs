@@ -126,6 +126,9 @@ test("Postgres presence repository writes lease changes and publishes transactio
   const client = {
     async query(sql, values) {
       calls.push({ sql, values });
+      if (sql.includes("INSERT INTO collaboration_event_aggregate_sequences")) {
+        return { rows: [{ last_sequence: "1" }], rowCount: 1 };
+      }
       if (sql.includes("UPDATE collaboration_presence_leases")) {
         return { rows: [{ connection_id: connectionA }], rowCount: 1 };
       }
@@ -139,12 +142,19 @@ test("Postgres presence repository writes lease changes and publishes transactio
           sql.includes("RETURNING session_id, participant_id")) {
         return { rows: [{ session_id: sessionId, participant_id: participantId }], rowCount: 1 };
       }
-      if (sql.includes("SELECT COUNT(*)::int AS expired_count FROM expired")) {
-        return { rows: [{ expired_count: 2 }] };
+      if (sql.includes("WITH candidates AS") && sql.includes("DELETE FROM collaboration_presence_leases")) {
+        return { rows: [
+          { session_id: sessionId, participant_id: participantId, connection_id: connectionA },
+          { session_id: sessionId, participant_id: participantId, connection_id: connectionB }
+        ], rowCount: 2 };
       }
       if (sql.includes("DELETE FROM collaboration_presence_leases") &&
-          sql.includes("WHERE gateway_id = $1") && sql.includes("RETURNING connection_id")) {
-        return { rows: [{ connection_id: connectionA }, { connection_id: connectionB }, { connection_id: connectionA }], rowCount: 3 };
+          sql.includes("WHERE gateway_id = $1") && sql.includes("RETURNING session_id, participant_id, connection_id")) {
+        return { rows: [
+          { session_id: sessionId, participant_id: participantId, connection_id: connectionA },
+          { session_id: sessionId, participant_id: participantId, connection_id: connectionB },
+          { session_id: sessionId, participant_id: participantId, connection_id: connectionA }
+        ], rowCount: 3 };
       }
       return { rows: [], rowCount: 1 };
     },
@@ -304,8 +314,15 @@ test("Postgres presence expiry uses a bounded SKIP LOCKED batch", async () => {
   const client = {
     async query(sql, values) {
       calls.push({ sql, values });
-      if (sql.includes("SELECT COUNT(*)::int AS expired_count FROM expired")) {
-        return { rows: [{ expired_count: 3 }] };
+      if (sql.includes("WITH candidates AS") && sql.includes("DELETE FROM collaboration_presence_leases")) {
+        return { rows: [
+          { session_id: sessionId, participant_id: participantId, connection_id: connectionA },
+          { session_id: sessionId, participant_id: participantId, connection_id: connectionB },
+          { session_id: sessionId, participant_id: participantId, connection_id: connectionA }
+        ], rowCount: 3 };
+      }
+      if (sql.includes("INSERT INTO collaboration_event_aggregate_sequences")) {
+        return { rows: [{ last_sequence: "1" }], rowCount: 1 };
       }
       return { rows: [], rowCount: 0 };
     },
