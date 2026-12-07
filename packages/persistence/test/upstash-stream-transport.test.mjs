@@ -54,7 +54,7 @@ test("Upstash transport captures the current stream tail before state reconcilia
     token: "secret",
     fetchImpl: async (_url, init) => {
       assert.deepEqual(JSON.parse(init.body), ["XREVRANGE", "collaboration:events", "+", "-", "COUNT", 1]);
-      return response([["collaboration:events", [["1733500000000-4", ["eventId", "old"]]]]]);
+      return response([["1733500000000-4", ["eventId", "old"]]]);
     }
   });
   assert.equal(await transport.captureCursor(), "1733500000000-4");
