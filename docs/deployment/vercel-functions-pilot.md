@@ -79,14 +79,17 @@ References: [Vercel Marketplace storage](https://vercel.com/docs/marketplace-sto
 
 ### Transactional outbox foundation
 
-The first durable-outbox slice is now implemented for persisted document updates:
+The durable-outbox foundation now includes atomic document event writes and a leased batch dispatcher:
 
-- Migration `003_event_outbox.sql` creates `collaboration_event_outbox`, with stable unique event IDs, event type, aggregate key/sequence, JSON payload, retry scheduling, lease timestamp, attempt count, and a partial index for pending rows.
+- Migration `003_event_outbox.sql` creates `collaboration_event_outbox`, with stable unique event IDs, event type, aggregate key/sequence, JSON payload, retry scheduling, lease owner/expiry, attempt count, dead-letter timestamp, and a partial index for eligible pending rows.
 - `PostgresDocumentRepository.appendUpdate()` inserts the document journal row, idempotency receipt, and `document.updated` outbox row in the same PostgreSQL transaction. A failure in any insert rolls back all three.
 - The event ID is deterministic from session, document, and update IDs, so retries cannot create a second logical event. The existing `pg_notify` remains only a best-effort wake-up hint; the outbox row is the durable record.
-- A test now asserts the outbox insert and document update occur before the same transaction's COMMIT.
+- Tests assert the outbox insert and document update occur before the same transaction's COMMIT, verify SQL lease claiming uses `FOR UPDATE SKIP LOCKED`, and cover acknowledgement, retry, dead-letter, and dispatch outcomes.
+- `PostgresOutboxRepository` claims batches atomically, assigns a worker lease, increments attempts, acknowledges only while the lease is owned, and schedules retry with bounded exponential backoff. Events exceeding the attempt limit are dead-lettered.
+- `dispatchOutboxBatch()` publishes claimed events to the transport and acknowledges successful publication. Delivery is intentionally at-least-once: a crash after transport publication but before acknowledgement can cause a duplicate after lease expiry, so consumers must deduplicate by stable `eventId`.
+- Event and aggregate identifiers are deterministic SHA-256-derived safe IDs, avoiding transport identifier length limits even when source IDs are long.
 
-This is deliberately not yet a complete dispatcher or end-to-end outbox implementation. Snapshot transfers/compaction and presence mutations do not yet emit outbox records. There is no claim/lease worker, retry loop, Upstash adapter, pruning policy, or real PostgreSQL integration test for migration 003 yet. The next slice must implement safe concurrent claiming (for example, `FOR UPDATE SKIP LOCKED`), lease expiry, bounded retries, and idempotent publishing; only then can multiple gateways consume the stream safely.
+Remaining gaps: snapshot transfers/compaction and presence mutations do not yet emit outbox records; no Upstash adapter, polling scheduler, pruning/retention policy, or real PostgreSQL integration test for migration 003 exists yet. Worker IDs must be unique per concurrently running worker process. The dispatcher is a callable batch primitive, not a continuously running service; no worker has been scheduled in Vercel.
 
 ### Recommended direction
 
