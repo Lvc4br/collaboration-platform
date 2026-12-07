@@ -104,6 +104,35 @@ test("Upstash subscribers independently XREAD after their cursor and advance onl
   await transport.close();
 });
 
+test("Upstash uses independent XREAD cursors so every gateway receives every event", async () => {
+  const readers = [];
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    fetchImpl: async (_url, init) => {
+      const command = JSON.parse(init.body);
+      if (command[0] === "XREAD") readers.push(command.at(-1));
+      return response([["collaboration:events", [[
+        "1733500000000-6",
+        ["eventId", event.eventId, "type", event.type, "aggregateId", event.aggregateId,
+          "sequence", "7", "payload", JSON.stringify(event.payload)]
+      ]]]]);
+    }
+  });
+  const receivedA = [];
+  const receivedB = [];
+  const [unsubscribeA, unsubscribeB] = await Promise.all([
+    transport.subscribe({ consumerId: "gateway-a", cursor: "1733500000000-5", onEvent: (item) => receivedA.push(item) }),
+    transport.subscribe({ consumerId: "gateway-b", cursor: "1733500000000-5", onEvent: (item) => receivedB.push(item) })
+  ]);
+  assert.deepEqual(readers, ["1733500000000-5", "1733500000000-5"]);
+  assert.deepEqual(receivedA, [event]);
+  assert.deepEqual(receivedB, [event]);
+  await unsubscribeA();
+  await unsubscribeB();
+  await transport.close();
+});
+
 test("Upstash subscribe requires a cursor captured before reconciliation", async () => {
   const transport = createUpstashStreamsTransport({
     url: "https://example.upstash.io",
