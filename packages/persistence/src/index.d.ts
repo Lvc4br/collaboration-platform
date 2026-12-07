@@ -163,10 +163,14 @@ export interface EventTransport {
     accepted: true;
     deliveredTo: number;
     eventId: string;
+    streamId?: string;
   }>;
+  captureCursor?(): Promise<string>;
   subscribe(input: {
     consumerId: string;
     onEvent: (event: CollaborationEvent) => void | Promise<void>;
+    cursor?: string;
+    onError?: (error: Error) => void | Promise<void>;
   }): Promise<() => Promise<void>>;
   close(): Promise<void>;
 }
@@ -207,3 +211,13 @@ export function dispatchOutboxBatch(input: {
   deadLettered: number;
   leaseLost: number;
 }>;
+
+export function createUpstashStreamsTransport(input: {
+  url: string;
+  token: string;
+  streamKey?: string;
+  maxLength?: number;
+  batchSize?: number;
+  pollIntervalMs?: number;
+  fetchImpl?: typeof fetch;
+}): EventTransport & { captureCursor(): Promise<string> };
