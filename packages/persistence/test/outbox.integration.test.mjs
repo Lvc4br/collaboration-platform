@@ -99,6 +99,34 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     assert.equal(await outbox.acknowledge({ workerId: owner, eventId: claimed.eventId }), false);
 
     await documents.appendUpdate({
+      sessionId, documentId: "outbox-document", updateId: "lease-expiry-update",
+      update: Uint8Array.from([6, 6, 6])
+    });
+    const expiredLease = await outbox.claim({
+      workerId: "gateway-stale", limit: 10, leaseMs: 30_000
+    });
+    assert.equal(expiredLease.length, 1);
+    await pool.query(
+      "UPDATE collaboration_event_outbox SET locked_until = NOW() - INTERVAL '1 second' WHERE event_id = $1",
+      [expiredLease[0].eventId]
+    );
+    assert.equal(await outbox.acknowledge({
+      workerId: "gateway-stale", eventId: expiredLease[0].eventId
+    }), false, "an expired lease must not acknowledge an event");
+    const reclaimed = await outbox.claim({
+      workerId: "gateway-reclaimed", limit: 10, leaseMs: 30_000
+    });
+    assert.equal(reclaimed.length, 1);
+    assert.equal(reclaimed[0].eventId, expiredLease[0].eventId);
+    assert.equal(await outbox.retry({
+      workerId: "gateway-stale", eventId: expiredLease[0].eventId,
+      delayMs: 10, error: "stale worker"
+    }), false, "an expired former owner must not reschedule an event");
+    assert.equal(await outbox.acknowledge({
+      workerId: "gateway-reclaimed", eventId: reclaimed[0].eventId
+    }), true);
+
+    await documents.appendUpdate({
       sessionId, documentId: "outbox-document", updateId: "dead-letter-update",
       update: Uint8Array.from([7, 8, 9])
     });
