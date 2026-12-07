@@ -28,6 +28,7 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     });
     const migrations = await runMigrations(pool);
     assert.ok(migrations.includes("011_event_outbox.sql"));
+    assert.ok(migrations.includes("012_event_aggregate_sequences.sql"));
     assert.deepEqual(await runMigrations(pool), []);
 
     const sessionId = randomUUID();
