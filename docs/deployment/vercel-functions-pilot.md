@@ -101,7 +101,7 @@ A credential-free adapter prototype now exists in `packages/persistence/src/upst
 - Uses REST polling because Upstash's REST API supports non-blocking `XREAD` but not blocking `XREAD`/`XREADGROUP`.
 - Exposes `captureCursor()`. The caller must capture the stream tail **before** reconciling authoritative PostgreSQL state, then pass that cursor to `subscribe()`. Events appended after the captured cursor are delivered after reconciliation; duplicates are expected and must be harmless.
 - Does not persist gateway cursors or automatically detect a cursor that has fallen behind trimmed stream history. The application must reconcile from PostgreSQL before resuming when a cursor is lost/expired, and stream retention must be sized for expected outages.
-- Includes mocked REST tests for XADD, XREVRANGE, XREAD, independent gateway fan-out, cursor advancement, validation, and API errors.
+- Includes mocked REST tests for XADD, XREVRANGE, XREAD, independent gateway fan-out, cursor advancement, validation, and API errors. CI run [#532 / 47835097540](https://github.com/Lvc4br/collaboration-platform/actions/runs/47835097540) passed both foundation and Windows jobs on commit `28895e407f8404ad2700219b8e174505e7cf799c`, including the adapter tests and full PostgreSQL-backed suite.
 
 The adapter is not yet wired into the runtime or dispatcher, and no Upstash database, token, account, or billing resource has been created. No credentials are required to run its mocked tests.
 
