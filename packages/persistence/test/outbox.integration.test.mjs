@@ -5,6 +5,7 @@ import { Pool } from "pg";
 import {
   PostgresDocumentRepository,
   PostgresOutboxRepository,
+  PostgresPresenceRepository,
   runMigrations
 } from "../src/index.js";
 
@@ -175,6 +176,40 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     assert.match(snapshotEvent.rows[0].event_id, /^document\.snapshot\.stored:[a-f0-9]{64}$/);
     assert.equal(Number(snapshotEvent.rows[0].aggregate_sequence), 5);
     assert.deepEqual(snapshotEvent.rows[0].payload, { sessionId, documentId: "outbox-document", sequence: 4 });
+
+    const participantId = randomUUID();
+    const gatewayId = randomUUID();
+    const connectionId = randomUUID();
+    await pool.query(
+      `INSERT INTO session_participants (session_id, id, display_name, role, joined_at)
+       VALUES ($1, $2, 'Outbox Participant', 'editor', NOW())`,
+      [sessionId, participantId]
+    );
+    const presence = new PostgresPresenceRepository(pool);
+    assert.deepEqual(await presence.joinPresence({
+      gatewayId, connectionId, sessionId, participantId,
+      displayName: "Outbox Participant", role: "editor"
+    }), { joined: true, connectionId });
+    const joined = await pool.query(
+      "SELECT event_type, aggregate_sequence, payload FROM collaboration_event_outbox WHERE event_type = 'presence.changed' ORDER BY outbox_id"
+    );
+    assert.equal(joined.rows.length, 1);
+    assert.equal(Number(joined.rows[0].aggregate_sequence), 1);
+    assert.deepEqual(joined.rows[0].payload, {
+      sessionId, participantId, connectionId, change: "joined"
+    });
+
+    assert.deepEqual(await presence.leavePresence({ gatewayId, connectionId }), {
+      removed: true, sessionId, participantId
+    });
+    const lifecycle = await pool.query(
+      "SELECT aggregate_sequence, payload FROM collaboration_event_outbox WHERE event_type = 'presence.changed' ORDER BY outbox_id"
+    );
+    assert.equal(lifecycle.rows.length, 2);
+    assert.deepEqual(lifecycle.rows.map((row) => Number(row.aggregate_sequence)), [1, 2]);
+    assert.deepEqual(lifecycle.rows[1].payload, {
+      sessionId, participantId, connectionId, change: "left"
+    });
   } finally {
     await pool?.end();
     await adminPool.query("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
