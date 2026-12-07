@@ -198,7 +198,9 @@ export class PostgresDocumentRepository {
          VALUES ($1, $2, $3, $4, 'sha256', $5)`,
         [sessionId, documentId, updateId, hashUpdate(update), sequence]
       );
-      const eventId = `document.updated:${sessionId}:${documentId}:${updateId}`;
+      const aggregateKey = JSON.stringify([sessionId, documentId]);
+      const eventId = `document.updated:${createHash("sha256").update(JSON.stringify([sessionId, documentId, updateId])).digest("hex")}`;
+      const aggregateId = `document:${createHash("sha256").update(aggregateKey).digest("hex")}`;
       await client.query(
         `INSERT INTO collaboration_event_outbox
           (event_id, event_type, aggregate_id, aggregate_sequence, payload)
@@ -206,7 +208,7 @@ export class PostgresDocumentRepository {
          ON CONFLICT (event_id) DO NOTHING`,
         [
           eventId,
-          `${sessionId}:${documentId}`,
+          aggregateId,
           sequence,
           JSON.stringify({ sessionId, documentId, updateId, sequence })
         ]
