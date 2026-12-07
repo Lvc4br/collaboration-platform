@@ -225,8 +225,8 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     const expiredEvent = await pool.query(
       "SELECT aggregate_sequence, payload FROM collaboration_event_outbox WHERE event_type = 'presence.changed' ORDER BY outbox_id"
     );
-    assert.equal(Number(expiredEvent.rows[2].aggregate_sequence), 3);
-    assert.equal(expiredEvent.rows[2].payload.change, "expired");
+    assert.equal(Number(expiredEvent.rows[3].aggregate_sequence), 4);
+    assert.equal(expiredEvent.rows[3].payload.change, "expired");
 
     const gatewayConnection = randomUUID();
     await presence.joinPresence({
@@ -237,9 +237,9 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     const removedEvent = await pool.query(
       "SELECT aggregate_sequence, payload FROM collaboration_event_outbox WHERE event_type = 'presence.changed' ORDER BY outbox_id"
     );
-    assert.equal(removedEvent.rows.length, 5);
-    assert.equal(Number(removedEvent.rows[4].aggregate_sequence), 5);
-    assert.equal(removedEvent.rows[4].payload.change, "gateway_removed");
+    assert.equal(removedEvent.rows.length, 6);
+    assert.equal(Number(removedEvent.rows[5].aggregate_sequence), 6);
+    assert.equal(removedEvent.rows[5].payload.change, "gateway_removed");
   } finally {
     await pool?.end();
     await adminPool.query("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
