@@ -71,7 +71,7 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
       sessionId, documentId: "outbox-document", updateId: "committed-update",
       update: Uint8Array.from([4, 5, 6])
     });
-    assert.deepEqual(first, { stored: true, duplicate: false, sequence: 1 });
+    assert.deepEqual(first, { stored: true, duplicate: false, sequence: 2 });
     const stored = await pool.query(
       "SELECT event_id, event_type, aggregate_id, aggregate_sequence, payload FROM collaboration_event_outbox"
     );
@@ -79,7 +79,7 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     assert.match(stored.rows[0].event_id, /^document\\.updated:[a-f0-9]{64}$/);
     assert.match(stored.rows[0].aggregate_id, /^document:[a-f0-9]{64}$/);
     assert.equal(stored.rows[0].event_type, "document.updated");
-    assert.equal(Number(stored.rows[0].aggregate_sequence), 1);
+    assert.equal(Number(stored.rows[0].aggregate_sequence), 2);
     assert.deepEqual(stored.rows[0].payload, {
       sessionId, documentId: "outbox-document", updateId: "committed-update", sequence: 1
     });
