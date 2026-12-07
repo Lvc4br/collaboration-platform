@@ -76,7 +76,7 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
       "SELECT event_id, event_type, aggregate_id, aggregate_sequence, payload FROM collaboration_event_outbox"
     );
     assert.equal(stored.rows.length, 1);
-    assert.match(stored.rows[0].event_id, /^document\\.updated:[a-f0-9]{64}$/);
+    assert.match(stored.rows[0].event_id, /^document\.updated:[a-f0-9]{64}$/);
     assert.match(stored.rows[0].aggregate_id, /^document:[a-f0-9]{64}$/);
     assert.equal(stored.rows[0].event_type, "document.updated");
     assert.equal(Number(stored.rows[0].aggregate_sequence), 2);
