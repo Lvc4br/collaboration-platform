@@ -211,6 +211,35 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     assert.deepEqual(lifecycle.rows[1].payload, {
       sessionId, participantId, connectionId, change: "left"
     });
+
+    const expiringConnection = randomUUID();
+    await presence.joinPresence({
+      gatewayId, connectionId: expiringConnection, sessionId, participantId,
+      displayName: "Outbox Participant", role: "editor"
+    });
+    await pool.query(
+      "UPDATE collaboration_presence_leases SET lease_expires_at = NOW() - INTERVAL '1 second' WHERE gateway_id = $1 AND connection_id = $2",
+      [gatewayId, expiringConnection]
+    );
+    assert.equal(await presence.expireLeases(), 1);
+    const expiredEvent = await pool.query(
+      "SELECT aggregate_sequence, payload FROM collaboration_event_outbox WHERE event_type = 'presence.changed' ORDER BY outbox_id"
+    );
+    assert.equal(Number(expiredEvent.rows[2].aggregate_sequence), 3);
+    assert.equal(expiredEvent.rows[2].payload.change, "expired");
+
+    const gatewayConnection = randomUUID();
+    await presence.joinPresence({
+      gatewayId, connectionId: gatewayConnection, sessionId, participantId,
+      displayName: "Outbox Participant", role: "editor"
+    });
+    assert.equal(await presence.removeGateway({ gatewayId }), 1);
+    const removedEvent = await pool.query(
+      "SELECT aggregate_sequence, payload FROM collaboration_event_outbox WHERE event_type = 'presence.changed' ORDER BY outbox_id"
+    );
+    assert.equal(removedEvent.rows.length, 5);
+    assert.equal(Number(removedEvent.rows[4].aggregate_sequence), 5);
+    assert.equal(removedEvent.rows[4].payload.change, "gateway_removed");
   } finally {
     await pool?.end();
     await adminPool.query("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
