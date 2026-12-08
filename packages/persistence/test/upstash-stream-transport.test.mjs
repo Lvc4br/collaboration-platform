@@ -111,6 +111,9 @@ test("Upstash uses independent XREAD cursors so every gateway receives every eve
     token: "secret",
     fetchImpl: async (_url, init) => {
       const command = JSON.parse(init.body);
+      if (command[0] === "XRANGE") {
+        return response([["1733500000000-5", []]]);
+      }
       if (command[0] === "XREAD") readers.push(command.at(-1));
       return response([["collaboration:events", [[
         "1733500000000-6",
