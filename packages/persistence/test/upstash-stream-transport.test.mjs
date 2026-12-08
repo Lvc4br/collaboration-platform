@@ -133,6 +133,60 @@ test("Upstash uses independent XREAD cursors so every gateway receives every eve
   await transport.close();
 });
 
+test("Upstash detects trimmed cursors and resumes only after authoritative reconciliation", async () => {
+  const commands = [];
+  const received = [];
+  let reconciled = false;
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    fetchImpl: async (_url, init) => {
+      const command = JSON.parse(init.body);
+      commands.push(command);
+      if (command[0] === "XRANGE") {
+        return response([["1733500000000-8", []]]);
+      }
+      if (command[0] === "XREAD") return response(null);
+      return response("1733500000000-9");
+    }
+  });
+  const unsubscribe = await transport.subscribe({
+    consumerId: "gateway-gap",
+    cursor: "1733500000000-4",
+    onEvent: (item) => received.push(item),
+    onGap: async ({ cursor, oldestId, captureCursor }) => {
+      assert.equal(cursor, "1733500000000-4");
+      assert.equal(oldestId, "1733500000000-8");
+      const freshCursor = await captureCursor();
+      reconciled = true; // represents authoritative PostgreSQL reconciliation
+      return freshCursor;
+    }
+  });
+  assert.equal(reconciled, true);
+  assert.deepEqual(commands.map((item) => item[0]), ["XRANGE", "XREVRANGE", "XREAD"]);
+  assert.equal(commands[2].at(-1), "1733500000000-9");
+  assert.deepEqual(received, []);
+  await unsubscribe();
+  await transport.close();
+});
+
+test("Upstash refuses to advance a trimmed cursor without a reconciliation handler", async () => {
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    fetchImpl: async (_url, init) => {
+      const command = JSON.parse(init.body);
+      return command[0] === "XRANGE"
+        ? response([["1733500000000-8", []]])
+        : response(null);
+    }
+  });
+  await assert.rejects(transport.subscribe({
+    consumerId: "gateway-gap", cursor: "1733500000000-4", onEvent() {}
+  }), /onGap reconciliation is required/);
+  await transport.close();
+});
+
 test("Upstash subscribe requires a cursor captured before reconciliation", async () => {
   const transport = createUpstashStreamsTransport({
     url: "https://example.upstash.io",
