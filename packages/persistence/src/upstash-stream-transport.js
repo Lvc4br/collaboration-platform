@@ -179,7 +179,10 @@ export function createUpstashStreamsTransport({
           const oldestId = parseOldestStreamId(await command([
             "XRANGE", streamKey, "-", "+", "COUNT", 1
           ]));
-          if (oldestId && compareStreamIds(subscriber.cursor, oldestId) < 0) {
+          // 0-0 is the intentional "empty at capture" sentinel. New entries
+          // after that capture are expected, not evidence of trimming.
+          if (oldestId && subscriber.cursor !== "0-0" &&
+              compareStreamIds(subscriber.cursor, oldestId) < 0) {
             if (!onGap) {
               throw new Error("Upstash stream cursor was trimmed; onGap reconciliation is required.");
             }
