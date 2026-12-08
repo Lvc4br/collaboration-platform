@@ -133,6 +133,28 @@ test("Upstash uses independent XREAD cursors so every gateway receives every eve
   await transport.close();
 });
 
+test("Upstash treats an empty-stream capture as a valid cursor for newly published events", async () => {
+  const commands = [];
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    fetchImpl: async (_url, init) => {
+      const command = JSON.parse(init.body);
+      commands.push(command);
+      if (command[0] === "XRANGE") return response([["1733500000000-1", []]]);
+      if (command[0] === "XREAD") return response(null);
+      throw new Error("Unexpected Redis command.");
+    }
+  });
+  const unsubscribe = await transport.subscribe({
+    consumerId: "gateway-empty", cursor: "0-0", onEvent() {},
+    onGap: async () => { throw new Error("A fresh empty-stream cursor is not a gap."); }
+  });
+  assert.deepEqual(commands.map((item) => item[0]), ["XRANGE", "XREAD"]);
+  await unsubscribe();
+  await transport.close();
+});
+
 test("Upstash detects trimmed cursors and resumes only after authoritative reconciliation", async () => {
   const commands = [];
   const received = [];
