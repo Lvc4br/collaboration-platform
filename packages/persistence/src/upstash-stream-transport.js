@@ -40,6 +40,22 @@ function parseFields(fields) {
   throw new TypeError("Upstash stream entry fields are malformed.");
 }
 
+function compareStreamIds(left, right) {
+  const [leftMs, leftSeq] = left.split("-").map(BigInt);
+  const [rightMs, rightSeq] = right.split("-").map(BigInt);
+  return leftMs === rightMs ? (leftSeq < rightSeq ? -1 : leftSeq > rightSeq ? 1 : 0)
+    : leftMs < rightMs ? -1 : 1;
+}
+
+function parseOldestStreamId(result) {
+  if (result == null || (Array.isArray(result) && result.length === 0)) return null;
+  if (!Array.isArray(result[0]) || typeof result[0][0] !== "string" ||
+      !STREAM_ID.test(result[0][0])) {
+    throw new TypeError("Upstash XRANGE returned an invalid stream ID.");
+  }
+  return result[0][0];
+}
+
 function parseStreamEntries(result, streamKey) {
   if (result == null) return [];
   if (!Array.isArray(result)) throw new TypeError("Upstash XREAD returned an unexpected response.");
@@ -136,7 +152,7 @@ export function createUpstashStreamsTransport({
 
     captureCursor,
 
-    async subscribe({ consumerId, onEvent, cursor, onError } = {}) {
+    async subscribe({ consumerId, onEvent, cursor, onError, onGap } = {}) {
       if (closed) throw new Error("Event transport is closed.");
       if (typeof consumerId !== "string" || !SAFE_ID.test(consumerId)) {
         throw new TypeError("consumerId must be a safe identifier.");
@@ -157,6 +173,26 @@ export function createUpstashStreamsTransport({
         if (subscriber.stopped || subscriber.polling || closed) return;
         subscriber.polling = true;
         try {
+          // XREAD alone cannot reveal that MAXLEN trimming removed entries
+          // between this cursor and the current stream head. Check the oldest
+          // retained ID before reading so a gateway never silently skips a gap.
+          const oldestId = parseOldestStreamId(await command([
+            "XRANGE", streamKey, "-", "+", "COUNT", 1
+          ]));
+          if (oldestId && compareStreamIds(subscriber.cursor, oldestId) < 0) {
+            if (!onGap) {
+              throw new Error("Upstash stream cursor was trimmed; onGap reconciliation is required.");
+            }
+            const recoveredCursor = await onGap({
+              cursor: subscriber.cursor,
+              oldestId,
+              captureCursor
+            });
+            if (typeof recoveredCursor !== "string" || !STREAM_ID.test(recoveredCursor)) {
+              throw new TypeError("onGap must return a valid cursor after authoritative reconciliation.");
+            }
+            subscriber.cursor = recoveredCursor;
+          }
           const result = await command([
             "XREAD", "COUNT", batchSize, "STREAMS", streamKey, subscriber.cursor
           ]);
