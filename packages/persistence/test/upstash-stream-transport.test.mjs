@@ -146,8 +146,11 @@ test("Upstash detects trimmed cursors and resumes only after authoritative recon
       if (command[0] === "XRANGE") {
         return response([["1733500000000-8", []]]);
       }
+      if (command[0] === "XREVRANGE") {
+        return response([["1733500000000-9", []]]);
+      }
       if (command[0] === "XREAD") return response(null);
-      return response("1733500000000-9");
+      throw new Error("Unexpected Redis command.");
     }
   });
   const unsubscribe = await transport.subscribe({
