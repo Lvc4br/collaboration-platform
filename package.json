@@ -21,5 +21,8 @@
     "selfhost:backup": "node scripts/selfhost-backup.mjs",
     "selfhost:restore": "node scripts/selfhost-restore.mjs",
     "selfhost:backup-prune": "node scripts/selfhost-backup-prune.mjs"
+  },
+  "dependencies": {
+    "@vercel/schedules": "0.0.4"
   }
 }
