@@ -1894,16 +1894,17 @@ test("realtime gateway uses the durable event transport as its sole cross-gatewa
     },
     async close() { transportClosed = true; }
   };
+  const gatewayId = randomUUID();
   const presenceRepository = new InMemoryPresenceRepository();
   const originalExpire = presenceRepository.expireLeases.bind(presenceRepository);
   presenceRepository.expireLeases = async (...args) => {
     lifecycle.push("reconcile");
     return originalExpire(...args);
   };
-  const app = await setup({ eventTransport, presenceRepository });
+  const app = await setup({ eventTransport, presenceRepository, gatewayId });
   try {
     assert.deepEqual(lifecycle.slice(0, 3), ["capture", "reconcile", "subscribe"]);
-    assert.equal(subscription.consumerId, app.realtime.gatewayId);
+    assert.equal(subscription.consumerId, gatewayId);
     assert.equal(subscription.cursor, "1733500000000-9");
     await subscription.onEvent({
       eventId: "event-unknown",
