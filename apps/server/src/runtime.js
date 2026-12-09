@@ -66,10 +66,10 @@ function readRuntimeConfig(env) {
   }
   const outboxDispatchSecret = env.COLLABORATION_OUTBOX_DISPATCH_SECRET;
   const upstashPollIntervalMs = eventTransportMode === "upstash"
-    ? readInteger(env, "UPSTASH_REDIS_POLL_INTERVAL_MS", 15_000, {
+    ? readInteger(env, "UPSTASH_REDIS_POLL_INTERVAL_MS", 60_000, {
       min: 1_000, max: 60_000, description: "UPSTASH_REDIS_POLL_INTERVAL_MS"
     })
-    : 15_000;
+    : 60_000;
   const upstashGapCheckIntervalMs = eventTransportMode === "upstash"
     ? readInteger(env, "UPSTASH_REDIS_GAP_CHECK_INTERVAL_MS", 60_000, {
       min: 1_000, max: 600_000, description: "UPSTASH_REDIS_GAP_CHECK_INTERVAL_MS"
@@ -169,6 +169,7 @@ export async function createRuntimeServer({
           url: env.UPSTASH_REDIS_REST_URL,
           token: env.UPSTASH_REDIS_REST_TOKEN,
           streamKey: env.UPSTASH_REDIS_STREAM_KEY ?? "collaboration:events",
+          pubSubEnabled: true,
           pollIntervalMs: config.upstashPollIntervalMs,
           gapCheckIntervalMs: config.upstashGapCheckIntervalMs
         });
