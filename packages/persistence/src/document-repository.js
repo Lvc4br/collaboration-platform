@@ -216,7 +216,6 @@ export class PostgresDocumentRepository {
             JSON.stringify({ sessionId, documentId, updateId, sequence })
           ]
         );
-  
       }
       await client.query(
         "SELECT pg_notify('collaboration_document_events', $1)",
@@ -311,7 +310,6 @@ export class PostgresDocumentRepository {
           [eventId, aggregateId, throughSequence + 1,
             JSON.stringify({ sessionId, documentId, sequence: throughSequence })]
         );
-  
       }
       await client.query(
         "SELECT pg_notify('collaboration_document_events', $1)",
@@ -371,7 +369,6 @@ export class PostgresDocumentRepository {
           [eventId, aggregateId, expectedSequence + 1,
             JSON.stringify({ sessionId, documentId, sequence: expectedSequence })]
         );
-  
       }
       await client.query(
         "SELECT pg_notify('collaboration_document_events', $1)",
@@ -380,7 +377,6 @@ export class PostgresDocumentRepository {
       return { stored: true, duplicate: false, sequence: expectedSequence };
     });
   }
-
 
   async deleteDocument({ sessionId, documentId }) {
     validateDocumentKey(sessionId, documentId);
