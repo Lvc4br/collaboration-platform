@@ -142,10 +142,91 @@ export interface PresenceRepository {
 
 export class InMemoryPresenceRepository implements PresenceRepository {}
 export class PostgresPresenceRepository implements PresenceRepository {
-  constructor(pool: { connect(): Promise<unknown>; query(text: string, values?: unknown[]): Promise<unknown> });
+  constructor(pool: { connect(): Promise<unknown>; query(text: string, values?: unknown[]): Promise<unknown> }, options?: { outboxEnabled?: boolean });
 }
 
 export function runMigrations(
   pool: { connect(): Promise<unknown> },
   options?: { directory?: string }
 ): Promise<string[]>;
+
+export interface CollaborationEvent<TPayload extends Record<string, unknown> = Record<string, unknown>> {
+  eventId: string;
+  type: string;
+  aggregateId: string;
+  sequence: number;
+  payload: TPayload;
+}
+
+export interface EventTransport {
+  publish(event: CollaborationEvent): Promise<{
+    accepted: true;
+    deliveredTo: number;
+    eventId: string;
+    streamId?: string;
+  }>;
+  captureCursor?(): Promise<string>;
+  subscribe(input: {
+    consumerId: string;
+    onEvent: (event: CollaborationEvent) => void | Promise<void>;
+    cursor?: string;
+    onError?: (error: Error) => void | Promise<void>;
+    onReady?: () => void | Promise<void>;
+    onGap?: (input: {
+      cursor: string;
+      oldestId: string;
+      captureCursor: () => Promise<string>;
+    }) => Promise<string>;
+  }): Promise<() => Promise<void>>;
+  close(): Promise<void>;
+}
+
+export function createInMemoryEventTransport(): EventTransport;
+
+export interface OutboxEvent extends CollaborationEvent {
+  outboxId: number;
+  attempts: number;
+}
+
+export class PostgresOutboxRepository {
+  constructor(pool: { query(text: string, values?: unknown[]): Promise<unknown> });
+  claim(input: { workerId: string; limit?: number; leaseMs?: number }): Promise<OutboxEvent[]>;
+  acknowledge(input: { workerId: string; eventId: string }): Promise<boolean>;
+  retry(input: {
+    workerId: string;
+    eventId: string;
+    delayMs: number;
+    error: unknown;
+    maxAttempts?: number;
+  }): Promise<{ scheduled: boolean; deadLettered: boolean } | false>;
+}
+
+export function dispatchOutboxBatch(input: {
+  repository: PostgresOutboxRepository;
+  transport: EventTransport;
+  workerId: string;
+  limit?: number;
+  leaseMs?: number;
+  maxAttempts?: number;
+  baseRetryMs?: number;
+  maxRetryMs?: number;
+}): Promise<{
+  claimed: number;
+  published: number;
+  retried: number;
+  deadLettered: number;
+  leaseLost: number;
+}>;
+
+export function createUpstashStreamsTransport(input: {
+  url: string;
+  token: string;
+  streamKey?: string;
+  maxLength?: number;
+  batchSize?: number;
+  pollIntervalMs?: number;
+  gapCheckIntervalMs?: number;
+  pubSubEnabled?: boolean;
+  wakeupChannel?: string;
+  fetchImpl?: typeof fetch;
+}): EventTransport & { captureCursor(): Promise<string> };

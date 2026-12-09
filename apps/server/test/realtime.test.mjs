@@ -15,6 +15,8 @@ async function setup({
   repository = new InMemorySessionRepository(),
   documentRepository = new InMemoryDocumentRepository(),
   presenceRepository,
+  eventTransport,
+  dispatchOutbox,
   gatewayId,
   presenceLeaseMs,
   eventRateLimits = {},
@@ -22,6 +24,7 @@ async function setup({
   maxTotalConnections,
   allowedOrigins,
   maxPendingUpgrades,
+  terminalEnabled,
   invitationLifetimeMs,
   accessTokenLifetimeMs,
   refreshIdleLifetimeMs,
@@ -42,13 +45,16 @@ async function setup({
     repository,
     documentRepository,
     presenceRepository: activePresenceRepository,
+    ...(eventTransport === undefined ? {} : { eventTransport }),
+    ...(dispatchOutbox === undefined ? {} : { dispatchOutbox }),
     ...(gatewayId === undefined ? {} : { gatewayId }),
     ...(presenceLeaseMs === undefined ? {} : { presenceLeaseMs }),
     eventRateLimits,
     ...(maxConnectionsPerSession === undefined ? {} : { maxConnectionsPerSession }),
     ...(maxTotalConnections === undefined ? {} : { maxTotalConnections }),
     ...(allowedOrigins === undefined ? {} : { allowedOrigins }),
-    ...(maxPendingUpgrades === undefined ? {} : { maxPendingUpgrades })
+    ...(maxPendingUpgrades === undefined ? {} : { maxPendingUpgrades }),
+    ...(terminalEnabled === undefined ? {} : { terminalEnabled })
   });
   await realtime.ready;
   server.listen(0, "127.0.0.1");
@@ -1060,6 +1066,44 @@ test("active websocket connections use the latest owner-assigned participant rol
   }
 });
 
+test("deployment can disable shared-terminal messages without affecting realtime sessions", { timeout: 20000 }, async () => {
+  const env = await setup({ terminalEnabled: false });
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const ownerMessages = createMessageQueue(owner);
+    await once(owner, "open");
+    await ownerMessages.next("session.snapshot");
+
+    const join = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Disabled terminal editor", inviteToken: host.inviteToken })
+    });
+    assert.equal(join.status, 201);
+    const guest = await join.json();
+    const editor = connect(env.wsUrl, guest.accessToken);
+    const editorMessages = createMessageQueue(editor);
+    await once(editor, "open");
+    await editorMessages.next("session.snapshot");
+    await ownerMessages.next("session.join");
+
+    sendEnvelope(editor, "terminal.request", {
+      requestId: randomUUID(), requestedActions: ["input"], requestedTtlMs: 60_000
+    }, host.sessionId);
+    const rejected = await editorMessages.next("protocol.error");
+    assert.equal(rejected.payload.code, "TERMINAL_DISABLED");
+    await expectNoMessage(owner);
+
+    const health = await fetch(`${env.baseUrl}/health`);
+    assert.equal(health.status, 200);
+    owner.close();
+    editor.close();
+  } finally {
+    await env.close();
+  }
+});
+
 test("shared-terminal messages are routed to the owner or authorized editor by role", { timeout: 20000 }, async () => {
   const env = await setup();
   try {
@@ -1832,5 +1876,108 @@ test("participant role changes are broadcast to sockets on every realtime gatewa
     owner?.terminate();
     await gatewayB.close();
     await gatewayA.close();
+  }
+});
+
+test("realtime gateway uses the durable event transport as its sole cross-gateway event source", async () => {
+  const lifecycle = [];
+  let subscription;
+  let transportClosed = false;
+  const eventTransport = {
+    async captureCursor() {
+      lifecycle.push("capture");
+      return "1733500000000-9";
+    },
+    async subscribe(input) {
+      lifecycle.push("subscribe");
+      subscription = input;
+      await input.onReady?.();
+      return async () => { lifecycle.push("unsubscribe"); };
+    },
+    async close() { transportClosed = true; }
+  };
+  const gatewayId = randomUUID();
+  const presenceRepository = new InMemoryPresenceRepository();
+  const originalExpire = presenceRepository.expireLeases.bind(presenceRepository);
+  presenceRepository.expireLeases = async (...args) => {
+    lifecycle.push("reconcile");
+    return originalExpire(...args);
+  };
+  const app = await setup({ eventTransport, presenceRepository, gatewayId });
+  try {
+    assert.deepEqual(lifecycle.slice(0, 3), ["capture", "reconcile", "subscribe"]);
+    assert.equal(subscription.consumerId, gatewayId);
+    assert.equal(subscription.cursor, "1733500000000-9");
+    await subscription.onEvent({
+      eventId: "event-unknown",
+      type: "unrecognized.event",
+      aggregateId: "aggregate-a",
+      sequence: 1,
+      payload: {}
+    });
+  } finally {
+    await app.close();
+  }
+  assert.equal(transportClosed, true);
+  assert.ok(lifecycle.includes("unsubscribe"));
+});
+
+test("outbox dispatch endpoint requires a bearer secret and returns dispatch results", async () => {
+  const secret = "dispatch-secret-".repeat(3);
+  let dispatchCalls = 0;
+  const server = createCollaborationServer({
+    outboxDispatchSecret: secret,
+    onOutboxDispatch: async () => {
+      dispatchCalls += 1;
+      return { claimed: 2, published: 2, retried: 0, deadLettered: 0, leaseLost: 0 };
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  const url = `http://127.0.0.1:${address.port}/internal/outbox/dispatch`;
+  try {
+    const denied = await fetch(url);
+    assert.equal(denied.status, 401);
+    assert.equal(dispatchCalls, 0);
+
+    const allowed = await fetch(url, {
+      headers: { authorization: `Bearer ${secret}` }
+    });
+    assert.equal(allowed.status, 200);
+    assert.deepEqual(await allowed.json(), {
+      status: "ok", claimed: 2, published: 2, retried: 0, deadLettered: 0, leaseLost: 0
+    });
+    assert.equal(dispatchCalls, 1);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("realtime gateway opportunistically dispatches outbox after presence joins", async () => {
+  let calls = 0;
+  const waiters = [];
+  const waitForDispatch = () => new Promise((resolve) => waiters.push(resolve));
+  const dispatchOutbox = async () => {
+    calls += 1;
+    waiters.shift()?.();
+    return { claimed: 0, published: 0, retried: 0, deadLettered: 0, leaseLost: 0 };
+  };
+  const initialDispatch = waitForDispatch();
+  const env = await setup({ dispatchOutbox });
+  try {
+    await initialDispatch;
+    calls = 0;
+    const nextDispatch = waitForDispatch();
+    const host = await createSession(env.baseUrl);
+    const socket = connect(env.wsUrl, host.accessToken);
+    const snapshot = nextMessage(socket, "outbox dispatch host snapshot");
+    await once(socket, "open");
+    await snapshot;
+    await nextDispatch;
+    assert.ok(calls >= 1);
+    socket.close();
+  } finally {
+    await env.close();
   }
 });

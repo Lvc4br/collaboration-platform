@@ -87,7 +87,7 @@ npm run package:vsix --workspace collaboration-platform-vscode
 
 The resulting VSIX is a local build artifact. CI artifacts are temporary validation outputs, not Marketplace releases.
 
-For a small team pilot using PostgreSQL and HTTPS, follow the [TCC pilot deployment and two-computer acceptance guide](docs/deployment/tcc-pilot.md).
+For a small team pilot using PostgreSQL and HTTPS, follow the [TCC pilot deployment and two-computer acceptance guide](docs/deployment/tcc-pilot.md). A Vercel Functions deployment is under evaluation; see the [Vercel Functions pilot architecture gate](docs/deployment/vercel-functions-pilot.md). It is not yet deployable and does not replace the validated self-host baseline.
 
 ## Development workflow
 

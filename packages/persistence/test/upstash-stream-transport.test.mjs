@@ -1,0 +1,429 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createUpstashStreamsTransport } from "../src/upstash-stream-transport.js";
+
+const event = {
+  eventId: "document.updated:stable-event",
+  type: "document.updated",
+  aggregateId: "document:aggregate",
+  sequence: 7,
+  payload: { sessionId: "session-a", documentId: "src/main.js", sequence: 7 }
+};
+
+function response(result, { ok = true, statusText = "OK" } = {}) {
+  return {
+    ok,
+    statusText,
+    async json() { return { result }; }
+  };
+}
+
+test("Upstash transport publishes validated events using XADD with bounded approximate trimming", async () => {
+  const requests = [];
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io/",
+    token: "secret",
+    streamKey: "collaboration:events",
+    maxLength: 5_000,
+    fetchImpl: async (url, init) => {
+      requests.push({ url, init, command: JSON.parse(init.body) });
+      return response("1733500000000-0");
+    }
+  });
+
+  const published = await transport.publish(event);
+  assert.deepEqual(published, {
+    accepted: true, deliveredTo: 0, eventId: event.eventId, streamId: "1733500000000-0"
+  });
+  assert.equal(requests[0].url, "https://example.upstash.io");
+  assert.equal(requests[0].init.headers.authorization, "Bearer secret");
+  assert.deepEqual(requests[0].command, [
+    "XADD", "collaboration:events", "MAXLEN", "~", 5_000, "*",
+    "eventId", event.eventId,
+    "type", event.type,
+    "aggregateId", event.aggregateId,
+    "sequence", "7",
+    "payload", JSON.stringify(event.payload)
+  ]);
+  await transport.close();
+});
+
+test("Upstash transport captures the current stream tail before state reconciliation", async () => {
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    fetchImpl: async (_url, init) => {
+      assert.deepEqual(JSON.parse(init.body), ["XREVRANGE", "collaboration:events", "+", "-", "COUNT", 1]);
+      return response([["1733500000000-4", ["eventId", "old"]]]);
+    }
+  });
+  assert.equal(await transport.captureCursor(), "1733500000000-4");
+  await transport.close();
+});
+
+test("Upstash subscribers independently XREAD after their cursor and advance only after handling", async () => {
+  const commands = [];
+  const delivered = [];
+  let readyCalls = 0;
+  let reads = 0;
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    pollIntervalMs: 100,
+    fetchImpl: async (_url, init) => {
+      const command = JSON.parse(init.body);
+      commands.push(command);
+      if (command[0] === "XREAD" && reads++ === 0) {
+        return response([["collaboration:events", [[
+          "1733500000000-5",
+          ["eventId", event.eventId, "type", event.type, "aggregateId", event.aggregateId,
+            "sequence", "7", "payload", JSON.stringify(event.payload)]
+        ]]]]);
+      }
+      return response(null);
+    }
+  });
+
+  const unsubscribe = await transport.subscribe({
+    consumerId: "gateway-a",
+    cursor: "1733500000000-4",
+    onEvent: async (received) => delivered.push(received),
+    onReady: async () => { readyCalls += 1; }
+  });
+  assert.deepEqual(delivered, [event]);
+  assert.equal(readyCalls, 1);
+  await new Promise((resolve) => setTimeout(resolve, 130));
+  const readsIssued = commands.filter((command) => command[0] === "XREAD");
+  assert.equal(readsIssued.length, 2);
+  assert.equal(commands.filter((command) => command[0] === "XRANGE").length, 1);
+  assert.equal(readyCalls, 2);
+  assert.deepEqual(readsIssued[0], [
+    "XREAD", "COUNT", 100, "STREAMS", "collaboration:events", "1733500000000-4"
+  ]);
+  assert.equal(readsIssued[1].at(-1), "1733500000000-5");
+
+  await unsubscribe();
+  const countAtUnsubscribe = commands.length;
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.equal(commands.length, countAtUnsubscribe);
+  await transport.close();
+});
+
+test("Upstash uses independent XREAD cursors so every gateway receives every event", async () => {
+  const readers = [];
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    fetchImpl: async (_url, init) => {
+      const command = JSON.parse(init.body);
+      if (command[0] === "XRANGE") {
+        return response([["1733500000000-5", []]]);
+      }
+      if (command[0] === "XREAD") readers.push(command.at(-1));
+      return response([["collaboration:events", [[
+        "1733500000000-6",
+        ["eventId", event.eventId, "type", event.type, "aggregateId", event.aggregateId,
+          "sequence", "7", "payload", JSON.stringify(event.payload)]
+      ]]]]);
+    }
+  });
+  const receivedA = [];
+  const receivedB = [];
+  const [unsubscribeA, unsubscribeB] = await Promise.all([
+    transport.subscribe({ consumerId: "gateway-a", cursor: "1733500000000-5", onEvent: (item) => receivedA.push(item) }),
+    transport.subscribe({ consumerId: "gateway-b", cursor: "1733500000000-5", onEvent: (item) => receivedB.push(item) })
+  ]);
+  assert.deepEqual(readers, ["1733500000000-5", "1733500000000-5"]);
+  assert.deepEqual(receivedA, [event]);
+  assert.deepEqual(receivedB, [event]);
+  await unsubscribeA();
+  await unsubscribeB();
+  await transport.close();
+});
+
+test("Upstash treats an empty-stream capture as a valid cursor for newly published events", async () => {
+  const commands = [];
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    fetchImpl: async (_url, init) => {
+      const command = JSON.parse(init.body);
+      commands.push(command);
+      if (command[0] === "XRANGE") return response([["1733500000000-1", []]]);
+      if (command[0] === "XREAD") return response(null);
+      throw new Error("Unexpected Redis command.");
+    }
+  });
+  const unsubscribe = await transport.subscribe({
+    consumerId: "gateway-empty", cursor: "0-0", onEvent() {},
+    onGap: async () => { throw new Error("A fresh empty-stream cursor is not a gap."); }
+  });
+  assert.deepEqual(commands.map((item) => item[0]), ["XRANGE", "XREAD"]);
+  await unsubscribe();
+  await transport.close();
+});
+
+test("Upstash detects trimmed cursors and resumes only after authoritative reconciliation", async () => {
+  const commands = [];
+  const received = [];
+  let reconciled = false;
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    fetchImpl: async (_url, init) => {
+      const command = JSON.parse(init.body);
+      commands.push(command);
+      if (command[0] === "XRANGE") {
+        return response([["1733500000000-8", []]]);
+      }
+      if (command[0] === "XREVRANGE") {
+        return response([["1733500000000-9", []]]);
+      }
+      if (command[0] === "XREAD") return response(null);
+      throw new Error("Unexpected Redis command.");
+    }
+  });
+  const unsubscribe = await transport.subscribe({
+    consumerId: "gateway-gap",
+    cursor: "1733500000000-4",
+    onEvent: (item) => received.push(item),
+    onGap: async ({ cursor, oldestId, captureCursor }) => {
+      assert.equal(cursor, "1733500000000-4");
+      assert.equal(oldestId, "1733500000000-8");
+      const freshCursor = await captureCursor();
+      reconciled = true; // represents authoritative PostgreSQL reconciliation
+      return freshCursor;
+    }
+  });
+  assert.equal(reconciled, true);
+  assert.deepEqual(commands.map((item) => item[0]), ["XRANGE", "XREVRANGE", "XREAD"]);
+  assert.equal(commands[2].at(-1), "1733500000000-9");
+  assert.deepEqual(received, []);
+  await unsubscribe();
+  await transport.close();
+});
+
+test("Upstash refuses to advance a trimmed cursor without a reconciliation handler", async () => {
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    fetchImpl: async (_url, init) => {
+      const command = JSON.parse(init.body);
+      return command[0] === "XRANGE"
+        ? response([["1733500000000-8", []]])
+        : response(null);
+    }
+  });
+  await assert.rejects(transport.subscribe({
+    consumerId: "gateway-gap", cursor: "1733500000000-4", onEvent() {}
+  }), /onGap reconciliation is required/);
+  await transport.close();
+});
+
+test("Upstash subscribe requires a cursor captured before reconciliation", async () => {
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    fetchImpl: async () => response(null)
+  });
+  await assert.rejects(transport.subscribe({
+    consumerId: "gateway-a", onEvent() {}
+  }), /cursor from captureCursor/);
+  await transport.close();
+});
+
+test("Upstash transport validates configuration, events, and API failures", async () => {
+  assert.throws(() => createUpstashStreamsTransport({
+    url: "ftp://example.upstash.io", token: "secret"
+  }), /HTTP or HTTPS/);
+  assert.throws(() => createUpstashStreamsTransport({
+    url: "https://example.upstash.io", token: ""
+  }), /token is required/);
+  assert.throws(() => createUpstashStreamsTransport({
+    url: "https://example.upstash.io", token: "secret", gapCheckIntervalMs: 500
+  }), /gapCheckIntervalMs must be between 1000 and 600000/);
+
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    fetchImpl: async () => response(null, { ok: false, statusText: "Unauthorized" })
+  });
+  await assert.rejects(transport.publish(event), /Unauthorized/);
+  await assert.rejects(transport.publish({ ...event, sequence: 0 }), /positive safe integer/);
+  await transport.close();
+});
+
+test("Upstash publishes stream entries and wakes subscribers through REST Pub/Sub", async () => {
+  const commands = [];
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    pubSubEnabled: true,
+    fetchImpl: async (_url, init) => {
+      const command = JSON.parse(init.body);
+      commands.push(command);
+      if (command[0] === "XADD") return response("1733500000000-7");
+      if (command[0] === "PUBLISH") return response(1);
+      throw new Error("Unexpected Redis command.");
+    }
+  });
+  await transport.publish(event);
+  assert.equal(commands[0][0], "XADD");
+  assert.deepEqual(commands[1], [
+    "PUBLISH", "collaboration:events:wakeup", "1733500000000-7"
+  ]);
+  await transport.close();
+});
+
+test("Upstash Pub/Sub wakeups drain the durable stream without waiting for the fallback poll", async () => {
+  const commands = [];
+  const delivered = [];
+  const encoder = new TextEncoder();
+  const queued = [{ done: false, value: encoder.encode("data: subscribe,collaboration:events:wakeup,1\n\n") }];
+  const waiters = [];
+  const reader = {
+    read() {
+      if (queued.length) return Promise.resolve(queued.shift());
+      return new Promise((resolve) => waiters.push(resolve));
+    },
+    async cancel() {
+      waiters.shift()?.({ done: true });
+    }
+  };
+  const sendWakeup = () => {
+    const chunk = {
+      done: false,
+      value: encoder.encode("data: message,collaboration:events:wakeup,1733500000000-6\n\n")
+    };
+    if (waiters.length) waiters.shift()(chunk);
+    else queued.push(chunk);
+  };
+  let readCount = 0;
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    pubSubEnabled: true,
+    pollIntervalMs: 60_000,
+    fetchImpl: async (url, init) => {
+      if (url.endsWith("/subscribe/collaboration%3Aevents%3Awakeup")) {
+        return { ok: true, statusText: "OK", body: { getReader: () => reader } };
+      }
+      const command = JSON.parse(init.body);
+      commands.push(command);
+      if (command[0] === "XRANGE") return response([["1733500000000-5", []]]);
+      if (command[0] === "XREAD" && readCount++ === 0) return response(null);
+      if (command[0] === "XREAD") {
+        return response([["collaboration:events", [[
+          "1733500000000-6",
+          ["eventId", event.eventId, "type", event.type, "aggregateId", event.aggregateId,
+            "sequence", "7", "payload", JSON.stringify(event.payload)]
+        ]]]]);
+      }
+      throw new Error("Unexpected Redis command.");
+    }
+  });
+  let resolveReceived;
+  const received = new Promise((resolve) => { resolveReceived = resolve; });
+  const unsubscribe = await transport.subscribe({
+    consumerId: "gateway-pubsub",
+    cursor: "1733500000000-5",
+    onEvent: (item) => { delivered.push(item); resolveReceived(item); }
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  sendWakeup();
+  let timeout;
+  const timedReceived = Promise.race([
+    received,
+    new Promise((_, reject) => {
+      timeout = setTimeout(() => reject(new Error("Pub/Sub wakeup was not delivered.")), 1_000);
+    })
+  ]);
+  assert.deepEqual(await timedReceived, event);
+  clearTimeout(timeout);
+  assert.deepEqual(delivered, [event]);
+  assert.equal(commands.filter((command) => command[0] === "XREAD").length, 2);
+  await unsubscribe();
+  await transport.close();
+});
+
+
+test("Upstash reconnects a dropped Pub/Sub SSE stream and replays missed events from its independent cursor", async () => {
+  const commands = [];
+  const delivered = [];
+  const encoder = new TextEncoder();
+  let subscriptionCount = 0;
+  let xreadCount = 0;
+  const secondReaderWaiters = [];
+  const readers = [
+    {
+      async read() { return { done: true }; },
+      async cancel() {}
+    },
+    {
+      read() {
+        return new Promise((resolve) => secondReaderWaiters.push(resolve));
+      },
+      async cancel() {
+        secondReaderWaiters.shift()?.({ done: true });
+      }
+    }
+  ];
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    pubSubEnabled: true,
+    pollIntervalMs: 60_000,
+    fetchImpl: async (url, init) => {
+      if (url.endsWith("/subscribe/collaboration%3Aevents%3Awakeup")) {
+        const index = subscriptionCount++;
+        return {
+          ok: true,
+          statusText: "OK",
+          body: { getReader: () => readers[index] }
+        };
+      }
+      const command = JSON.parse(init.body);
+      commands.push(command);
+      if (command[0] === "XRANGE") return response([["1733500000000-5", []]]);
+      if (command[0] === "XREAD" && xreadCount++ === 0) return response(null);
+      if (command[0] === "XREAD") {
+        return response([["collaboration:events", [[
+          "1733500000000-6",
+          ["eventId", event.eventId, "type", event.type, "aggregateId", event.aggregateId,
+            "sequence", "7", "payload", JSON.stringify(event.payload)]
+        ]]]]);
+      }
+      throw new Error("Unexpected Redis command.");
+    }
+  });
+
+  let resolveReceived;
+  const received = new Promise((resolve) => { resolveReceived = resolve; });
+  const unsubscribe = await transport.subscribe({
+    consumerId: "gateway-reconnect",
+    cursor: "1733500000000-5",
+    onEvent: (item) => { delivered.push(item); resolveReceived(item); }
+  });
+
+  let timeout;
+  const timedReceived = Promise.race([
+    received,
+    new Promise((_, reject) => {
+      timeout = setTimeout(
+        () => reject(new Error("The reconnect did not replay the missed stream event.")),
+        3_000
+      );
+    })
+  ]);
+  assert.deepEqual(await timedReceived, event);
+  clearTimeout(timeout);
+  assert.equal(subscriptionCount, 2);
+  assert.deepEqual(delivered, [event]);
+  const reads = commands.filter((command) => command[0] === "XREAD");
+  assert.equal(reads.length, 2);
+  assert.equal(reads[0].at(-1), "1733500000000-5");
+  assert.equal(reads[1].at(-1), "1733500000000-5");
+
+  await unsubscribe();
+  await transport.close();
+});

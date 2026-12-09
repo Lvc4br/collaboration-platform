@@ -121,7 +121,10 @@ export function attachRealtime(server, {
   maxConnectionsPerSession = 32,
   maxTotalConnections = 500,
   allowedOrigins = [],
-  maxPendingUpgrades = 64
+  maxPendingUpgrades = 64,
+  terminalEnabled = true,
+  eventTransport,
+  dispatchOutbox
 }) {
   if (!Number.isSafeInteger(maxConnectionsPerSession) || maxConnectionsPerSession < 1 || maxConnectionsPerSession > 1000) {
     throw new RangeError('maxConnectionsPerSession must be an integer between 1 and 1000.');
@@ -189,9 +192,15 @@ export function attachRealtime(server, {
   const documents = new Map();
   const documentLoads = new Map();
   let isClosing = false;
+  let outboxDispatchQueue = Promise.resolve();
   let documentEventsHealthy = typeof documentRepository.subscribe !== "function";
   let presenceEventsHealthy = typeof presenceRepository.subscribe !== "function";
   let closePromise;
+
+  function requestOutboxDispatch() {
+    if (typeof dispatchOutbox !== "function") return;
+    outboxDispatchQueue = outboxDispatchQueue.then(() => dispatchOutbox()).catch(() => {});
+  }
 
   const documentKey = (sessionId, documentId) => JSON.stringify([sessionId, documentId]);
 
@@ -352,7 +361,7 @@ export function attachRealtime(server, {
     documentLoads.clear();
     knownPresenceBySession.clear();
     presenceSyncQueues.clear();
-    void presenceRepository.removeGateway({ gatewayId }).catch(() => {
+    void presenceRepository.removeGateway({ gatewayId }).then(requestOutboxDispatch).catch(() => {
       // Lease expiry is the fallback when storage is unavailable during recovery.
     });
   }
@@ -396,6 +405,7 @@ export function attachRealtime(server, {
               snapshot: shared.encodeState(),
               throughSequence: latestSequence
             });
+            requestOutboxDispatch();
           }
 
           const entry = {
@@ -659,6 +669,7 @@ export function attachRealtime(server, {
             entry.bytesSinceSnapshot = 0;
           }
         }
+        requestOutboxDispatch();
 
         broadcastDocument(entry, createEnvelope({
           type: "document.update",
@@ -733,6 +744,7 @@ export function attachRealtime(server, {
             snapshot,
             expectedSequence: entry.lastSequence
           });
+          requestOutboxDispatch();
           if (stored.stored) {
             entry.shared.applySnapshot(transferredUpdate);
             entry.updatesSinceSnapshot = 0;
@@ -798,6 +810,10 @@ export function attachRealtime(server, {
   }
   function handleTerminalMessage(socket, message, participant, session) {
     const { type, payload } = message;
+    if (!terminalEnabled) {
+      sendProtocolError(socket, socket.sessionId, "TERMINAL_DISABLED", "Shared terminal is disabled by this deployment.");
+      return;
+    }
     const owner = session.participants.find((item) => item.role === "owner");
     if (!owner) {
       sendProtocolError(socket, socket.sessionId, "TERMINAL_HOST_UNAVAILABLE", "The session owner is unavailable.");
@@ -935,8 +951,10 @@ export function attachRealtime(server, {
         throw error;
       }
       leaseCreated = true;
+      requestOutboxDispatch();
       if (socket.readyState !== WebSocket.OPEN) {
         await presenceRepository.leavePresence({ gatewayId, connectionId });
+        requestOutboxDispatch();
         return;
       }
       let room = rooms.get(identity.sessionId);
@@ -1102,7 +1120,7 @@ export function attachRealtime(server, {
       if (socket.presenceConnectionId) {
         void presenceRepository.leavePresence({
           gatewayId, connectionId: socket.presenceConnectionId
-        }).catch(() => {
+        }).then(requestOutboxDispatch).catch(() => {
           // Expiring leases recover presence if the database is unavailable during close.
         });
       }
@@ -1219,6 +1237,7 @@ export function attachRealtime(server, {
         if (!renewedConnections.has(socket.presenceConnectionId)) socket.terminate();
       }
       await presenceRepository.expireLeases();
+      requestOutboxDispatch();
       rateLimitPruneCounter += 1;
       if (rateLimitPruneCounter % 4 === 0) {
         await presenceRepository.pruneRateLimitBuckets({ limit: 500 }).catch((error) => {
@@ -1233,53 +1252,118 @@ export function attachRealtime(server, {
 
   let unsubscribeDocumentEvents;
   let unsubscribePresenceEvents;
-  const documentSubscription = typeof documentRepository.subscribe === "function"
-    ? documentRepository.subscribe(handleCommittedDocumentEvent, {
-      onDisconnect: () => {
-        documentEventsHealthy = false;
-        closeRealtimeClientsForEventLoss();
-      },
-      onReconnect: () => {
+  let unsubscribeTransportEvents;
+  const transportSubscription = eventTransport
+    ? (async () => {
+      if (typeof eventTransport.captureCursor !== "function" ||
+          typeof eventTransport.subscribe !== "function") {
+        throw new TypeError("A durable event transport with captureCursor and subscribe is required.");
+      }
+      const cursor = await eventTransport.captureCursor();
+      // Capture first, then reconcile durable leases, then subscribe from the
+      // captured cursor so events committed during reconciliation are replayed.
+      await presenceRepository.expireLeases();
+      requestOutboxDispatch();
+      unsubscribeTransportEvents = await eventTransport.subscribe({
+        consumerId: gatewayId,
+        cursor,
+        onEvent: async (event) => {
+          if (isClosing) return;
+          if (event.type === "document.updated" ||
+              event.type === "document.compacted" ||
+              event.type === "document.snapshot.stored") {
+            await handleCommittedDocumentEvent(event.payload);
+          } else if (event.type === "presence.changed") {
+            await handlePresenceEvent({ ...event.payload, type: event.type });
+          }
+        },
+        onError: () => {
+          documentEventsHealthy = false;
+          presenceEventsHealthy = false;
+          closeRealtimeClientsForEventLoss();
+        },
+        onReady: () => {
+          if (!isClosing) {
+            documentEventsHealthy = true;
+            presenceEventsHealthy = true;
+          }
+        },
+        onGap: async ({ captureCursor }) => {
+          documentEventsHealthy = false;
+          presenceEventsHealthy = false;
+          // Take the new cursor before any reconciliation writes. Events
+          // produced by lease cleanup must remain visible after recovery.
+          const recoveredCursor = await captureCursor();
+          closeRealtimeClientsForEventLoss();
+          await presenceRepository.expireLeases();
+          requestOutboxDispatch();
+          return recoveredCursor;
+        }
+      });
+      if (!isClosing) {
+        documentEventsHealthy = true;
+        presenceEventsHealthy = true;
+      }
+    })()
+    : Promise.resolve();
+  const documentSubscription = eventTransport
+    ? Promise.resolve()
+    : typeof documentRepository.subscribe === "function"
+      ? documentRepository.subscribe(handleCommittedDocumentEvent, {
+        onDisconnect: () => {
+          documentEventsHealthy = false;
+          closeRealtimeClientsForEventLoss();
+        },
+        onReconnect: () => {
+          if (!isClosing) documentEventsHealthy = true;
+        }
+      }).then((unsubscribe) => {
+        unsubscribeDocumentEvents = unsubscribe;
         if (!isClosing) documentEventsHealthy = true;
-      }
-    }).then((unsubscribe) => {
-      unsubscribeDocumentEvents = unsubscribe;
-      if (!isClosing) documentEventsHealthy = true;
-    })
-    : Promise.resolve();
-  const presenceSubscription = typeof presenceRepository.subscribe === "function"
-    ? presenceRepository.subscribe(handlePresenceEvent, {
-      onDisconnect: () => {
-        presenceEventsHealthy = false;
-        closeRealtimeClientsForEventLoss();
-      },
-      onReconnect: async () => {
-        await presenceRepository.expireLeases();
+      })
+      : Promise.resolve();
+  const presenceSubscription = eventTransport
+    ? Promise.resolve()
+    : typeof presenceRepository.subscribe === "function"
+      ? presenceRepository.subscribe(handlePresenceEvent, {
+        onDisconnect: () => {
+          presenceEventsHealthy = false;
+          closeRealtimeClientsForEventLoss();
+        },
+        onReconnect: async () => {
+          await presenceRepository.expireLeases();
+          if (!isClosing) presenceEventsHealthy = true;
+        }
+      }).then((unsubscribe) => {
+        unsubscribePresenceEvents = unsubscribe;
         if (!isClosing) presenceEventsHealthy = true;
-      }
-    }).then((unsubscribe) => {
-      unsubscribePresenceEvents = unsubscribe;
-      if (!isClosing) presenceEventsHealthy = true;
-    })
-    : Promise.resolve();
+      })
+      : Promise.resolve();
 
-  const ready = Promise.allSettled([documentSubscription, presenceSubscription]).then(async (results) => {
+  const ready = Promise.allSettled([
+    transportSubscription, documentSubscription, presenceSubscription
+  ]).then(async (results) => {
     const failure = results.find((result) => result.status === "rejected");
     if (failure) {
       documentEventsHealthy = false;
       presenceEventsHealthy = false;
       await Promise.allSettled([
+        unsubscribeTransportEvents?.(),
         unsubscribeDocumentEvents?.(),
         unsubscribePresenceEvents?.()
       ]);
       throw failure.reason;
     }
     try {
-      await presenceRepository.expireLeases();
+      if (!eventTransport) {
+        await presenceRepository.expireLeases();
+        requestOutboxDispatch();
+      }
     } catch (error) {
       documentEventsHealthy = false;
       presenceEventsHealthy = false;
       await Promise.allSettled([
+        unsubscribeTransportEvents?.(),
         unsubscribeDocumentEvents?.(),
         unsubscribePresenceEvents?.()
       ]);
@@ -1296,6 +1380,7 @@ export function attachRealtime(server, {
       presenceEventsHealthy = false;
       closePromise = (async () => {
         await ready.catch(() => {});
+        await outboxDispatchQueue;
         documentEventsHealthy = false;
         presenceEventsHealthy = false;
         clearInterval(heartbeat);
@@ -1303,9 +1388,17 @@ export function attachRealtime(server, {
         for (const socket of pendingUpgradeSockets) socket.destroy();
         pendingUpgradeSockets.clear();
         for (const socket of wss.clients) socket.terminate();
-        try { await presenceRepository.removeGateway({ gatewayId }); } catch { /* leases expire if storage is unavailable */ }
+        try {
+          await presenceRepository.removeGateway({ gatewayId });
+          requestOutboxDispatch();
+        } catch { /* leases expire if storage is unavailable */ }
+        try { await unsubscribeTransportEvents?.(); } catch { /* shutdown continues */ }
+        await outboxDispatchQueue;
         try { await unsubscribeDocumentEvents?.(); } catch { /* shutdown continues */ }
         try { await unsubscribePresenceEvents?.(); } catch { /* shutdown continues */ }
+        if (eventTransport) {
+          try { await eventTransport.close(); } catch { /* shutdown continues */ }
+        }
         for (const entry of documents.values()) entry.shared.destroy();
         documents.clear();
         documentLoads.clear();

@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import { subscribePostgresNotifications } from "./postgres-notification-listener.js";
 
 const DEFAULT_LEASE_MS = 90_000;
@@ -170,11 +171,13 @@ function validateAwarenessReference({ sessionId, documentId }) {
  * a newer connection belonging to the same participant.
  */
 export class PostgresPresenceRepository {
-  constructor(pool) {
+  constructor(pool, { outboxEnabled = true } = {}) {
     if (!pool || typeof pool.connect !== "function") {
       throw new TypeError("A node-postgres compatible pool is required.");
     }
+    if (typeof outboxEnabled !== "boolean") throw new TypeError("outboxEnabled must be a boolean.");
     this.pool = pool;
+    this.outboxEnabled = outboxEnabled;
   }
 
   async #transaction(operation) {
@@ -190,6 +193,28 @@ export class PostgresPresenceRepository {
     } finally {
       client.release();
     }
+  }
+
+  async #appendLifecycleEvent(client, { sessionId, participantId, connectionId, change }) {
+    if (!this.outboxEnabled) return;
+    const aggregateId = `presence:${createHash("sha256").update(JSON.stringify([sessionId, participantId])).digest("hex")}`;
+    const sequenceResult = await client.query(
+      `INSERT INTO collaboration_event_aggregate_sequences (aggregate_id, last_sequence)
+       VALUES ($1, 1)
+       ON CONFLICT (aggregate_id)
+       DO UPDATE SET last_sequence = collaboration_event_aggregate_sequences.last_sequence + 1,
+                     updated_at = NOW()
+       RETURNING last_sequence`,
+      [aggregateId]
+    );
+    const sequence = Number(sequenceResult.rows[0].last_sequence);
+    await client.query(
+      `INSERT INTO collaboration_event_outbox
+        (event_id, event_type, aggregate_id, aggregate_sequence, payload)
+       VALUES ($1, 'presence.changed', $2, $3, $4::jsonb)`,
+      [`presence.changed:${randomUUID()}`, aggregateId, sequence,
+        JSON.stringify({ sessionId, participantId, connectionId, change })]
+    );
   }
 
   async joinPresence(input) {
@@ -215,6 +240,10 @@ export class PostgresPresenceRepository {
         [input.gatewayId, input.connectionId, input.sessionId, input.participantId,
           input.displayName.trim(), input.role, leaseMs]
       );
+      await this.#appendLifecycleEvent(client, {
+        sessionId: input.sessionId, participantId: input.participantId,
+        connectionId: input.connectionId, change: "joined"
+      });
       await client.query(
         "SELECT pg_notify('collaboration_presence_events', $1)",
         [presenceEvent(input.sessionId, input.participantId)]
@@ -235,6 +264,14 @@ export class PostgresPresenceRepository {
       );
       const row = deleted.rows[0];
       if (!row) return { removed: false };
+      await this.#appendLifecycleEvent(client, {
+        sessionId: row.session_id, participantId: row.participant_id,
+        connectionId, change: "left"
+      });
+      await client.query(
+        "SELECT pg_notify('collaboration_presence_events', $1)",
+        [presenceEvent(row.session_id, row.participant_id)]
+      );
       return { removed: true, sessionId: row.session_id, participantId: row.participant_id };
     });
   }
@@ -394,12 +431,29 @@ export class PostgresPresenceRepository {
            USING candidates
            WHERE leases.gateway_id = candidates.gateway_id
              AND leases.connection_id = candidates.connection_id
-           RETURNING leases.connection_id
+           RETURNING leases.session_id, leases.participant_id, leases.connection_id
          )
-         SELECT COUNT(*)::int AS expired_count FROM expired`,
+         SELECT session_id, participant_id, connection_id FROM expired`,
         [limit]
       );
-      return Number(result.rows[0]?.expired_count ?? 0);
+      const changed = new Map();
+      for (const row of result.rows) {
+        const key = JSON.stringify([row.session_id, row.participant_id]);
+        const entry = changed.get(key) ?? { sessionId: row.session_id, participantId: row.participant_id, connectionIds: [] };
+        entry.connectionIds.push(row.connection_id);
+        changed.set(key, entry);
+      }
+      for (const entry of changed.values()) {
+        await this.#appendLifecycleEvent(client, {
+          sessionId: entry.sessionId, participantId: entry.participantId,
+          connectionId: entry.connectionIds[0], change: "expired"
+        });
+        await client.query(
+          "SELECT pg_notify('collaboration_presence_events', $1)",
+          [presenceEvent(entry.sessionId, entry.participantId)]
+        );
+      }
+      return result.rows.length;
     });
   }
 
@@ -486,6 +540,9 @@ export class PostgresPresenceRepository {
            AND lease_expires_at > clock_timestamp()`,
         [sessionId, participantId, role]
       );
+      await this.#appendLifecycleEvent(client, {
+        sessionId, participantId, connectionId: null, change: "role_changed"
+      });
       await client.query(
         "SELECT pg_notify('collaboration_presence_events', $1)",
         [JSON.stringify({ type: "permission.changed", sessionId, participantId })]
@@ -524,9 +581,26 @@ export class PostgresPresenceRepository {
       const result = await client.query(
         `DELETE FROM collaboration_presence_leases
          WHERE gateway_id = $1
-         RETURNING connection_id`,
+         RETURNING session_id, participant_id, connection_id`,
         [gatewayId]
       );
+      const changed = new Map();
+      for (const row of result.rows) {
+        const key = JSON.stringify([row.session_id, row.participant_id]);
+        const entry = changed.get(key) ?? { sessionId: row.session_id, participantId: row.participant_id, connectionIds: [] };
+        entry.connectionIds.push(row.connection_id);
+        changed.set(key, entry);
+      }
+      for (const entry of changed.values()) {
+        await this.#appendLifecycleEvent(client, {
+          sessionId: entry.sessionId, participantId: entry.participantId,
+          connectionId: entry.connectionIds[0], change: "gateway_removed"
+        });
+        await client.query(
+          "SELECT pg_notify('collaboration_presence_events', $1)",
+          [presenceEvent(entry.sessionId, entry.participantId)]
+        );
+      }
       return result.rowCount ?? result.rows.length;
     });
   }

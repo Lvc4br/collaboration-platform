@@ -32,5 +32,5 @@ export interface DocumentRepository {
 
 export class InMemoryDocumentRepository implements DocumentRepository {}
 export class PostgresDocumentRepository implements DocumentRepository {
-  constructor(pool: { connect(): Promise<unknown>; query(text: string, values?: unknown[]): Promise<unknown> });
+  constructor(pool: { connect(): Promise<unknown>; query(text: string, values?: unknown[]): Promise<unknown> }, options?: { outboxEnabled?: boolean });
 }

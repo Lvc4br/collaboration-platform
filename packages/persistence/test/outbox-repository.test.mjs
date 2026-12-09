@@ -1,0 +1,107 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { PostgresOutboxRepository, dispatchOutboxBatch } from "../src/outbox-repository.js";
+
+test("Postgres outbox claims with SKIP LOCKED and returns normalized events", async () => {
+  let call;
+  const repository = new PostgresOutboxRepository({
+    async query(sql, values) {
+      call = { sql, values };
+      return { rows: [{
+        outbox_id: "7", event_id: "document.updated:s:d:u1", event_type: "document.updated",
+        aggregate_id: "s:d", aggregate_sequence: "3", payload: { sessionId: "s" }, attempts: 1
+      }] };
+    }
+  });
+  const events = await repository.claim({ workerId: "gateway-a", limit: 10, leaseMs: 5_000 });
+  assert.match(call.sql, /FOR UPDATE SKIP LOCKED/);
+  assert.match(call.sql, /locked_by = \$2/);
+  assert.deepEqual(call.values, [10, "gateway-a", 5_000]);
+  assert.deepEqual(events, [{
+    outboxId: 7, eventId: "document.updated:s:d:u1", type: "document.updated",
+    aggregateId: "s:d", sequence: 3, payload: { sessionId: "s" }, attempts: 1
+  }]);
+});
+
+test("outbox acknowledge and retry require current lease ownership", async () => {
+  const calls = [];
+  const repository = new PostgresOutboxRepository({
+    async query(sql, values) {
+      calls.push({ sql, values });
+      if (sql.includes("RETURNING dead_lettered_at")) return { rows: [{ dead_lettered_at: null }], rowCount: 1 };
+      return { rows: [], rowCount: 1 };
+    }
+  });
+  assert.equal(await repository.acknowledge({ workerId: "gateway-a", eventId: "event-1" }), true);
+  assert.deepEqual(await repository.retry({
+    workerId: "gateway-a", eventId: "event-2", delayMs: 1_000, error: new Error("offline")
+  }), { scheduled: true, deadLettered: false });
+  assert.ok(calls.every((call) => call.sql.includes("locked_by = $2") && call.sql.includes("locked_until > NOW()")));
+  assert.equal(calls[0].values[0], "event-1");
+  assert.equal(calls[1].values[4], "offline");
+});
+
+test("outbox marks an event dead-lettered after its final failed attempt", async () => {
+  const repository = new PostgresOutboxRepository({
+    async query() {
+      return { rows: [{ dead_lettered_at: new Date() }], rowCount: 1 };
+    }
+  });
+  assert.deepEqual(await repository.retry({
+    workerId: "gateway-a", eventId: "event-1", delayMs: 1_000,
+    error: "still offline", maxAttempts: 3
+  }), { scheduled: false, deadLettered: true });
+});
+
+test("dispatcher publishes and acknowledges claimed events", async () => {
+  const published = [];
+  const acknowledgements = [];
+  const repository = {
+    async claim() {
+      return [{
+        eventId: "event-1", type: "document.updated", aggregateId: "s:d",
+        sequence: 2, payload: { documentId: "d" }, attempts: 1
+      }];
+    },
+    async acknowledge(input) { acknowledgements.push(input); return true; },
+    async retry() { assert.fail("unexpected retry"); }
+  };
+  const summary = await dispatchOutboxBatch({
+    repository,
+    transport: { async publish(event) { published.push(event); } },
+    workerId: "gateway-a"
+  });
+  assert.deepEqual(summary, { claimed: 1, published: 1, retried: 0, deadLettered: 0, leaseLost: 0 });
+  assert.deepEqual(published[0], {
+    eventId: "event-1", type: "document.updated", aggregateId: "s:d",
+    sequence: 2, payload: { documentId: "d" }
+  });
+  assert.deepEqual(acknowledgements, [{ workerId: "gateway-a", eventId: "event-1" }]);
+});
+
+test("dispatcher schedules retry after transport failure and records dead letters", async () => {
+  const retryCalls = [];
+  const repository = {
+    async claim() {
+      return [{ eventId: "event-2", type: "document.updated", aggregateId: "s:d", sequence: 3, payload: {}, attempts: 2 }];
+    },
+    async acknowledge() { assert.fail("failed publish must not be acknowledged"); },
+    async retry(input) { retryCalls.push(input); return { scheduled: false, deadLettered: true }; }
+  };
+  const summary = await dispatchOutboxBatch({
+    repository, transport: { async publish() { throw new Error("transport unavailable"); } },
+    workerId: "gateway-a", baseRetryMs: 100, maxRetryMs: 1_000
+  });
+  assert.deepEqual(summary, { claimed: 1, published: 0, retried: 0, deadLettered: 1, leaseLost: 0 });
+  assert.equal(retryCalls[0].workerId, "gateway-a");
+  assert.equal(retryCalls[0].eventId, "event-2");
+  assert.equal(retryCalls[0].error.message, "transport unavailable");
+  assert.ok(retryCalls[0].delayMs >= 1 && retryCalls[0].delayMs <= 200);
+});
+
+test("outbox validates worker IDs, limits, and lease durations", async () => {
+  const repository = new PostgresOutboxRepository({ async query() { return { rows: [] }; } });
+  await assert.rejects(repository.claim({ workerId: "bad worker" }), /workerId/);
+  await assert.rejects(repository.claim({ workerId: "worker", limit: 0 }), /limit/);
+  await assert.rejects(repository.claim({ workerId: "worker", leaseMs: 0 }), /leaseMs/);
+});

@@ -67,6 +67,14 @@ test("Postgres journal uses a transaction and stores binary updates idempotently
   assert.deepEqual(result, { stored: true, duplicate: false, sequence: 1 });
   assert.equal(calls[0].sql, "BEGIN");
   assert.ok(calls.some((call) => call.sql.includes("INSERT INTO collaboration_document_updates")));
+  const outboxInsert = calls.find((call) => call.sql.includes("INSERT INTO collaboration_event_outbox"));
+  assert.ok(outboxInsert, "document update and outbox event must share the transaction");
+  assert.match(outboxInsert.values[0], /^document\.updated:[a-f0-9]{64}$/);
+  assert.match(outboxInsert.values[1], /^document:[a-f0-9]{64}$/);
+  assert.equal(outboxInsert.values[2], 1);
+  assert.deepEqual(JSON.parse(outboxInsert.values[3]), {
+    sessionId: "session-a", documentId: "doc", updateId: "message-1", sequence: 1
+  });
   assert.equal(calls.at(-2).sql, "COMMIT");
   assert.equal(calls.at(-1).sql, "RELEASE");
 });
@@ -258,6 +266,58 @@ test("in-memory getDocumentState returns a consistent snapshot and ordered journ
   assert.deepEqual([...state.updates[0].update], [2]);
 });
 
+test("Postgres compaction writes an outbox event in the same transaction", async () => {
+  const calls = [];
+  const client = {
+    async query(sql, values = []) {
+      calls.push({ sql, values });
+      if (sql.includes("SELECT snapshot_sequence")) {
+        return { rows: [{ snapshot_sequence: "0", latest_sequence: "1" }] };
+      }
+      if (sql.includes("SELECT MAX(sequence)")) return { rows: [{ sequence: "1" }] };
+      if (sql.includes("DELETE FROM collaboration_document_updates")) return { rows: [], rowCount: 1 };
+      return { rows: [], rowCount: 1 };
+    },
+    release() { calls.push({ sql: "RELEASE" }); }
+  };
+  const repository = new PostgresDocumentRepository({ async connect() { return client; } });
+  assert.deepEqual(await repository.compactDocument({
+    sessionId: "session-a", documentId: "doc", snapshot: new Uint8Array([9]), throughSequence: 1
+  }), { compacted: true, removedUpdates: 1, sequence: 1 });
+  const event = calls.find((call) => call.sql.includes("INSERT INTO collaboration_event_outbox"));
+  assert.ok(event);
+  assert.equal(event.values[1], "document:" + createHash("sha256").update(JSON.stringify(["session-a", "doc"])).digest("hex"));
+  assert.equal(event.values[2], 2);
+  assert.deepEqual(JSON.parse(event.values[3]), { sessionId: "session-a", documentId: "doc", sequence: 1 });
+  assert.equal(calls.at(-2).sql, "COMMIT");
+});
+
+test("Postgres transferred snapshot writes an outbox event atomically", async () => {
+  const calls = [];
+  const client = {
+    async query(sql, values = []) {
+      calls.push({ sql, values });
+      if (sql.includes("SELECT GREATEST(snapshot_sequence")) return { rows: [{ latest_sequence: "0" }] };
+      if (sql.includes("SELECT payload_hash, hash_algorithm, sequence")) return { rows: [] };
+      return { rows: [], rowCount: 1 };
+    },
+    release() { calls.push({ sql: "RELEASE" }); }
+  };
+  const repository = new PostgresDocumentRepository({ async connect() { return client; } });
+  const result = await repository.storeSnapshot({
+    sessionId: "session-a", documentId: "doc",
+    transferId: "123e4567-e89b-42d3-a456-426614174000",
+    update: new Uint8Array([1]), snapshot: new Uint8Array([9]), expectedSequence: 0
+  });
+  assert.deepEqual(result, { stored: true, duplicate: false, sequence: 0 });
+  const event = calls.find((call) => call.sql.includes("INSERT INTO collaboration_event_outbox"));
+  assert.ok(event);
+  assert.equal(event.values[1], "document:" + createHash("sha256").update(JSON.stringify(["session-a", "doc"])).digest("hex"));
+  assert.equal(event.values[2], 1);
+  assert.deepEqual(JSON.parse(event.values[3]), { sessionId: "session-a", documentId: "doc", sequence: 0 });
+  assert.equal(calls.at(-2).sql, "COMMIT");
+});
+
 test("Postgres getDocumentState reads snapshot and journal in one repeatable-read transaction", async () => {
   const calls = [];
   const client = {
@@ -336,4 +396,32 @@ test("Postgres document event subscription stops reconnecting after unsubscribe"
   await unsubscribe();
   await new Promise((resolve) => setTimeout(resolve, 25));
   assert.equal(connects, 1);
+});
+
+test("Postgres journal can disable outbox inserts for LISTEN/NOTIFY-only deployments", async () => {
+  const calls = [];
+  const client = {
+    async query(sql, values = []) {
+      calls.push({ sql, values });
+      if (sql.includes("SELECT snapshot_sequence")) {
+        return { rows: [{ document_id: "doc", snapshot_sequence: "0", latest_sequence: "0" }] };
+      }
+      if (sql.includes("SELECT update_data, sequence FROM collaboration_document_updates")) {
+        return { rows: [] };
+      }
+      if (sql.includes("COUNT(*)")) return { rows: [{ update_count: 0, total_bytes: "0" }] };
+      if (sql.includes("RETURNING sequence")) return { rows: [{ sequence: "1" }] };
+      return { rows: [], rowCount: 1 };
+    },
+    release() {}
+  };
+  const repository = new PostgresDocumentRepository({
+    async connect() { return client; }
+  }, { outboxEnabled: false });
+  await repository.appendUpdate({
+    sessionId: "session-a", documentId: "doc", updateId: "message-1", update: new Uint8Array([1])
+  });
+  assert.ok(calls.some((call) => call.sql.includes("INSERT INTO collaboration_document_updates")));
+  assert.ok(calls.some((call) => call.sql.includes("pg_notify('collaboration_document_events'")));
+  assert.equal(calls.some((call) => call.sql.includes("INSERT INTO collaboration_event_outbox")), false);
 });

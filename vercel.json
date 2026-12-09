@@ -1,0 +1,30 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "api/[...path].js": {
+      "maxDuration": 300,
+      "includeFiles": "packages/persistence/migrations/*.sql"
+    },
+    "api/outbox-dispatch.js": {
+      "maxDuration": 300,
+      "experimentalTriggers": [
+        {
+          "type": "schedule/v1beta"
+        }
+      ],
+      "includeFiles": "packages/persistence/migrations/*.sql"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/:path((?!api/).*)",
+      "destination": "/api/:path*"
+    }
+  ],
+  "schedules": {
+    "outbox-retry": {
+      "schedule": "*/30 * * * *",
+      "function": "api/outbox-dispatch"
+    }
+  }
+}

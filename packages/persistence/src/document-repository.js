@@ -61,11 +61,13 @@ function assertSameHash(existingHash, algorithm, incoming) {
  * the caller's known sequence. Later updates remain available for replay.
  */
 export class PostgresDocumentRepository {
-  constructor(pool) {
+  constructor(pool, { outboxEnabled = true } = {}) {
     if (!pool || typeof pool.connect !== "function") {
       throw new TypeError("A node-postgres compatible pool is required.");
     }
+    if (typeof outboxEnabled !== "boolean") throw new TypeError("outboxEnabled must be a boolean.");
     this.pool = pool;
+    this.outboxEnabled = outboxEnabled;
   }
 
   async #transaction(operation) {
@@ -198,6 +200,23 @@ export class PostgresDocumentRepository {
          VALUES ($1, $2, $3, $4, 'sha256', $5)`,
         [sessionId, documentId, updateId, hashUpdate(update), sequence]
       );
+      if (this.outboxEnabled) {
+        const aggregateKey = JSON.stringify([sessionId, documentId]);
+        const eventId = `document.updated:${createHash("sha256").update(JSON.stringify([sessionId, documentId, updateId])).digest("hex")}`;
+        const aggregateId = `document:${createHash("sha256").update(aggregateKey).digest("hex")}`;
+        await client.query(
+          `INSERT INTO collaboration_event_outbox
+            (event_id, event_type, aggregate_id, aggregate_sequence, payload)
+           VALUES ($1, 'document.updated', $2, $3, $4::jsonb)
+           ON CONFLICT (event_id) DO NOTHING`,
+          [
+            eventId,
+            aggregateId,
+            sequence,
+            JSON.stringify({ sessionId, documentId, updateId, sequence })
+          ]
+        );
+      }
       await client.query(
         "SELECT pg_notify('collaboration_document_events', $1)",
         [JSON.stringify({ sessionId, documentId, sequence })]
@@ -280,6 +299,22 @@ export class PostgresDocumentRepository {
          WHERE session_id = $1 AND document_id = $2 AND sequence <= $3`,
         [sessionId, documentId, throughSequence]
       );
+      if (this.outboxEnabled) {
+        const aggregateId = `document:${createHash("sha256").update(JSON.stringify([sessionId, documentId])).digest("hex")}`;
+        const eventId = `document.compacted:${createHash("sha256").update(JSON.stringify([sessionId, documentId, throughSequence])).digest("hex")}`;
+        await client.query(
+          `INSERT INTO collaboration_event_outbox
+            (event_id, event_type, aggregate_id, aggregate_sequence, payload)
+           VALUES ($1, 'document.compacted', $2, $3, $4::jsonb)
+           ON CONFLICT (event_id) DO NOTHING`,
+          [eventId, aggregateId, throughSequence + 1,
+            JSON.stringify({ sessionId, documentId, sequence: throughSequence })]
+        );
+      }
+      await client.query(
+        "SELECT pg_notify('collaboration_document_events', $1)",
+        [JSON.stringify({ sessionId, documentId, sequence: throughSequence })]
+      );
       return { compacted: true, removedUpdates: deleted.rowCount ?? 0, sequence: throughSequence };
     });
   }
@@ -323,6 +358,18 @@ export class PostgresDocumentRepository {
          VALUES ($1, $2, $3, $4, 'sha256', $5)`,
         [sessionId, documentId, transferId, hashUpdate(update), expectedSequence]
       );
+      if (this.outboxEnabled) {
+        const aggregateId = `document:${createHash("sha256").update(JSON.stringify([sessionId, documentId])).digest("hex")}`;
+        const eventId = `document.snapshot.stored:${createHash("sha256").update(JSON.stringify([sessionId, documentId, transferId])).digest("hex")}`;
+        await client.query(
+          `INSERT INTO collaboration_event_outbox
+            (event_id, event_type, aggregate_id, aggregate_sequence, payload)
+           VALUES ($1, 'document.snapshot.stored', $2, $3, $4::jsonb)
+           ON CONFLICT (event_type, aggregate_id, aggregate_sequence) DO NOTHING`,
+          [eventId, aggregateId, expectedSequence + 1,
+            JSON.stringify({ sessionId, documentId, sequence: expectedSequence })]
+        );
+      }
       await client.query(
         "SELECT pg_notify('collaboration_document_events', $1)",
         [JSON.stringify({ sessionId, documentId, sequence: expectedSequence })]
@@ -330,7 +377,6 @@ export class PostgresDocumentRepository {
       return { stored: true, duplicate: false, sequence: expectedSequence };
     });
   }
-
 
   async deleteDocument({ sessionId, documentId }) {
     validateDocumentKey(sessionId, documentId);

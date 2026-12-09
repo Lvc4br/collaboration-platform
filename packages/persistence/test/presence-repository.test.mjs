@@ -126,6 +126,9 @@ test("Postgres presence repository writes lease changes and publishes transactio
   const client = {
     async query(sql, values) {
       calls.push({ sql, values });
+      if (sql.includes("INSERT INTO collaboration_event_aggregate_sequences")) {
+        return { rows: [{ last_sequence: "1" }], rowCount: 1 };
+      }
       if (sql.includes("UPDATE collaboration_presence_leases")) {
         return { rows: [{ connection_id: connectionA }], rowCount: 1 };
       }
@@ -139,12 +142,19 @@ test("Postgres presence repository writes lease changes and publishes transactio
           sql.includes("RETURNING session_id, participant_id")) {
         return { rows: [{ session_id: sessionId, participant_id: participantId }], rowCount: 1 };
       }
-      if (sql.includes("SELECT COUNT(*)::int AS expired_count FROM expired")) {
-        return { rows: [{ expired_count: 2 }] };
+      if (sql.includes("WITH candidates AS") && sql.includes("DELETE FROM collaboration_presence_leases")) {
+        return { rows: [
+          { session_id: sessionId, participant_id: participantId, connection_id: connectionA },
+          { session_id: sessionId, participant_id: participantId, connection_id: connectionB }
+        ], rowCount: 2 };
       }
       if (sql.includes("DELETE FROM collaboration_presence_leases") &&
-          sql.includes("WHERE gateway_id = $1") && sql.includes("RETURNING connection_id")) {
-        return { rows: [{ connection_id: connectionA }, { connection_id: connectionB }, { connection_id: connectionA }], rowCount: 3 };
+          sql.includes("WHERE gateway_id = $1") && sql.includes("RETURNING session_id, participant_id, connection_id")) {
+        return { rows: [
+          { session_id: sessionId, participant_id: participantId, connection_id: connectionA },
+          { session_id: sessionId, participant_id: participantId, connection_id: connectionB },
+          { session_id: sessionId, participant_id: participantId, connection_id: connectionA }
+        ], rowCount: 3 };
       }
       return { rows: [], rowCount: 1 };
     },
@@ -195,6 +205,10 @@ test("Postgres presence repository writes lease changes and publishes transactio
   assert.ok(calls.some((call) =>
     call.sql.includes("pg_notify('collaboration_presence_events'") &&
     JSON.parse(call.values[0]).type === "permission.changed"
+  ));
+  assert.ok(calls.some((call) =>
+    call.sql.includes("INSERT INTO collaboration_event_outbox") &&
+    JSON.parse(call.values[3]).change === "role_changed"
   ));
   const awarenessInput = {
     ...lease(), documentId: "src-main.ts",
@@ -304,8 +318,15 @@ test("Postgres presence expiry uses a bounded SKIP LOCKED batch", async () => {
   const client = {
     async query(sql, values) {
       calls.push({ sql, values });
-      if (sql.includes("SELECT COUNT(*)::int AS expired_count FROM expired")) {
-        return { rows: [{ expired_count: 3 }] };
+      if (sql.includes("WITH candidates AS") && sql.includes("DELETE FROM collaboration_presence_leases")) {
+        return { rows: [
+          { session_id: sessionId, participant_id: participantId, connection_id: connectionA },
+          { session_id: sessionId, participant_id: participantId, connection_id: connectionB },
+          { session_id: sessionId, participant_id: participantId, connection_id: connectionA }
+        ], rowCount: 3 };
+      }
+      if (sql.includes("INSERT INTO collaboration_event_aggregate_sequences")) {
+        return { rows: [{ last_sequence: "1" }], rowCount: 1 };
       }
       return { rows: [], rowCount: 0 };
     },
@@ -642,4 +663,25 @@ test("in-memory presence publishes participant permission change notifications",
   assert.deepEqual(events, [{ type: "permission.changed", sessionId, participantId }]);
   assert.equal((await repository.listActive({ sessionId }))[0].role, "viewer");
   await unsubscribe();
+});
+
+test("Postgres presence repository can disable outbox writes while retaining LISTEN notifications", async () => {
+  const calls = [];
+  const client = {
+    async query(sql, values = []) {
+      calls.push({ sql, values });
+      return { rows: [], rowCount: 1 };
+    },
+    release() {}
+  };
+  const repository = new PostgresPresenceRepository({
+    async connect() { return client; }
+  }, { outboxEnabled: false });
+  const input = lease();
+  await repository.notifyParticipantRoleChange({
+    sessionId: input.sessionId, participantId: input.participantId, role: "editor"
+  });
+  assert.ok(calls.some((call) => call.sql.includes("UPDATE collaboration_presence_leases")));
+  assert.ok(calls.some((call) => call.sql.includes("pg_notify('collaboration_presence_events'")));
+  assert.equal(calls.some((call) => call.sql.includes("INSERT INTO collaboration_event_outbox")), false);
 });
