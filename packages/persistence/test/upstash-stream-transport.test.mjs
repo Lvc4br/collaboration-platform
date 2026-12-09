@@ -322,20 +322,16 @@ test("Upstash Pub/Sub wakeups drain the durable stream without waiting for the f
       throw new Error("Unexpected Redis command.");
     }
   });
-  const received = new Promise((resolve) => {
-    const start = async () => {
-      const unsubscribe = await transport.subscribe({
-        consumerId: "gateway-pubsub",
-        cursor: "1733500000000-5",
-        onEvent: (item) => { delivered.push(item); resolve(unsubscribe); }
-      });
-      return unsubscribe;
-    };
-    start().then((unsubscribe) => { if (delivered.length) resolve(unsubscribe); }).catch(resolve);
+  let resolveReceived;
+  const received = new Promise((resolve) => { resolveReceived = resolve; });
+  const unsubscribe = await transport.subscribe({
+    consumerId: "gateway-pubsub",
+    cursor: "1733500000000-5",
+    onEvent: (item) => { delivered.push(item); resolveReceived(item); }
   });
   await new Promise((resolve) => setImmediate(resolve));
   sendWakeup();
-  const unsubscribe = await received;
+  assert.deepEqual(await received, event);
   assert.deepEqual(delivered, [event]);
   assert.equal(commands.filter((command) => command[0] === "XREAD").length, 2);
   await unsubscribe();
