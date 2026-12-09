@@ -94,7 +94,8 @@ function parseStreamEntries(result, streamKey) {
  * Every subscriber reads independently with XREAD (never XREADGROUP), so each
  * warm gateway receives the full stream. Capture a cursor before reconciling
  * authoritative PostgreSQL state, then pass that cursor to subscribe().
- * REST XREAD is non-blocking; this adapter uses bounded polling.
+ * REST Pub/Sub over SSE wakes subscribers immediately; periodic XREAD/XRANGE
+ * polling remains as a bounded recovery and stream-trim detection fallback.
  */
 export function createUpstashStreamsTransport({
   url,
