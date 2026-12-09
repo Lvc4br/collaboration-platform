@@ -307,9 +307,11 @@ export function createUpstashStreamsTransport({
               scheduleReconnect();
             }
           });
-          void pollOnce().catch(async (error) => {
-            try { await onError?.(error); } catch { /* isolate error observers */ }
-          });
+          if (subscriber.started) {
+            void pollOnce().catch(async (error) => {
+              try { await onError?.(error); } catch { /* isolate error observers */ }
+            });
+          }
         } catch (error) {
           subscriber.wakeupController = null;
           subscriber.wakeupReader = null;
@@ -339,6 +341,7 @@ export function createUpstashStreamsTransport({
       if (pubSubEnabled) await connectWakeup();
       try {
         await pollOnce();
+        subscriber.started = true;
       } catch (error) {
         subscriber.stopped = true;
         subscriber.wakeupController?.abort();
