@@ -252,3 +252,92 @@ test("Upstash transport validates configuration, events, and API failures", asyn
   await assert.rejects(transport.publish({ ...event, sequence: 0 }), /positive safe integer/);
   await transport.close();
 });
+
+test("Upstash publishes stream entries and wakes subscribers through REST Pub/Sub", async () => {
+  const commands = [];
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    pubSubEnabled: true,
+    fetchImpl: async (_url, init) => {
+      const command = JSON.parse(init.body);
+      commands.push(command);
+      if (command[0] === "XADD") return response("1733500000000-7");
+      if (command[0] === "PUBLISH") return response(1);
+      throw new Error("Unexpected Redis command.");
+    }
+  });
+  await transport.publish(event);
+  assert.equal(commands[0][0], "XADD");
+  assert.deepEqual(commands[1], [
+    "PUBLISH", "collaboration:events:wakeup", "1733500000000-7"
+  ]);
+  await transport.close();
+});
+
+test("Upstash Pub/Sub wakeups drain the durable stream without waiting for the fallback poll", async () => {
+  const commands = [];
+  const delivered = [];
+  const encoder = new TextEncoder();
+  const queued = [{ done: false, value: encoder.encode("data: subscribe,collaboration:events:wakeup,1\\n\\n") }];
+  const waiters = [];
+  const reader = {
+    read() {
+      if (queued.length) return Promise.resolve(queued.shift());
+      return new Promise((resolve) => waiters.push(resolve));
+    },
+    async cancel() {
+      waiters.shift()?.({ done: true });
+    }
+  };
+  const sendWakeup = () => {
+    const chunk = {
+      done: false,
+      value: encoder.encode("data: message,collaboration:events:wakeup,1733500000000-6\\n\\n")
+    };
+    if (waiters.length) waiters.shift()(chunk);
+    else queued.push(chunk);
+  };
+  let readCount = 0;
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    pubSubEnabled: true,
+    pollIntervalMs: 60_000,
+    fetchImpl: async (url, init) => {
+      if (url.endsWith("/subscribe/collaboration%3Aevents%3Awakeup")) {
+        return { ok: true, statusText: "OK", body: { getReader: () => reader } };
+      }
+      const command = JSON.parse(init.body);
+      commands.push(command);
+      if (command[0] === "XRANGE") return response([["1733500000000-5", []]]);
+      if (command[0] === "XREAD" && readCount++ === 0) return response(null);
+      if (command[0] === "XREAD") {
+        return response([["collaboration:events", [[
+          "1733500000000-6",
+          ["eventId", event.eventId, "type", event.type, "aggregateId", event.aggregateId,
+            "sequence", "7", "payload", JSON.stringify(event.payload)]
+        ]]]]);
+      }
+      throw new Error("Unexpected Redis command.");
+    }
+  });
+  const received = new Promise((resolve) => {
+    const start = async () => {
+      const unsubscribe = await transport.subscribe({
+        consumerId: "gateway-pubsub",
+        cursor: "1733500000000-5",
+        onEvent: (item) => { delivered.push(item); resolve(unsubscribe); }
+      });
+      return unsubscribe;
+    };
+    start().then((unsubscribe) => { if (delivered.length) resolve(unsubscribe); }).catch(resolve);
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  sendWakeup();
+  const unsubscribe = await received;
+  assert.deepEqual(delivered, [event]);
+  assert.equal(commands.filter((command) => command[0] === "XREAD").length, 2);
+  await unsubscribe();
+  await transport.close();
+});
