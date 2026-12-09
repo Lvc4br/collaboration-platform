@@ -373,6 +373,7 @@ export function createCollaborationServer({
         if (!session) throw new HttpError(404, "Session not found.");
         try {
           await onParticipantRoleChanged?.({ sessionId, participantId: targetId, role: body.role });
+          await onOutboxDispatch?.();
         } catch {
           // The role is already committed. Notifications are best-effort; clients
           // also reconcile permissions from the authoritative session API.
