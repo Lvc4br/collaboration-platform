@@ -41,6 +41,7 @@ export async function runOutboxDispatch({
     url: env.UPSTASH_REDIS_REST_URL,
     token: env.UPSTASH_REDIS_REST_TOKEN,
     streamKey: env.UPSTASH_REDIS_STREAM_KEY ?? "collaboration:events",
+    pubSubEnabled: true,
     fetchImpl
   });
   let pool;
