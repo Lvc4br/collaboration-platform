@@ -3,7 +3,7 @@ import { validateCollaborationEvent } from "./event-transport.js";
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const STREAM_ID = /^\d+-\d+$/;
 
-function validateOptions({ url, token, streamKey, maxLength, batchSize, pollIntervalMs, fetchImpl }) {
+function validateOptions({ url, token, streamKey, maxLength, batchSize, pollIntervalMs, gapCheckIntervalMs, fetchImpl }) {
   let parsed;
   try { parsed = new URL(url); } catch {
     throw new TypeError("url must be a valid HTTP(S) URL.");
@@ -23,6 +23,9 @@ function validateOptions({ url, token, streamKey, maxLength, batchSize, pollInte
   }
   if (!Number.isSafeInteger(pollIntervalMs) || pollIntervalMs < 100 || pollIntervalMs > 60_000) {
     throw new RangeError("pollIntervalMs must be between 100 and 60000.");
+  }
+  if (!Number.isSafeInteger(gapCheckIntervalMs) || gapCheckIntervalMs < 1_000 || gapCheckIntervalMs > 600_000) {
+    throw new RangeError("gapCheckIntervalMs must be between 1000 and 600000.");
   }
   if (typeof fetchImpl !== "function") throw new TypeError("fetchImpl must be a function.");
   return parsed.toString().replace(/\/$/, "");
@@ -95,10 +98,11 @@ export function createUpstashStreamsTransport({
   streamKey = "collaboration:events",
   maxLength = 100_000,
   batchSize = 100,
-  pollIntervalMs = 1_000,
+  pollIntervalMs = 15_000,
+  gapCheckIntervalMs = 60_000,
   fetchImpl = globalThis.fetch
 } = {}) {
-  const baseUrl = validateOptions({ url, token, streamKey, maxLength, batchSize, pollIntervalMs, fetchImpl });
+  const baseUrl = validateOptions({ url, token, streamKey, maxLength, batchSize, pollIntervalMs, gapCheckIntervalMs, fetchImpl });
   const subscribers = new Map();
   let closed = false;
 
@@ -169,7 +173,7 @@ export function createUpstashStreamsTransport({
       }
       if (subscribers.has(consumerId)) throw new Error("consumerId is already subscribed.");
 
-      const subscriber = { cursor, timer: null, stopped: false, polling: false };
+      const subscriber = { cursor, timer: null, stopped: false, polling: false, lastGapCheckAt: 0 };
       subscribers.set(consumerId, subscriber);
 
       const pollOnce = async () => {
@@ -179,9 +183,13 @@ export function createUpstashStreamsTransport({
           // XREAD alone cannot reveal that MAXLEN trimming removed entries
           // between this cursor and the current stream head. Check the oldest
           // retained ID before reading so a gateway never silently skips a gap.
-          const oldestId = parseOldestStreamId(await command([
-            "XRANGE", streamKey, "-", "+", "COUNT", 1
-          ]));
+          let oldestId = null;
+          if (Date.now() - subscriber.lastGapCheckAt >= gapCheckIntervalMs) {
+            oldestId = parseOldestStreamId(await command([
+              "XRANGE", streamKey, "-", "+", "COUNT", 1
+            ]));
+            subscriber.lastGapCheckAt = Date.now();
+          }
           // 0-0 is the intentional "empty at capture" sentinel. New entries
           // after that capture are expected, not evidence of trimming.
           if (oldestId && subscriber.cursor !== "0-0" &&
