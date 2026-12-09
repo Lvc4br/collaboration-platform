@@ -171,11 +171,13 @@ function validateAwarenessReference({ sessionId, documentId }) {
  * a newer connection belonging to the same participant.
  */
 export class PostgresPresenceRepository {
-  constructor(pool) {
+  constructor(pool, { outboxEnabled = true } = {}) {
     if (!pool || typeof pool.connect !== "function") {
       throw new TypeError("A node-postgres compatible pool is required.");
     }
+    if (typeof outboxEnabled !== "boolean") throw new TypeError("outboxEnabled must be a boolean.");
     this.pool = pool;
+    this.outboxEnabled = outboxEnabled;
   }
 
   async #transaction(operation) {
@@ -194,6 +196,7 @@ export class PostgresPresenceRepository {
   }
 
   async #appendLifecycleEvent(client, { sessionId, participantId, connectionId, change }) {
+    if (!this.outboxEnabled) return;
     const aggregateId = `presence:${createHash("sha256").update(JSON.stringify([sessionId, participantId])).digest("hex")}`;
     const sequenceResult = await client.query(
       `INSERT INTO collaboration_event_aggregate_sequences (aggregate_id, last_sequence)
