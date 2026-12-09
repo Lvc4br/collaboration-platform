@@ -1260,6 +1260,7 @@ export function attachRealtime(server, {
       // Capture first, then reconcile durable leases, then subscribe from the
       // captured cursor so events committed during reconciliation are replayed.
       await presenceRepository.expireLeases();
+      requestOutboxDispatch();
       unsubscribeTransportEvents = await eventTransport.subscribe({
         consumerId: gatewayId,
         cursor,
