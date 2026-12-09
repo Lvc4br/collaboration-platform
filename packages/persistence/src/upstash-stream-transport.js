@@ -345,7 +345,11 @@ export function createUpstashStreamsTransport({
         subscriber.started = true;
       } catch (error) {
         subscriber.stopped = true;
+        if (subscriber.timer) clearTimeout(subscriber.timer);
+        if (subscriber.reconnectTimer) clearTimeout(subscriber.reconnectTimer);
         subscriber.wakeupController?.abort();
+        try { await subscriber.wakeupReader?.cancel(); } catch { /* startup cleanup continues */ }
+        await subscriber.wakeupTask?.catch(() => {});
         subscribers.delete(consumerId);
         throw error;
       }
