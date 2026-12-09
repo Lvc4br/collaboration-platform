@@ -123,7 +123,8 @@ export function attachRealtime(server, {
   allowedOrigins = [],
   maxPendingUpgrades = 64,
   terminalEnabled = true,
-  eventTransport
+  eventTransport,
+  dispatchOutbox
 }) {
   if (!Number.isSafeInteger(maxConnectionsPerSession) || maxConnectionsPerSession < 1 || maxConnectionsPerSession > 1000) {
     throw new RangeError('maxConnectionsPerSession must be an integer between 1 and 1000.');
@@ -191,9 +192,15 @@ export function attachRealtime(server, {
   const documents = new Map();
   const documentLoads = new Map();
   let isClosing = false;
+  let outboxDispatchQueue = Promise.resolve();
   let documentEventsHealthy = typeof documentRepository.subscribe !== "function";
   let presenceEventsHealthy = typeof presenceRepository.subscribe !== "function";
   let closePromise;
+
+  function requestOutboxDispatch() {
+    if (typeof dispatchOutbox !== "function") return;
+    outboxDispatchQueue = outboxDispatchQueue.then(() => dispatchOutbox()).catch(() => {});
+  }
 
   const documentKey = (sessionId, documentId) => JSON.stringify([sessionId, documentId]);
 
@@ -354,7 +361,7 @@ export function attachRealtime(server, {
     documentLoads.clear();
     knownPresenceBySession.clear();
     presenceSyncQueues.clear();
-    void presenceRepository.removeGateway({ gatewayId }).catch(() => {
+    void presenceRepository.removeGateway({ gatewayId }).then(requestOutboxDispatch).catch(() => {
       // Lease expiry is the fallback when storage is unavailable during recovery.
     });
   }
@@ -660,6 +667,7 @@ export function attachRealtime(server, {
             entry.updatesSinceSnapshot = 0;
             entry.bytesSinceSnapshot = 0;
           }
+          requestOutboxDispatch();
         }
 
         broadcastDocument(entry, createEnvelope({
@@ -736,6 +744,7 @@ export function attachRealtime(server, {
             expectedSequence: entry.lastSequence
           });
           if (stored.stored) {
+            requestOutboxDispatch();
             entry.shared.applySnapshot(transferredUpdate);
             entry.updatesSinceSnapshot = 0;
             entry.bytesSinceSnapshot = 0;
@@ -941,6 +950,7 @@ export function attachRealtime(server, {
         throw error;
       }
       leaseCreated = true;
+      requestOutboxDispatch();
       if (socket.readyState !== WebSocket.OPEN) {
         await presenceRepository.leavePresence({ gatewayId, connectionId });
         return;
@@ -1108,7 +1118,7 @@ export function attachRealtime(server, {
       if (socket.presenceConnectionId) {
         void presenceRepository.leavePresence({
           gatewayId, connectionId: socket.presenceConnectionId
-        }).catch(() => {
+        }).then(requestOutboxDispatch).catch(() => {
           // Expiring leases recover presence if the database is unavailable during close.
         });
       }
@@ -1340,7 +1350,10 @@ export function attachRealtime(server, {
       throw failure.reason;
     }
     try {
-      if (!eventTransport) await presenceRepository.expireLeases();
+      if (!eventTransport) {
+        await presenceRepository.expireLeases();
+        requestOutboxDispatch();
+      }
     } catch (error) {
       documentEventsHealthy = false;
       presenceEventsHealthy = false;
@@ -1362,6 +1375,7 @@ export function attachRealtime(server, {
       presenceEventsHealthy = false;
       closePromise = (async () => {
         await ready.catch(() => {});
+        await outboxDispatchQueue;
         documentEventsHealthy = false;
         presenceEventsHealthy = false;
         clearInterval(heartbeat);
