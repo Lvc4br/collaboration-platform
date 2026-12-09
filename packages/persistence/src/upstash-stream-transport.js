@@ -152,7 +152,7 @@ export function createUpstashStreamsTransport({
 
     captureCursor,
 
-    async subscribe({ consumerId, onEvent, cursor, onError, onGap } = {}) {
+    async subscribe({ consumerId, onEvent, cursor, onError, onReady, onGap } = {}) {
       if (closed) throw new Error("Event transport is closed.");
       if (typeof consumerId !== "string" || !SAFE_ID.test(consumerId)) {
         throw new TypeError("consumerId must be a safe identifier.");
@@ -163,6 +163,9 @@ export function createUpstashStreamsTransport({
       }
       if (onError !== undefined && typeof onError !== "function") {
         throw new TypeError("onError must be a function.");
+      }
+      if (onReady !== undefined && typeof onReady !== "function") {
+        throw new TypeError("onReady must be a function.");
       }
       if (subscribers.has(consumerId)) throw new Error("consumerId is already subscribed.");
 
@@ -205,6 +208,7 @@ export function createUpstashStreamsTransport({
             await onEvent(entry.event);
             subscriber.cursor = entry.id;
           }
+          if (!subscriber.stopped && !closed) await onReady?.();
         } finally {
           subscriber.polling = false;
         }
