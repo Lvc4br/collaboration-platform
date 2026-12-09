@@ -170,8 +170,9 @@ export async function createRuntimeServer({
       await pool.query("SELECT 1");
       await runMigrations(pool);
       repository = new PostgresSessionRepository(pool);
-      documentRepository = new PostgresDocumentRepository(pool);
-      presenceRepository = new PostgresPresenceRepository(pool);
+      const outboxEnabled = config.eventTransportMode === "upstash";
+      documentRepository = new PostgresDocumentRepository(pool, { outboxEnabled });
+      presenceRepository = new PostgresPresenceRepository(pool, { outboxEnabled });
     } else {
       repository = new InMemorySessionRepository();
       documentRepository = new InMemoryDocumentRepository();
