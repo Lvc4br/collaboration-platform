@@ -16,6 +16,7 @@ async function setup({
   documentRepository = new InMemoryDocumentRepository(),
   presenceRepository,
   eventTransport,
+  dispatchOutbox,
   gatewayId,
   presenceLeaseMs,
   eventRateLimits = {},
@@ -45,6 +46,7 @@ async function setup({
     documentRepository,
     presenceRepository: activePresenceRepository,
     ...(eventTransport === undefined ? {} : { eventTransport }),
+    ...(dispatchOutbox === undefined ? {} : { dispatchOutbox }),
     ...(gatewayId === undefined ? {} : { gatewayId }),
     ...(presenceLeaseMs === undefined ? {} : { presenceLeaseMs }),
     eventRateLimits,
@@ -1949,5 +1951,33 @@ test("outbox dispatch endpoint requires a bearer secret and returns dispatch res
     assert.equal(dispatchCalls, 1);
   } finally {
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("realtime gateway opportunistically dispatches outbox after presence joins", async () => {
+  let calls = 0;
+  const waiters = [];
+  const waitForDispatch = () => new Promise((resolve) => waiters.push(resolve));
+  const dispatchOutbox = async () => {
+    calls += 1;
+    waiters.shift()?.();
+    return { claimed: 0, published: 0, retried: 0, deadLettered: 0, leaseLost: 0 };
+  };
+  const initialDispatch = waitForDispatch();
+  const env = await setup({ dispatchOutbox });
+  try {
+    await initialDispatch;
+    calls = 0;
+    const nextDispatch = waitForDispatch();
+    const host = await createSession(env.baseUrl);
+    const socket = connect(env.wsUrl, host.accessToken);
+    const snapshot = nextMessage(socket, "outbox dispatch host snapshot");
+    await once(socket, "open");
+    await snapshot;
+    await nextDispatch;
+    assert.ok(calls >= 1);
+    socket.close();
+  } finally {
+    await env.close();
   }
 });
