@@ -64,6 +64,7 @@ test("Upstash transport captures the current stream tail before state reconcilia
 test("Upstash subscribers independently XREAD after their cursor and advance only after handling", async () => {
   const commands = [];
   const delivered = [];
+  let readyCalls = 0;
   let reads = 0;
   const transport = createUpstashStreamsTransport({
     url: "https://example.upstash.io",
@@ -86,12 +87,15 @@ test("Upstash subscribers independently XREAD after their cursor and advance onl
   const unsubscribe = await transport.subscribe({
     consumerId: "gateway-a",
     cursor: "1733500000000-4",
-    onEvent: async (received) => delivered.push(received)
+    onEvent: async (received) => delivered.push(received),
+    onReady: async () => { readyCalls += 1; }
   });
   assert.deepEqual(delivered, [event]);
+  assert.equal(readyCalls, 1);
   await new Promise((resolve) => setTimeout(resolve, 130));
   const readsIssued = commands.filter((command) => command[0] === "XREAD");
   assert.equal(readsIssued.length, 2);
+  assert.equal(readyCalls, 2);
   assert.deepEqual(readsIssued[0], [
     "XREAD", "COUNT", 100, "STREAMS", "collaboration:events", "1733500000000-4"
   ]);
