@@ -279,7 +279,7 @@ test("Upstash Pub/Sub wakeups drain the durable stream without waiting for the f
   const commands = [];
   const delivered = [];
   const encoder = new TextEncoder();
-  const queued = [{ done: false, value: encoder.encode("data: subscribe,collaboration:events:wakeup,1\\n\\n") }];
+  const queued = [{ done: false, value: encoder.encode("data: subscribe,collaboration:events:wakeup,1\n\n") }];
   const waiters = [];
   const reader = {
     read() {
@@ -293,7 +293,7 @@ test("Upstash Pub/Sub wakeups drain the durable stream without waiting for the f
   const sendWakeup = () => {
     const chunk = {
       done: false,
-      value: encoder.encode("data: message,collaboration:events:wakeup,1733500000000-6\\n\\n")
+      value: encoder.encode("data: message,collaboration:events:wakeup,1733500000000-6\n\n")
     };
     if (waiters.length) waiters.shift()(chunk);
     else queued.push(chunk);
