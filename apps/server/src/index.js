@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createSession } from "../../../packages/sessions/src/index.js";
 import { InMemorySessionRepository } from "../../../packages/persistence/src/index.js";
 
@@ -76,7 +76,9 @@ export function createCollaborationServer({
   refreshIdleLifetimeMs = 30 * 24 * 60 * 60 * 1000,
   refreshAbsoluteLifetimeMs = 90 * 24 * 60 * 60 * 1000,
   now = () => Date.now(),
-  onParticipantRoleChanged
+  onParticipantRoleChanged,
+  onOutboxDispatch,
+  outboxDispatchSecret
 } = {}) {
   if (!Number.isSafeInteger(invitationLifetimeMs) ||
       invitationLifetimeMs < 5 * 60 * 1000 ||
@@ -101,6 +103,16 @@ export function createCollaborationServer({
     throw new RangeError("accessTokenLifetimeMs must be at least 1 minute and no greater than refreshAbsoluteLifetimeMs.");
   }
   if (typeof now !== "function") throw new TypeError("now must be a function.");
+  if ((onOutboxDispatch === undefined) !== (outboxDispatchSecret === undefined)) {
+    throw new TypeError("onOutboxDispatch and outboxDispatchSecret must be configured together.");
+  }
+  if (onOutboxDispatch !== undefined && typeof onOutboxDispatch !== "function") {
+    throw new TypeError("onOutboxDispatch must be a function.");
+  }
+  if (outboxDispatchSecret !== undefined &&
+      (typeof outboxDispatchSecret !== "string" || Buffer.byteLength(outboxDispatchSecret) < 32)) {
+    throw new TypeError("outboxDispatchSecret must contain at least 32 bytes.");
+  }
   const limits = { ...DEFAULT_RATE_LIMITS, ...rateLimits };
   for (const [name, limit] of Object.entries(limits)) {
     if (!Number.isSafeInteger(limit) || limit < 1) {
@@ -151,6 +163,21 @@ export function createCollaborationServer({
 
       if (request.method === "GET" && path === "/health") {
         return send(response, 200, { status: "ok", service: "collaboration-platform-server" });
+      }
+
+      if ((request.method === "GET" || request.method === "POST") &&
+          path === "/internal/outbox/dispatch") {
+        if (!onOutboxDispatch || !outboxDispatchSecret) {
+          throw new HttpError(404, "Route not found.");
+        }
+        const match = /^Bearer (.+)$/.exec(request.headers.authorization ?? "");
+        const supplied = match ? Buffer.from(match[1]) : Buffer.alloc(0);
+        const expected = Buffer.from(outboxDispatchSecret);
+        if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+          throw new HttpError(401, "A valid outbox dispatch credential is required.");
+        }
+        const result = await onOutboxDispatch();
+        return send(response, 200, { status: "ok", ...result });
       }
 
       if (request.method === "POST" && path === "/v1/credentials/refresh") {
