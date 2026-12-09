@@ -65,6 +65,16 @@ function readRuntimeConfig(env) {
     throw new Error("COLLABORATION_EVENT_TRANSPORT must be either postgres or upstash.");
   }
   const outboxDispatchSecret = env.COLLABORATION_OUTBOX_DISPATCH_SECRET;
+  const upstashPollIntervalMs = eventTransportMode === "upstash"
+    ? readInteger(env, "UPSTASH_REDIS_POLL_INTERVAL_MS", 15_000, {
+      min: 1_000, max: 60_000, description: "UPSTASH_REDIS_POLL_INTERVAL_MS"
+    })
+    : 15_000;
+  const upstashGapCheckIntervalMs = eventTransportMode === "upstash"
+    ? readInteger(env, "UPSTASH_REDIS_GAP_CHECK_INTERVAL_MS", 60_000, {
+      min: 1_000, max: 600_000, description: "UPSTASH_REDIS_GAP_CHECK_INTERVAL_MS"
+    })
+    : 60_000;
   if (eventTransportMode === "postgres" && outboxDispatchSecret !== undefined) {
     throw new Error("COLLABORATION_OUTBOX_DISPATCH_SECRET is only used with Upstash event transport.");
   }
@@ -104,6 +114,8 @@ function readRuntimeConfig(env) {
     storageMode,
     eventTransportMode,
     outboxDispatchSecret,
+    upstashPollIntervalMs,
+    upstashGapCheckIntervalMs,
     terminalEnabled,
     maxPendingUpgrades,
     maxConnectionsPerSession,
@@ -156,7 +168,9 @@ export async function createRuntimeServer({
         eventTransport = createUpstashStreamsTransport({
           url: env.UPSTASH_REDIS_REST_URL,
           token: env.UPSTASH_REDIS_REST_TOKEN,
-          streamKey: env.UPSTASH_REDIS_STREAM_KEY ?? "collaboration:events"
+          streamKey: env.UPSTASH_REDIS_STREAM_KEY ?? "collaboration:events",
+          pollIntervalMs: config.upstashPollIntervalMs,
+          gapCheckIntervalMs: config.upstashGapCheckIntervalMs
         });
       }
 
