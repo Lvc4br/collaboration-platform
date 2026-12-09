@@ -307,7 +307,9 @@ export function createUpstashStreamsTransport({
               scheduleReconnect();
             }
           });
-          await pollOnce();
+          void pollOnce().catch(async (error) => {
+            try { await onError?.(error); } catch { /* isolate error observers */ }
+          });
         } catch (error) {
           subscriber.wakeupController = null;
           subscriber.wakeupReader = null;
