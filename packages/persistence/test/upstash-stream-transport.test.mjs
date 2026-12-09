@@ -405,14 +405,18 @@ test("Upstash reconnects a dropped Pub/Sub SSE stream and replays missed events 
     onEvent: (item) => { delivered.push(item); resolveReceived(item); }
   });
 
+  let timeout;
   const timedReceived = Promise.race([
     received,
-    new Promise((_, reject) => setTimeout(
-      () => reject(new Error("The reconnect did not replay the missed stream event.")),
-      3_000
-    ))
+    new Promise((_, reject) => {
+      timeout = setTimeout(
+        () => reject(new Error("The reconnect did not replay the missed stream event.")),
+        3_000
+      );
+    })
   ]);
   assert.deepEqual(await timedReceived, event);
+  clearTimeout(timeout);
   assert.equal(subscriptionCount, 2);
   assert.deepEqual(delivered, [event]);
   const reads = commands.filter((command) => command[0] === "XREAD");
