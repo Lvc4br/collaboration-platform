@@ -3,7 +3,7 @@
   "functions": {
     "api/[...path].js": {
       "maxDuration": 300,
-      "includeFiles": "packages/persistence/migrations/**/*.sql"
+      "includeFiles": "packages/persistence/migrations/*.sql"
     },
     "api/outbox-dispatch.js": {
       "maxDuration": 300,
@@ -12,7 +12,7 @@
           "type": "schedule/v1beta"
         }
       ],
-      "includeFiles": "packages/persistence/migrations/**/*.sql"
+      "includeFiles": "packages/persistence/migrations/*.sql"
     }
   },
   "rewrites": [
