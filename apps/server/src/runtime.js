@@ -152,6 +152,13 @@ export async function createRuntimeServer({
       if (!databaseUrl.startsWith("postgres://") && !databaseUrl.startsWith("postgresql://")) {
         throw new Error("PostgreSQL connection URL must use the postgres:// or postgresql:// scheme.");
       }
+      if (config.eventTransportMode === "upstash") {
+        eventTransport = createUpstashStreamsTransport({
+          url: env.UPSTASH_REDIS_REST_URL,
+          token: env.UPSTASH_REDIS_REST_TOKEN,
+          streamKey: env.UPSTASH_REDIS_STREAM_KEY ?? "collaboration:events"
+        });
+      }
 
       pool = new PoolClass({
         connectionString: databaseUrl,
@@ -172,11 +179,6 @@ export async function createRuntimeServer({
     }
 
     if (config.eventTransportMode === "upstash") {
-      eventTransport = createUpstashStreamsTransport({
-        url: env.UPSTASH_REDIS_REST_URL,
-        token: env.UPSTASH_REDIS_REST_TOKEN,
-        streamKey: env.UPSTASH_REDIS_STREAM_KEY ?? "collaboration:events"
-      });
       const outboxRepository = new PostgresOutboxRepository(pool);
       const workerId = randomUUID();
       dispatchOutbox = () => dispatchOutboxBatch({
