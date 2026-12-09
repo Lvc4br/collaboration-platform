@@ -16,9 +16,9 @@ test("Vercel Function exports the shared HTTP server and keeps terminal disabled
 test("Vercel routing preserves application endpoints through the catch-all function", async () => {
   const config = JSON.parse(await readFile(new URL("../vercel.json", import.meta.url), "utf8"));
   assert.equal(config.functions["api/[...path].js"].maxDuration, 300);
-  assert.equal(config.functions["api/[...path].js"].includeFiles, "packages/persistence/migrations/**/*.sql");
+  assert.equal(config.functions["api/[...path].js"].includeFiles, "packages/persistence/migrations/*.sql");
   assert.equal(config.functions["api/outbox-dispatch.js"].maxDuration, 300);
-  assert.equal(config.functions["api/outbox-dispatch.js"].includeFiles, "packages/persistence/migrations/**/*.sql");
+  assert.equal(config.functions["api/outbox-dispatch.js"].includeFiles, "packages/persistence/migrations/*.sql");
   assert.deepEqual(config.schedules["outbox-retry"], {
     schedule: "*/30 * * * *",
     function: "api/outbox-dispatch"
