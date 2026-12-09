@@ -1,0 +1,76 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { runOutboxDispatch } from "../src/outbox-dispatch.js";
+
+const validEnv = {
+  COLLABORATION_EVENT_TRANSPORT: "upstash",
+  DATABASE_URL: "postgresql://localhost/collaboration",
+  UPSTASH_REDIS_REST_URL: "https://example.upstash.io",
+  UPSTASH_REDIS_REST_TOKEN: "test-token",
+  COLLABORATION_OUTBOX_DISPATCH_SECRET: "dispatch-secret-".repeat(3)
+};
+
+test("scheduled outbox dispatcher is a no-op unless Upstash mode is explicitly enabled", async () => {
+  let poolCreated = false;
+  class UnexpectedPool {
+    constructor() { poolCreated = true; }
+  }
+  assert.deepEqual(await runOutboxDispatch({
+    env: { COLLABORATION_EVENT_TRANSPORT: "postgres" },
+    PoolClass: UnexpectedPool
+  }), { skipped: true, reason: "Upstash event transport is not enabled." });
+  assert.equal(poolCreated, false);
+});
+
+test("scheduled outbox dispatcher validates configuration before opening PostgreSQL", async () => {
+  let poolCreated = false;
+  class UnexpectedPool {
+    constructor() { poolCreated = true; }
+  }
+  await assert.rejects(runOutboxDispatch({
+    env: { COLLABORATION_EVENT_TRANSPORT: "upstash" },
+    PoolClass: UnexpectedPool
+  }), /PostgreSQL DATABASE_URL is required/);
+  assert.equal(poolCreated, false);
+
+  await assert.rejects(runOutboxDispatch({
+    env: { ...validEnv, COLLABORATION_OUTBOX_DISPATCH_SECRET: "short" },
+    PoolClass: UnexpectedPool
+  }), /at least 32 bytes/);
+  assert.equal(poolCreated, false);
+});
+
+test("scheduled outbox dispatcher opens a short-lived pool and runs one bounded batch", async () => {
+  let poolOptions;
+  let poolEnded = false;
+  let migrationCalls = 0;
+  const queries = [];
+  class FakePool {
+    constructor(options) { poolOptions = options; }
+    async query(sql) {
+      queries.push(sql);
+      if (sql === "SELECT 1") return { rows: [{ "?column?": 1 }] };
+      if (sql.includes("WITH candidates AS")) return { rows: [] };
+      throw new Error("Unexpected SQL query.");
+    }
+    async end() { poolEnded = true; }
+  }
+
+  const result = await runOutboxDispatch({
+    env: validEnv,
+    PoolClass: FakePool,
+    executionId: "schedule-execution-1",
+    migrate: async () => { migrationCalls += 1; return []; },
+    fetchImpl: async () => { throw new Error("No Redis command is expected for an empty outbox."); }
+  });
+
+  assert.deepEqual(result, {
+    claimed: 0, published: 0, retried: 0, deadLettered: 0, leaseLost: 0
+  });
+  assert.equal(poolOptions.max, 2);
+  assert.equal(poolOptions.application_name, "collaboration-platform-outbox-scheduler");
+  assert.equal(migrationCalls, 1);
+  assert.equal(poolEnded, true);
+  assert.equal(queries.length, 2);
+  assert.ok(queries[1].includes("FOR UPDATE SKIP LOCKED"));
+});
