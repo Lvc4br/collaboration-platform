@@ -1277,8 +1277,10 @@ export function attachRealtime(server, {
         onGap: async ({ captureCursor }) => {
           documentEventsHealthy = false;
           presenceEventsHealthy = false;
-          closeRealtimeClientsForEventLoss();
+          // Take the new cursor before any reconciliation writes. Events
+          // produced by lease cleanup must remain visible after recovery.
           const recoveredCursor = await captureCursor();
+          closeRealtimeClientsForEventLoss();
           await presenceRepository.expireLeases();
           return recoveredCursor;
         }
