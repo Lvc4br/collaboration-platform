@@ -1,4 +1,5 @@
 import { Pool } from "pg";
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createCollaborationServer } from "./index.js";
 import { attachRealtime } from "./realtime.js";
@@ -9,6 +10,9 @@ import {
   PostgresDocumentRepository,
   InMemoryPresenceRepository,
   PostgresPresenceRepository,
+  PostgresOutboxRepository,
+  createUpstashStreamsTransport,
+  dispatchOutboxBatch,
   runMigrations
 } from "../../../packages/persistence/src/index.js";
 
@@ -56,6 +60,23 @@ function readRuntimeConfig(env) {
     description: "COLLABORATION_ACCESS_TOKEN_LIFETIME_MS"
   });
 
+  const eventTransportMode = env.COLLABORATION_EVENT_TRANSPORT ?? "postgres";
+  if (!["postgres", "upstash"].includes(eventTransportMode)) {
+    throw new Error("COLLABORATION_EVENT_TRANSPORT must be either postgres or upstash.");
+  }
+  const outboxDispatchSecret = env.COLLABORATION_OUTBOX_DISPATCH_SECRET;
+  if (eventTransportMode === "upstash") {
+    if (storageMode !== "postgres") {
+      throw new Error("Upstash event transport requires PostgreSQL persistence.");
+    }
+    if (!env.UPSTASH_REDIS_REST_URL || !env.UPSTASH_REDIS_REST_TOKEN) {
+      throw new Error("UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN are required for Upstash event transport.");
+    }
+    if (typeof outboxDispatchSecret !== "string" || Buffer.byteLength(outboxDispatchSecret) < 32) {
+      throw new Error("COLLABORATION_OUTBOX_DISPATCH_SECRET must contain at least 32 bytes for Upstash event transport.");
+    }
+  }
+
   const terminalEnabledValue = env.COLLABORATION_TERMINAL_ENABLED ?? "true";
   if (!["true", "false"].includes(terminalEnabledValue)) {
     throw new Error("COLLABORATION_TERMINAL_ENABLED must be either true or false.");
@@ -78,6 +99,8 @@ function readRuntimeConfig(env) {
 
   return {
     storageMode,
+    eventTransportMode,
+    outboxDispatchSecret,
     terminalEnabled,
     maxPendingUpgrades,
     maxConnectionsPerSession,
@@ -108,6 +131,8 @@ export async function createRuntimeServer({
   let pool;
   let realtime;
   let server;
+  let eventTransport;
+  let dispatchOutbox;
 
   try {
     let repository;
@@ -143,13 +168,31 @@ export async function createRuntimeServer({
       presenceRepository = new InMemoryPresenceRepository();
     }
 
+    if (config.eventTransportMode === "upstash") {
+      eventTransport = createUpstashStreamsTransport({
+        url: env.UPSTASH_REDIS_REST_URL,
+        token: env.UPSTASH_REDIS_REST_TOKEN,
+        streamKey: env.UPSTASH_REDIS_STREAM_KEY ?? "collaboration:events"
+      });
+      const outboxRepository = new PostgresOutboxRepository(pool);
+      const workerId = randomUUID();
+      dispatchOutbox = () => dispatchOutboxBatch({
+        repository: outboxRepository,
+        transport: eventTransport,
+        workerId,
+        limit: 50
+      });
+    }
+
     server = createCollaborationServer({
       repository,
       invitationLifetimeMs: config.invitationLifetimeMs,
       accessTokenLifetimeMs: config.effectiveAccessTokenLifetimeMs,
       refreshIdleLifetimeMs: config.refreshIdleLifetimeMs,
       refreshAbsoluteLifetimeMs: config.refreshAbsoluteLifetimeMs,
-      onParticipantRoleChanged: (event) => presenceRepository.notifyParticipantRoleChange(event)
+      onParticipantRoleChanged: (event) => presenceRepository.notifyParticipantRoleChange(event),
+      onOutboxDispatch: dispatchOutbox,
+      outboxDispatchSecret: config.outboxDispatchSecret
     });
     realtime = attachRealtime(server, {
       repository,
@@ -160,7 +203,9 @@ export async function createRuntimeServer({
       presenceLeaseMs: config.presenceLeaseMs,
       maxConnectionsPerSession: config.maxConnectionsPerSession,
       maxTotalConnections: config.maxTotalConnections,
-      terminalEnabled: config.terminalEnabled
+      terminalEnabled: config.terminalEnabled,
+      eventTransport,
+      dispatchOutbox
     });
 
     // Do not return a server that can accept upgrades before durable event
@@ -172,6 +217,8 @@ export async function createRuntimeServer({
       server,
       realtime,
       pool,
+      eventTransport,
+      dispatchOutbox,
       storageMode: config.storageMode,
       close() {
         if (closePromise) return closePromise;
@@ -187,6 +234,7 @@ export async function createRuntimeServer({
     };
   } catch (error) {
     await realtime?.close().catch(() => {});
+    await eventTransport?.close().catch(() => {});
     await pool?.end().catch(() => {});
     throw error;
   }
