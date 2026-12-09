@@ -664,3 +664,24 @@ test("in-memory presence publishes participant permission change notifications",
   assert.equal((await repository.listActive({ sessionId }))[0].role, "viewer");
   await unsubscribe();
 });
+
+test("Postgres presence repository can disable outbox writes while retaining LISTEN notifications", async () => {
+  const calls = [];
+  const client = {
+    async query(sql, values = []) {
+      calls.push({ sql, values });
+      return { rows: [], rowCount: 1 };
+    },
+    release() {}
+  };
+  const repository = new PostgresPresenceRepository({
+    async connect() { return client; }
+  }, { outboxEnabled: false });
+  const input = lease();
+  await repository.notifyParticipantRoleChange({
+    sessionId: input.sessionId, participantId: input.participantId, role: "editor"
+  });
+  assert.ok(calls.some((call) => call.sql.includes("UPDATE collaboration_presence_leases")));
+  assert.ok(calls.some((call) => call.sql.includes("pg_notify('collaboration_presence_events'")));
+  assert.equal(calls.some((call) => call.sql.includes("INSERT INTO collaboration_event_outbox")), false);
+});
