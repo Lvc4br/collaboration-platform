@@ -3,6 +3,14 @@
   "functions": {
     "api/[...path].js": {
       "maxDuration": 300
+    },
+    "api/outbox-dispatch.js": {
+      "maxDuration": 300,
+      "experimentalTriggers": [
+        {
+          "type": "schedule/v1beta"
+        }
+      ]
     }
   },
   "rewrites": [
@@ -10,5 +18,11 @@
       "source": "/:path((?!api/).*)",
       "destination": "/api/:path*"
     }
-  ]
+  ],
+  "schedules": {
+    "outbox-retry": {
+      "schedule": "*/30 * * * *",
+      "function": "api/outbox-dispatch"
+    }
+  }
 }
