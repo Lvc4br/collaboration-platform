@@ -15,6 +15,7 @@ async function setup({
   repository = new InMemorySessionRepository(),
   documentRepository = new InMemoryDocumentRepository(),
   presenceRepository,
+  eventTransport,
   gatewayId,
   presenceLeaseMs,
   eventRateLimits = {},
@@ -43,6 +44,7 @@ async function setup({
     repository,
     documentRepository,
     presenceRepository: activePresenceRepository,
+    ...(eventTransport === undefined ? {} : { eventTransport }),
     ...(gatewayId === undefined ? {} : { gatewayId }),
     ...(presenceLeaseMs === undefined ? {} : { presenceLeaseMs }),
     eventRateLimits,
@@ -1873,4 +1875,46 @@ test("participant role changes are broadcast to sockets on every realtime gatewa
     await gatewayB.close();
     await gatewayA.close();
   }
+});
+
+test("realtime gateway uses the durable event transport as its sole cross-gateway event source", async () => {
+  const lifecycle = [];
+  let subscription;
+  let transportClosed = false;
+  const eventTransport = {
+    async captureCursor() {
+      lifecycle.push("capture");
+      return "1733500000000-9";
+    },
+    async subscribe(input) {
+      lifecycle.push("subscribe");
+      subscription = input;
+      await input.onReady?.();
+      return async () => { lifecycle.push("unsubscribe"); };
+    },
+    async close() { transportClosed = true; }
+  };
+  const presenceRepository = new InMemoryPresenceRepository();
+  const originalExpire = presenceRepository.expireLeases.bind(presenceRepository);
+  presenceRepository.expireLeases = async (...args) => {
+    lifecycle.push("reconcile");
+    return originalExpire(...args);
+  };
+  const app = await setup({ eventTransport, presenceRepository });
+  try {
+    assert.deepEqual(lifecycle.slice(0, 3), ["capture", "reconcile", "subscribe"]);
+    assert.equal(subscription.consumerId, app.realtime.gatewayId);
+    assert.equal(subscription.cursor, "1733500000000-9");
+    await subscription.onEvent({
+      eventId: "event-unknown",
+      type: "unrecognized.event",
+      aggregateId: "aggregate-a",
+      sequence: 1,
+      payload: {}
+    });
+  } finally {
+    await app.close();
+  }
+  assert.equal(transportClosed, true);
+  assert.ok(lifecycle.includes("unsubscribe"));
 });
