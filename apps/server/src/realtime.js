@@ -122,7 +122,8 @@ export function attachRealtime(server, {
   maxTotalConnections = 500,
   allowedOrigins = [],
   maxPendingUpgrades = 64,
-  terminalEnabled = true
+  terminalEnabled = true,
+  eventTransport
 }) {
   if (!Number.isSafeInteger(maxConnectionsPerSession) || maxConnectionsPerSession < 1 || maxConnectionsPerSession > 1000) {
     throw new RangeError('maxConnectionsPerSession must be an integer between 1 and 1000.');
@@ -1238,53 +1239,111 @@ export function attachRealtime(server, {
 
   let unsubscribeDocumentEvents;
   let unsubscribePresenceEvents;
-  const documentSubscription = typeof documentRepository.subscribe === "function"
-    ? documentRepository.subscribe(handleCommittedDocumentEvent, {
-      onDisconnect: () => {
-        documentEventsHealthy = false;
-        closeRealtimeClientsForEventLoss();
-      },
-      onReconnect: () => {
+  let unsubscribeTransportEvents;
+  const transportSubscription = eventTransport
+    ? (async () => {
+      if (typeof eventTransport.captureCursor !== "function" ||
+          typeof eventTransport.subscribe !== "function") {
+        throw new TypeError("A durable event transport with captureCursor and subscribe is required.");
+      }
+      const cursor = await eventTransport.captureCursor();
+      // Capture first, then reconcile durable leases, then subscribe from the
+      // captured cursor so events committed during reconciliation are replayed.
+      await presenceRepository.expireLeases();
+      unsubscribeTransportEvents = await eventTransport.subscribe({
+        consumerId: gatewayId,
+        cursor,
+        onEvent: async (event) => {
+          if (isClosing) return;
+          if (event.type === "document.updated" ||
+              event.type === "document.compacted" ||
+              event.type === "document.snapshot.stored") {
+            await handleCommittedDocumentEvent(event.payload);
+          } else if (event.type === "presence.changed") {
+            await handlePresenceEvent({ ...event.payload, type: event.type });
+          }
+        },
+        onError: () => {
+          documentEventsHealthy = false;
+          presenceEventsHealthy = false;
+          closeRealtimeClientsForEventLoss();
+        },
+        onReady: () => {
+          if (!isClosing) {
+            documentEventsHealthy = true;
+            presenceEventsHealthy = true;
+          }
+        },
+        onGap: async ({ captureCursor }) => {
+          documentEventsHealthy = false;
+          presenceEventsHealthy = false;
+          closeRealtimeClientsForEventLoss();
+          const recoveredCursor = await captureCursor();
+          await presenceRepository.expireLeases();
+          return recoveredCursor;
+        }
+      });
+      if (!isClosing) {
+        documentEventsHealthy = true;
+        presenceEventsHealthy = true;
+      }
+    })()
+    : Promise.resolve();
+  const documentSubscription = eventTransport
+    ? Promise.resolve()
+    : typeof documentRepository.subscribe === "function"
+      ? documentRepository.subscribe(handleCommittedDocumentEvent, {
+        onDisconnect: () => {
+          documentEventsHealthy = false;
+          closeRealtimeClientsForEventLoss();
+        },
+        onReconnect: () => {
+          if (!isClosing) documentEventsHealthy = true;
+        }
+      }).then((unsubscribe) => {
+        unsubscribeDocumentEvents = unsubscribe;
         if (!isClosing) documentEventsHealthy = true;
-      }
-    }).then((unsubscribe) => {
-      unsubscribeDocumentEvents = unsubscribe;
-      if (!isClosing) documentEventsHealthy = true;
-    })
-    : Promise.resolve();
-  const presenceSubscription = typeof presenceRepository.subscribe === "function"
-    ? presenceRepository.subscribe(handlePresenceEvent, {
-      onDisconnect: () => {
-        presenceEventsHealthy = false;
-        closeRealtimeClientsForEventLoss();
-      },
-      onReconnect: async () => {
-        await presenceRepository.expireLeases();
+      })
+      : Promise.resolve();
+  const presenceSubscription = eventTransport
+    ? Promise.resolve()
+    : typeof presenceRepository.subscribe === "function"
+      ? presenceRepository.subscribe(handlePresenceEvent, {
+        onDisconnect: () => {
+          presenceEventsHealthy = false;
+          closeRealtimeClientsForEventLoss();
+        },
+        onReconnect: async () => {
+          await presenceRepository.expireLeases();
+          if (!isClosing) presenceEventsHealthy = true;
+        }
+      }).then((unsubscribe) => {
+        unsubscribePresenceEvents = unsubscribe;
         if (!isClosing) presenceEventsHealthy = true;
-      }
-    }).then((unsubscribe) => {
-      unsubscribePresenceEvents = unsubscribe;
-      if (!isClosing) presenceEventsHealthy = true;
-    })
-    : Promise.resolve();
+      })
+      : Promise.resolve();
 
-  const ready = Promise.allSettled([documentSubscription, presenceSubscription]).then(async (results) => {
+  const ready = Promise.allSettled([
+    transportSubscription, documentSubscription, presenceSubscription
+  ]).then(async (results) => {
     const failure = results.find((result) => result.status === "rejected");
     if (failure) {
       documentEventsHealthy = false;
       presenceEventsHealthy = false;
       await Promise.allSettled([
+        unsubscribeTransportEvents?.(),
         unsubscribeDocumentEvents?.(),
         unsubscribePresenceEvents?.()
       ]);
       throw failure.reason;
     }
     try {
-      await presenceRepository.expireLeases();
+      if (!eventTransport) await presenceRepository.expireLeases();
     } catch (error) {
       documentEventsHealthy = false;
       presenceEventsHealthy = false;
       await Promise.allSettled([
+        unsubscribeTransportEvents?.(),
         unsubscribeDocumentEvents?.(),
         unsubscribePresenceEvents?.()
       ]);
@@ -1309,8 +1368,12 @@ export function attachRealtime(server, {
         pendingUpgradeSockets.clear();
         for (const socket of wss.clients) socket.terminate();
         try { await presenceRepository.removeGateway({ gatewayId }); } catch { /* leases expire if storage is unavailable */ }
+        try { await unsubscribeTransportEvents?.(); } catch { /* shutdown continues */ }
         try { await unsubscribeDocumentEvents?.(); } catch { /* shutdown continues */ }
         try { await unsubscribePresenceEvents?.(); } catch { /* shutdown continues */ }
+        if (eventTransport) {
+          try { await eventTransport.close(); } catch { /* shutdown continues */ }
+        }
         for (const entry of documents.values()) entry.shared.destroy();
         documents.clear();
         documentLoads.clear();
