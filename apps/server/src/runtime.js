@@ -65,6 +65,9 @@ function readRuntimeConfig(env) {
     throw new Error("COLLABORATION_EVENT_TRANSPORT must be either postgres or upstash.");
   }
   const outboxDispatchSecret = env.COLLABORATION_OUTBOX_DISPATCH_SECRET;
+  if (eventTransportMode === "postgres" && outboxDispatchSecret !== undefined) {
+    throw new Error("COLLABORATION_OUTBOX_DISPATCH_SECRET is only used with Upstash event transport.");
+  }
   if (eventTransportMode === "upstash") {
     if (storageMode !== "postgres") {
       throw new Error("Upstash event transport requires PostgreSQL persistence.");
