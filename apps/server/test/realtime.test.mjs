@@ -1919,3 +1919,35 @@ test("realtime gateway uses the durable event transport as its sole cross-gatewa
   assert.equal(transportClosed, true);
   assert.ok(lifecycle.includes("unsubscribe"));
 });
+
+test("outbox dispatch endpoint requires a bearer secret and returns dispatch results", async () => {
+  const secret = "dispatch-secret-".repeat(3);
+  let dispatchCalls = 0;
+  const server = createCollaborationServer({
+    outboxDispatchSecret: secret,
+    onOutboxDispatch: async () => {
+      dispatchCalls += 1;
+      return { claimed: 2, published: 2, retried: 0, deadLettered: 0, leaseLost: 0 };
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  const url = `http://127.0.0.1:${address.port}/internal/outbox/dispatch`;
+  try {
+    const denied = await fetch(url);
+    assert.equal(denied.status, 401);
+    assert.equal(dispatchCalls, 0);
+
+    const allowed = await fetch(url, {
+      headers: { authorization: `Bearer ${secret}` }
+    });
+    assert.equal(allowed.status, 200);
+    assert.deepEqual(await allowed.json(), {
+      status: "ok", claimed: 2, published: 2, retried: 0, deadLettered: 0, leaseLost: 0
+    });
+    assert.equal(dispatchCalls, 1);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
