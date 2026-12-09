@@ -953,6 +953,7 @@ export function attachRealtime(server, {
       requestOutboxDispatch();
       if (socket.readyState !== WebSocket.OPEN) {
         await presenceRepository.leavePresence({ gatewayId, connectionId });
+        requestOutboxDispatch();
         return;
       }
       let room = rooms.get(identity.sessionId);
@@ -1384,8 +1385,12 @@ export function attachRealtime(server, {
         for (const socket of pendingUpgradeSockets) socket.destroy();
         pendingUpgradeSockets.clear();
         for (const socket of wss.clients) socket.terminate();
-        try { await presenceRepository.removeGateway({ gatewayId }); } catch { /* leases expire if storage is unavailable */ }
+        try {
+          await presenceRepository.removeGateway({ gatewayId });
+          requestOutboxDispatch();
+        } catch { /* leases expire if storage is unavailable */ }
         try { await unsubscribeTransportEvents?.(); } catch { /* shutdown continues */ }
+        await outboxDispatchQueue;
         try { await unsubscribeDocumentEvents?.(); } catch { /* shutdown continues */ }
         try { await unsubscribePresenceEvents?.(); } catch { /* shutdown continues */ }
         if (eventTransport) {
