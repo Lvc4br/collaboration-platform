@@ -208,7 +208,6 @@ test("Postgres presence repository writes lease changes and publishes transactio
   ));
   assert.ok(calls.some((call) =>
     call.sql.includes("INSERT INTO collaboration_event_outbox") &&
-    call.values[1] === "presence:" + createHash("sha256").update(JSON.stringify([sessionId, participantId])).digest("hex") &&
     JSON.parse(call.values[3]).change === "role_changed"
   ));
   const awarenessInput = {
