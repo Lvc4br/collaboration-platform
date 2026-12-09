@@ -329,9 +329,17 @@ test("Upstash Pub/Sub wakeups drain the durable stream without waiting for the f
     cursor: "1733500000000-5",
     onEvent: (item) => { delivered.push(item); resolveReceived(item); }
   });
-  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setTimeout(resolve, 10));
   sendWakeup();
-  assert.deepEqual(await received, event);
+  let timeout;
+  const timedReceived = Promise.race([
+    received,
+    new Promise((_, reject) => {
+      timeout = setTimeout(() => reject(new Error("Pub/Sub wakeup was not delivered.")), 1_000);
+    })
+  ]);
+  assert.deepEqual(await timedReceived, event);
+  clearTimeout(timeout);
   assert.deepEqual(delivered, [event]);
   assert.equal(commands.filter((command) => command[0] === "XREAD").length, 2);
   await unsubscribe();
