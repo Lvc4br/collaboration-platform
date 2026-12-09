@@ -95,6 +95,7 @@ test("Upstash subscribers independently XREAD after their cursor and advance onl
   await new Promise((resolve) => setTimeout(resolve, 130));
   const readsIssued = commands.filter((command) => command[0] === "XREAD");
   assert.equal(readsIssued.length, 2);
+  assert.equal(commands.filter((command) => command[0] === "XRANGE").length, 1);
   assert.equal(readyCalls, 2);
   assert.deepEqual(readsIssued[0], [
     "XREAD", "COUNT", 100, "STREAMS", "collaboration:events", "1733500000000-4"
@@ -238,6 +239,9 @@ test("Upstash transport validates configuration, events, and API failures", asyn
   assert.throws(() => createUpstashStreamsTransport({
     url: "https://example.upstash.io", token: ""
   }), /token is required/);
+  assert.throws(() => createUpstashStreamsTransport({
+    url: "https://example.upstash.io", token: "secret", gapCheckIntervalMs: 500
+  }), /gapCheckIntervalMs must be between 1000 and 600000/);
 
   const transport = createUpstashStreamsTransport({
     url: "https://example.upstash.io",
