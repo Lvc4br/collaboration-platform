@@ -667,8 +667,8 @@ export function attachRealtime(server, {
             entry.updatesSinceSnapshot = 0;
             entry.bytesSinceSnapshot = 0;
           }
-          requestOutboxDispatch();
         }
+        requestOutboxDispatch();
 
         broadcastDocument(entry, createEnvelope({
           type: "document.update",
@@ -743,8 +743,8 @@ export function attachRealtime(server, {
             snapshot,
             expectedSequence: entry.lastSequence
           });
+          requestOutboxDispatch();
           if (stored.stored) {
-            requestOutboxDispatch();
             entry.shared.applySnapshot(transferredUpdate);
             entry.updatesSinceSnapshot = 0;
             entry.bytesSinceSnapshot = 0;
