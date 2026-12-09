@@ -405,6 +405,7 @@ export function attachRealtime(server, {
               snapshot: shared.encodeState(),
               throughSequence: latestSequence
             });
+            requestOutboxDispatch();
           }
 
           const entry = {
@@ -1236,6 +1237,7 @@ export function attachRealtime(server, {
         if (!renewedConnections.has(socket.presenceConnectionId)) socket.terminate();
       }
       await presenceRepository.expireLeases();
+      requestOutboxDispatch();
       rateLimitPruneCounter += 1;
       if (rateLimitPruneCounter % 4 === 0) {
         await presenceRepository.pruneRateLimitBuckets({ limit: 500 }).catch((error) => {
@@ -1294,6 +1296,7 @@ export function attachRealtime(server, {
           const recoveredCursor = await captureCursor();
           closeRealtimeClientsForEventLoss();
           await presenceRepository.expireLeases();
+          requestOutboxDispatch();
           return recoveredCursor;
         }
       });
