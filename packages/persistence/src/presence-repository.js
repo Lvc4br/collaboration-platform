@@ -537,6 +537,9 @@ export class PostgresPresenceRepository {
            AND lease_expires_at > clock_timestamp()`,
         [sessionId, participantId, role]
       );
+      await this.#appendLifecycleEvent(client, {
+        sessionId, participantId, connectionId: null, change: "role_changed"
+      });
       await client.query(
         "SELECT pg_notify('collaboration_presence_events', $1)",
         [JSON.stringify({ type: "permission.changed", sessionId, participantId })]
