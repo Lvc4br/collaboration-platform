@@ -397,3 +397,31 @@ test("Postgres document event subscription stops reconnecting after unsubscribe"
   await new Promise((resolve) => setTimeout(resolve, 25));
   assert.equal(connects, 1);
 });
+
+test("Postgres journal can disable outbox inserts for LISTEN/NOTIFY-only deployments", async () => {
+  const calls = [];
+  const client = {
+    async query(sql, values = []) {
+      calls.push({ sql, values });
+      if (sql.includes("SELECT snapshot_sequence")) {
+        return { rows: [{ document_id: "doc", snapshot_sequence: "0", latest_sequence: "0" }] };
+      }
+      if (sql.includes("SELECT update_data, sequence FROM collaboration_document_updates")) {
+        return { rows: [] };
+      }
+      if (sql.includes("COUNT(*)")) return { rows: [{ update_count: 0, total_bytes: "0" }] };
+      if (sql.includes("RETURNING sequence")) return { rows: [{ sequence: "1" }] };
+      return { rows: [], rowCount: 1 };
+    },
+    release() {}
+  };
+  const repository = new PostgresDocumentRepository({
+    async connect() { return client; }
+  }, { outboxEnabled: false });
+  await repository.appendUpdate({
+    sessionId: "session-a", documentId: "doc", updateId: "message-1", update: new Uint8Array([1])
+  });
+  assert.ok(calls.some((call) => call.sql.includes("INSERT INTO collaboration_document_updates")));
+  assert.ok(calls.some((call) => call.sql.includes("pg_notify('collaboration_document_events'")));
+  assert.equal(calls.some((call) => call.sql.includes("INSERT INTO collaboration_event_outbox")), false);
+});
