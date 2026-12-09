@@ -259,11 +259,11 @@ export function createUpstashStreamsTransport({
           if (chunk.done) throw new Error("Upstash Pub/Sub stream ended.");
           buffer += decoder.decode(chunk.value, { stream: true });
           let boundary;
-          while ((boundary = buffer.search(/\\r?\\n\\r?\\n/)) >= 0) {
+          while ((boundary = buffer.search(/\r?\n\r?\n/)) >= 0) {
             const block = buffer.slice(0, boundary);
-            const separator = buffer.slice(boundary).match(/^\\r?\\n\\r?\\n/)[0];
+            const separator = buffer.slice(boundary).match(/^\r?\n\r?\n/)[0];
             buffer = buffer.slice(boundary + separator.length);
-            for (const line of block.split(/\\r?\\n/)) {
+            for (const line of block.split(/\r?\n/)) {
               if (!line.startsWith("data:")) continue;
               const data = line.slice(5).trimStart();
               const firstComma = data.indexOf(",");
