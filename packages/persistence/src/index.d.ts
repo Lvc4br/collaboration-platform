@@ -171,6 +171,7 @@ export interface EventTransport {
     onEvent: (event: CollaborationEvent) => void | Promise<void>;
     cursor?: string;
     onError?: (error: Error) => void | Promise<void>;
+    onReady?: () => void | Promise<void>;
     onGap?: (input: {
       cursor: string;
       oldestId: string;
