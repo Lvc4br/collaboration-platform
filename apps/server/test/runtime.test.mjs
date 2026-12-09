@@ -61,3 +61,23 @@ test("runtime factory validates PostgreSQL pool capacity before creating a pool"
   );
   assert.equal(poolCreated, false);
 });
+
+test("runtime factory requires explicit Upstash credentials and an outbox dispatch secret", async () => {
+  let poolCreated = false;
+  class UnexpectedPool {
+    constructor() { poolCreated = true; }
+  }
+  await assert.rejects(
+    createRuntimeServer({
+      env: {
+        NODE_ENV: "production",
+        COLLABORATION_STORAGE: "postgres",
+        COLLABORATION_EVENT_TRANSPORT: "upstash",
+        DATABASE_URL: "postgresql://localhost/collaboration"
+      },
+      PoolClass: UnexpectedPool
+    }),
+    /UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN/
+  );
+  assert.equal(poolCreated, false);
+});
