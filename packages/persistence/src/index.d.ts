@@ -32,7 +32,7 @@ export interface SessionRepository {
 
 export class InMemorySessionRepository implements SessionRepository {}
 export class PostgresSessionRepository implements SessionRepository {
-  constructor(pool: { connect(): Promise<unknown>; query(text: string, values?: unknown[]): Promise<unknown> });
+  constructor(pool: { connect(): Promise<unknown>; query(text: string, values?: unknown[]): Promise<unknown> }, options?: { outboxEnabled?: boolean });
 }
 
 export type { DocumentRepository, DocumentUpdateRecord } from "./document-repository.d.ts";
