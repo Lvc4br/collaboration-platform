@@ -226,5 +226,7 @@ export function createUpstashStreamsTransport(input: {
   batchSize?: number;
   pollIntervalMs?: number;
   gapCheckIntervalMs?: number;
+  pubSubEnabled?: boolean;
+  wakeupChannel?: string;
   fetchImpl?: typeof fetch;
 }): EventTransport & { captureCursor(): Promise<string> };
