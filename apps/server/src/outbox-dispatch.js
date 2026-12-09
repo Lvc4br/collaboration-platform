@@ -37,23 +37,23 @@ export async function runOutboxDispatch({
     throw new TypeError("executionId must be a safe schedule execution identifier.");
   }
 
-  const pool = new PoolClass({
-    connectionString: env.DATABASE_URL,
-    max: 2,
-    connectionTimeoutMillis: 5_000,
-    idleTimeoutMillis: 10_000,
-    application_name: "collaboration-platform-outbox-scheduler"
+  const transport = createUpstashStreamsTransport({
+    url: env.UPSTASH_REDIS_REST_URL,
+    token: env.UPSTASH_REDIS_REST_TOKEN,
+    streamKey: env.UPSTASH_REDIS_STREAM_KEY ?? "collaboration:events",
+    fetchImpl
   });
-  let transport;
+  let pool;
   try {
+    pool = new PoolClass({
+      connectionString: env.DATABASE_URL,
+      max: 2,
+      connectionTimeoutMillis: 5_000,
+      idleTimeoutMillis: 10_000,
+      application_name: "collaboration-platform-outbox-scheduler"
+    });
     await pool.query("SELECT 1");
     await migrate(pool);
-    transport = createUpstashStreamsTransport({
-      url: env.UPSTASH_REDIS_REST_URL,
-      token: env.UPSTASH_REDIS_REST_TOKEN,
-      streamKey: env.UPSTASH_REDIS_STREAM_KEY ?? "collaboration:events",
-      fetchImpl
-    });
     const repository = new PostgresOutboxRepository(pool);
     const workerId = "schedule-" + (executionId ?? randomUUID());
     return await dispatchOutboxBatch({
@@ -63,6 +63,6 @@ export async function runOutboxDispatch({
       limit: 100
     });
   } finally {
-    try { await transport?.close(); } finally { await pool.end(); }
+    try { await transport.close(); } finally { await pool?.end(); }
   }
 }
