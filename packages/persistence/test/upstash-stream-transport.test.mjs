@@ -345,3 +345,81 @@ test("Upstash Pub/Sub wakeups drain the durable stream without waiting for the f
   await unsubscribe();
   await transport.close();
 });
+
+
+test("Upstash reconnects a dropped Pub/Sub SSE stream and replays missed events from its independent cursor", async () => {
+  const commands = [];
+  const delivered = [];
+  const encoder = new TextEncoder();
+  let subscriptionCount = 0;
+  let xreadCount = 0;
+  const secondReaderWaiters = [];
+  const readers = [
+    {
+      async read() { return { done: true }; },
+      async cancel() {}
+    },
+    {
+      read() {
+        return new Promise((resolve) => secondReaderWaiters.push(resolve));
+      },
+      async cancel() {
+        secondReaderWaiters.shift()?.({ done: true });
+      }
+    }
+  ];
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    pubSubEnabled: true,
+    pollIntervalMs: 60_000,
+    fetchImpl: async (url, init) => {
+      if (url.endsWith("/subscribe/collaboration%3Aevents%3Awakeup")) {
+        const index = subscriptionCount++;
+        return {
+          ok: true,
+          statusText: "OK",
+          body: { getReader: () => readers[index] }
+        };
+      }
+      const command = JSON.parse(init.body);
+      commands.push(command);
+      if (command[0] === "XRANGE") return response([["1733500000000-5", []]]);
+      if (command[0] === "XREAD" && xreadCount++ === 0) return response(null);
+      if (command[0] === "XREAD") {
+        return response([["collaboration:events", [[
+          "1733500000000-6",
+          ["eventId", event.eventId, "type", event.type, "aggregateId", event.aggregateId,
+            "sequence", "7", "payload", JSON.stringify(event.payload)]
+        ]]]]);
+      }
+      throw new Error("Unexpected Redis command.");
+    }
+  });
+
+  let resolveReceived;
+  const received = new Promise((resolve) => { resolveReceived = resolve; });
+  const unsubscribe = await transport.subscribe({
+    consumerId: "gateway-reconnect",
+    cursor: "1733500000000-5",
+    onEvent: (item) => { delivered.push(item); resolveReceived(item); }
+  });
+
+  const timedReceived = Promise.race([
+    received,
+    new Promise((_, reject) => setTimeout(
+      () => reject(new Error("The reconnect did not replay the missed stream event.")),
+      3_000
+    ))
+  ]);
+  assert.deepEqual(await timedReceived, event);
+  assert.equal(subscriptionCount, 2);
+  assert.deepEqual(delivered, [event]);
+  const reads = commands.filter((command) => command[0] === "XREAD");
+  assert.equal(reads.length, 2);
+  assert.equal(reads[0].at(-1), "1733500000000-5");
+  assert.equal(reads[1].at(-1), "1733500000000-5");
+
+  await unsubscribe();
+  await transport.close();
+});
