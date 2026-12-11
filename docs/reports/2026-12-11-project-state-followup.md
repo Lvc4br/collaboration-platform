@@ -105,3 +105,15 @@ Janeiro de 2027 permanece uma meta agressiva de planejamento, não uma garantia.
 ## 8. Escopo e limitações desta atualização
 
 Este relatório e as atualizações de README/roadmap são documentação versionada numa branch própria. Não alteram `main`, não integram PRs, não executam testes, não criam recursos externos e não fazem deploy. A PR #97 é uma proposta de correção ainda pendente de validação. Os achados devem ser tratados como fila de trabalho verificável, não como certificação de que as correções foram concluídas.
+
+
+## 9. Decisão arquitetural registrada — ACK pós-commit
+
+A inspeção detalhada confirmou três problemas concretos no fluxo atual:
+- `RealtimeConnection.sendMessageAsync()` confirma apenas o callback de envio do WebSocket.
+- `DocumentSyncManager.flushPending()` remove o update da fila logo após esse callback, sem aguardar commit no repositório.
+- O servidor deriva o ID idempotente de `message.messageId`, que pode mudar em um retry; transferências grandes também precisam preservar retry até o commit do snapshot.
+
+O contrato foi registrado em [ADR — confirmação de persistência de atualizações](../architecture/adr-document-update-post-commit-ack.md). A decisão exige UUID estável por operação, ACK direcionado ao autor somente após commit, resposta idempotente para duplicatas, rejeição de reutilização conflitante e o mesmo princípio para snapshots transferidos.
+
+**Estado:** decisão arquitetural aceita e documentada nesta branch; implementação, testes automatizados e recuperação local durável continuam pendentes. Não marcar o P0 como concluído.
