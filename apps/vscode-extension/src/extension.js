@@ -82,6 +82,7 @@ class RealtimeConnection {
     this.onTerminalMessage = onTerminalMessage;
     this.transferReceiver = new DocumentTransferReceiver();
     this.sendQueue = Promise.resolve();
+    this.pendingDocumentAcks = new Map();
     this.socket = null;
     this.stopped = false;
     this.retry = 0;
@@ -183,6 +184,29 @@ class RealtimeConnection {
           const result = this.onTerminalMessage?.(event);
           result?.catch?.((error) => this.onTransferError?.(error));
         } catch (error) { this.onTransferError?.(error); }
+      } else if (event.type === "document.update.ack" || event.type === "document.transfer.ack") {
+        const operationId = event.payload?.operationId ?? event.payload?.transferId;
+        const pending = this.pendingDocumentAcks.get(operationId);
+        if (pending) {
+          clearTimeout(pending.timer);
+          this.pendingDocumentAcks.delete(operationId);
+          pending.resolve(true);
+        }
+        try {
+          const result = this.onDocumentMessage?.(event);
+          result?.catch?.((error) => this.onTransferError?.(error));
+        } catch (error) { this.onTransferError?.(error); }
+      } else if (event.type === "document.update.rejected") {
+        const pending = this.pendingDocumentAcks.get(event.payload?.operationId);
+        if (pending) {
+          clearTimeout(pending.timer);
+          this.pendingDocumentAcks.delete(event.payload.operationId);
+          pending.resolve(false);
+        }
+        try {
+          const result = this.onDocumentMessage?.(event);
+          result?.catch?.((error) => this.onTransferError?.(error));
+        } catch (error) { this.onTransferError?.(error); }
       } else if (event.type.startsWith("document.") || event.type === "protocol.error") {
         try {
           const result = this.onDocumentMessage?.(event);
@@ -193,6 +217,11 @@ class RealtimeConnection {
     socket.on("error", () => {});
     socket.on("close", () => {
       this.transferReceiver.close();
+      for (const [operationId, pending] of this.pendingDocumentAcks) {
+        clearTimeout(pending.timer);
+        pending.resolve(false);
+        this.pendingDocumentAcks.delete(operationId);
+      }
       if (this.stopped) return;
       this.onState("reconnecting");
       const delay = Math.min(1000 * (2 ** this.retry), 30_000);
@@ -234,21 +263,52 @@ class RealtimeConnection {
     });
   }
 
-  sendDocumentUpdate(documentId, update, clientSequence) {
-    const operation = this.sendQueue.then(() => this.sendDocumentUpdateInternal(documentId, update, clientSequence));
+  waitForDocumentAck(operationId, socket, send) {
+    if (this.pendingDocumentAcks.has(operationId)) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingDocumentAcks.delete(operationId);
+        resolve(false);
+      }, 15000);
+      this.pendingDocumentAcks.set(operationId, { resolve, timer });
+      Promise.resolve(send()).then((sent) => {
+        if (!sent) {
+          const pending = this.pendingDocumentAcks.get(operationId);
+          if (pending) {
+            clearTimeout(pending.timer);
+            this.pendingDocumentAcks.delete(operationId);
+            pending.resolve(false);
+          }
+        }
+      }).catch(() => {
+        const pending = this.pendingDocumentAcks.get(operationId);
+        if (pending) {
+          clearTimeout(pending.timer);
+          this.pendingDocumentAcks.delete(operationId);
+          pending.resolve(false);
+        }
+      });
+    });
+  }
+
+  sendDocumentUpdate(documentId, update, clientSequence, operationId) {
+    const operation = this.sendQueue.then(() => this.sendDocumentUpdateInternal(documentId, update, clientSequence, operationId));
     this.sendQueue = operation.catch(() => false);
     return operation;
   }
 
-  async sendDocumentUpdateInternal(documentId, update, clientSequence) {
+  async sendDocumentUpdateInternal(documentId, update, clientSequence, operationId) {
     const socket = this.socket;
-    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+    if (!socket || socket.readyState !== WebSocket.OPEN || !operationId) return false;
     const bytes = Buffer.from(update);
     if (bytes.byteLength < 1 || bytes.byteLength > 16 * 1024 * 1024) return false;
     if (bytes.byteLength <= 64 * 1024) {
-      return this.sendMessageAsync("document.update", { documentId, updateBase64: bytes.toString("base64"), clientSequence }, socket);
+      return this.waitForDocumentAck(operationId, socket, () =>
+        this.sendMessageAsync("document.update", {
+          documentId, operationId, updateBase64: bytes.toString("base64"), clientSequence
+        }, socket));
     }
-    const transferId = randomUUID();
+    const transferId = operationId;
     const chunkSize = 48 * 1024;
     const started = await this.sendMessageAsync("document.transfer.start", {
       documentId, transferId, totalBytes: bytes.byteLength, chunkSize,
@@ -263,7 +323,8 @@ class RealtimeConnection {
       }, socket);
       if (!sent) return false;
     }
-    return this.sendMessageAsync("document.transfer.complete", { documentId, transferId }, socket);
+    return this.waitForDocumentAck(operationId, socket, () =>
+      this.sendMessageAsync("document.transfer.complete", { documentId, transferId }, socket));
   }
   publishParticipants() { this.onParticipants([...this.participants.values()]); }
 
@@ -656,8 +717,8 @@ function activate(context) {
     documentSync = new DocumentSyncManager({
       vscode, session,
       sendMessage: (type, payload) => realtime?.sendMessage(type, payload) ?? false,
-      sendDocumentUpdate: (documentId, update, sequence) =>
-        realtime?.sendDocumentUpdate(documentId, update, sequence) ?? Promise.resolve(false),
+      sendDocumentUpdate: (documentId, update, sequence, operationId) =>
+        realtime?.sendDocumentUpdate(documentId, update, sequence, operationId) ?? Promise.resolve(false),
       output
     });
     documentSync.start();

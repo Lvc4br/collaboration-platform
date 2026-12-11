@@ -1,5 +1,5 @@
 const Y = require("yjs");
-const { createHash } = require("node:crypto");
+const { createHash, randomUUID } = require("node:crypto");
 
 const LOCAL_ORIGIN = Symbol("collaboration-local");
 const REMOTE_ORIGIN = Symbol("collaboration-remote");
@@ -173,10 +173,10 @@ class DocumentSyncManager {
         this.output?.appendLine(`Local pending state for ${entry.path} exceeds 16 MiB; waiting for reconnection is unsafe.`);
         return;
       }
-      entry.pendingUpdates = [consolidated];
+      entry.pendingUpdates = [{ bytes: consolidated, operationId: randomUUID() }];
       entry.pendingBytes = consolidated.byteLength;
     } else {
-      entry.pendingUpdates.push(bytes);
+      entry.pendingUpdates.push({ bytes, operationId: randomUUID() });
       entry.pendingBytes += bytes.byteLength;
     }
     void this.flushPending(entry);
@@ -188,12 +188,12 @@ class DocumentSyncManager {
     entry.flushing = true;
     entry.flushPromise = (async () => {
       while (entry.pendingUpdates.length > 0 && entry.synced) {
-        const update = entry.pendingUpdates[0];
+        const pending = entry.pendingUpdates[0];
         const nextSequence = entry.clientSequence + 1;
-        const sent = await this.sendDocumentUpdate(entry.documentId, update, nextSequence);
+        const sent = await this.sendDocumentUpdate(entry.documentId, pending.bytes, nextSequence, pending.operationId);
         if (!sent) break;
         entry.pendingUpdates.shift();
-        entry.pendingBytes -= update.byteLength;
+        entry.pendingBytes -= pending.bytes.byteLength;
         entry.clientSequence = nextSequence;
       }
     })();
@@ -390,6 +390,12 @@ class DocumentSyncManager {
     }
     const entry = this.entries.get(payload.documentId);
     if (!entry) return;
+    if (message.type === "document.update.rejected") {
+      this.output?.appendLine(
+        `Server did not confirm the pending update for ${entry.path}: ${payload.code} — ${payload.message}`
+      );
+      return;
+    }
     if (message.type === "document.awareness.remove") {
       entry.remoteAwareness.delete(payload.participantId);
       this.renderAwareness(entry);
@@ -440,13 +446,13 @@ class DocumentSyncManager {
       await this.queueApplyText(entry);
     }
 
-    if (this.session.role !== "viewer" && entry.serverStateVector) {
+    if (this.session.role !== "viewer" && entry.serverStateVector && entry.pendingUpdates.length === 0) {
       const missingFromServer = Y.encodeStateAsUpdate(entry.ydoc, entry.serverStateVector);
       if (missingFromServer.byteLength > MAX_PENDING_BYTES) {
         this.output?.appendLine("Unsynchronized Yjs state for " + entry.path + " exceeds the 16 MiB transfer limit.");
       }
       if (missingFromServer.byteLength > 2) {
-        entry.pendingUpdates = [missingFromServer];
+        entry.pendingUpdates = [{ bytes: missingFromServer, operationId: randomUUID() }];
         entry.pendingBytes = missingFromServer.byteLength;
       } else {
         entry.pendingUpdates = [];

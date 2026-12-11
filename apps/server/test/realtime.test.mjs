@@ -594,6 +594,46 @@ test("Yjs document sync is session-scoped and viewer writes are rejected", { tim
   }
 });
 
+test("document update ACK is sent only after durable append and duplicate retries return the original sequence", { timeout: 15000 }, async () => {
+  const documentRepository = new InMemoryDocumentRepository();
+  const env = await setup({ documentRepository });
+  const source = createSharedDocument();
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const queue = createMessageQueue(owner);
+    await once(owner, "open");
+    assert.equal((await queue.next("session.snapshot")).type, "session.snapshot");
+    sendEnvelope(owner, "document.open", { documentId: "ack-doc" }, host.sessionId);
+    assert.equal((await queue.next("document.sync.response")).type, "document.sync.response");
+
+    source.getText().insert(0, "durably acknowledged");
+    const updateBase64 = Buffer.from(source.encodeState()).toString("base64");
+    const operationId = "2f1b5a7e-4b8d-4a3c-9a21-8f7d6c5b4a30";
+    const payload = { documentId: "ack-doc", operationId, updateBase64, clientSequence: 1 };
+
+    sendEnvelope(owner, "document.update", payload, host.sessionId);
+    const firstAck = await queue.next("document.update.ack");
+    assert.equal(firstAck.payload.operationId, operationId);
+    assert.equal(firstAck.payload.serverSequence, 1);
+    assert.equal((await documentRepository.getUpdates({
+      sessionId: host.sessionId, documentId: "ack-doc"
+    })).length, 1);
+
+    sendEnvelope(owner, "document.update", payload, host.sessionId);
+    const retryAck = await queue.next("document.update.ack");
+    assert.equal(retryAck.payload.operationId, operationId);
+    assert.equal(retryAck.payload.serverSequence, firstAck.payload.serverSequence);
+    assert.equal((await documentRepository.getUpdates({
+      sessionId: host.sessionId, documentId: "ack-doc"
+    })).length, 1);
+    owner.close();
+  } finally {
+    source.destroy();
+    await env.close();
+  }
+});
+
 test("document updates are replayed after the realtime gateway restarts", { timeout: 15000 }, async () => {
   const sessionRepository = new InMemorySessionRepository();
   const documentRepository = new InMemoryDocumentRepository();
@@ -707,16 +747,29 @@ test("stale durable replicas receive a resynchronization error and are not broad
     assert.equal((await nextMessage(secondConnection)).type, "document.sync.response");
 
     source.getText().insert(0, "must not be broadcast");
+    const updateBase64 = Buffer.from(source.encodeState()).toString("base64");
     sendEnvelope(owner, "document.update", {
       documentId: "fail-closed-doc",
-      updateBase64: Buffer.from(source.encodeState()).toString("base64"),
+      operationId: "2f1b5a7e-4b8d-4a3c-9a21-8f7d6c5b4a31",
+      updateBase64,
       clientSequence: 1
     }, host.sessionId);
 
-    const error = await nextMessage(owner, "stale replica protocol error");
-    assert.equal(error.type, "protocol.error");
-    assert.equal(error.payload.code, "DOCUMENT_STALE");
-    assert.match(error.payload.message, /newer document version/);
+    const rejected = await nextMessage(owner, "stale durable update rejection");
+    assert.equal(rejected.type, "document.update.rejected");
+    assert.equal(rejected.payload.code, "DOCUMENT_STALE");
+    assert.match(rejected.payload.message, /Keep it pending/);
+    await expectNoMessage(secondConnection);
+
+    sendEnvelope(owner, "document.update", {
+      documentId: "fail-closed-doc",
+      updateBase64,
+      clientSequence: 1
+    }, host.sessionId);
+    const legacyError = await nextMessage(owner, "legacy stale replica protocol error");
+    assert.equal(legacyError.type, "protocol.error");
+    assert.equal(legacyError.payload.code, "DOCUMENT_STALE");
+    assert.match(legacyError.payload.message, /newer document version/);
     await expectNoMessage(secondConnection);
     assert.equal((await backing.getUpdates({
       sessionId: host.sessionId,
@@ -769,7 +822,8 @@ test("chunked Yjs updates are permission-checked, persisted as snapshots, and re
     assert.ok(update.byteLength > 64 * 1024);
     const outboundStartPromise = observerMessages.next("document.transfer.start");
     const outboundCompletePromise = observerMessages.next("document.transfer.complete");
-    const ownerTransferErrorPromise = nextMessage(owner, "owner transfer error");
+    const ownerTransferErrorPromise = nextMessageType(owner, "protocol.error", "owner transfer error");
+    const ownerTransferAckPromise = nextMessageType(owner, "document.transfer.ack", "owner transfer commit ACK");
     const transferId = randomUUID();
     const chunkSize = 48 * 1024;
     sendEnvelope(owner, "document.transfer.start", {
@@ -790,6 +844,8 @@ test("chunked Yjs updates are permission-checked, persisted as snapshots, and re
       ownerTransferErrorPromise.then((value) => ({ kind: "error", value }))
     ]);
     assert.equal(outcome.kind, "outbound", JSON.stringify(outcome.value));
+    const ownerAck = await ownerTransferAckPromise;
+    assert.equal(ownerAck.payload.transferId, transferId);
     const start = outcome.value;
     assert.equal(start.type, "document.transfer.start");
     const received = Buffer.alloc(start.payload.totalBytes);

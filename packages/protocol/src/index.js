@@ -18,12 +18,15 @@ export const MESSAGE_TYPES = Object.freeze([
   "document.sync.request",
   "document.sync.response",
   "document.update",
+  "document.update.ack",
+  "document.update.rejected",
   "document.awareness",
   "document.awareness.remove",
   "document.close",
   "document.transfer.start",
   "document.transfer.chunk",
   "document.transfer.complete",
+  "document.transfer.ack",
   "document.transfer.abort",
   "permission.changed",
   "terminal.request",
@@ -102,8 +105,15 @@ const payloadValidators = {
   "document.update": (p) =>
     isDocumentRef(p) &&
     isBase64WithinLimit(p.updateBase64, MAX_DOCUMENT_UPDATE_BYTES) &&
+    (p.operationId === undefined || isTransferId(p.operationId)) &&
     ((Number.isSafeInteger(p.clientSequence) && p.clientSequence >= 0 && p.serverSequence === undefined) ||
       (p.clientSequence === undefined && Number.isSafeInteger(p.serverSequence) && p.serverSequence >= 0)),
+  "document.update.ack": (p) =>
+    isDocumentRef(p) && isTransferId(p.operationId) &&
+    Number.isSafeInteger(p.serverSequence) && p.serverSequence >= 0,
+  "document.update.rejected": (p) =>
+    isDocumentRef(p) && isTransferId(p.operationId) &&
+    isNonEmptyString(p.code, 80) && isNonEmptyString(p.message, 240),
   "document.awareness": (p) =>
     isDocumentRef(p) &&
     isRecord(p.state) &&
@@ -135,6 +145,7 @@ const payloadValidators = {
     Number.isSafeInteger(p.chunkIndex) && p.chunkIndex >= 0 &&
     isBase64WithinLimit(p.dataBase64, MAX_DOCUMENT_TRANSFER_CHUNK_BYTES),
   "document.transfer.complete": (p) => isDocumentRef(p) && isTransferId(p.transferId),
+  "document.transfer.ack": (p) => isDocumentRef(p) && isTransferId(p.transferId),
   "document.transfer.abort": (p) => isDocumentRef(p) && isTransferId(p.transferId),
   "permission.changed": (p) =>
     isRecord(p) &&
