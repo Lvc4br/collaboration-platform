@@ -390,6 +390,12 @@ class DocumentSyncManager {
     }
     const entry = this.entries.get(payload.documentId);
     if (!entry) return;
+    if (message.type === "document.update.rejected") {
+      this.output?.appendLine(
+        `Server did not confirm the pending update for ${entry.path}: ${payload.code} — ${payload.message}`
+      );
+      return;
+    }
     if (message.type === "document.awareness.remove") {
       entry.remoteAwareness.delete(payload.participantId);
       this.renderAwareness(entry);
