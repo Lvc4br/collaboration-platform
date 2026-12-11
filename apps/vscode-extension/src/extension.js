@@ -2,6 +2,7 @@ const vscode = require("vscode");
 const WebSocket = require("ws");
 const { createHash, randomUUID } = require("node:crypto");
 const { DocumentSyncManager } = require("./document-sync");
+const { DocumentRecoveryStore } = require("./document-recovery-store");
 const { DocumentTransferReceiver } = require("./document-transfer");
 const { applyParticipantRoles } = require("./participant-roles");
 const { SharedTerminalManager } = require("./shared-terminal-manager");
@@ -716,6 +717,7 @@ function activate(context) {
     if (documentSync) return;
     documentSync = new DocumentSyncManager({
       vscode, session,
+      recoveryStore: new DocumentRecoveryStore({ storagePath: context.globalStorageUri.fsPath }),
       sendMessage: (type, payload) => realtime?.sendMessage(type, payload) ?? false,
       sendDocumentUpdate: (documentId, update, sequence, operationId) =>
         realtime?.sendDocumentUpdate(documentId, update, sequence, operationId) ?? Promise.resolve(false),
