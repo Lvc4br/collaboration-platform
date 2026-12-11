@@ -83,7 +83,7 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     assert.equal(stored.rows[0].event_type, "document.updated");
     assert.equal(Number(stored.rows[0].aggregate_sequence), 1);
     assert.deepEqual(stored.rows[0].payload, {
-      sessionId, documentId: "outbox-document", updateId: "committed-update", sequence: 2
+      sessionId, documentId: "outbox-document", updateId: "committed-update", sequence: 2, aggregateSequence: 1
     });
 
     const outbox = new PostgresOutboxRepository(pool);
