@@ -38,6 +38,13 @@ export class PostgresOutboxRepository {
            AND dead_lettered_at IS NULL
            AND available_at <= NOW()
            AND (locked_until IS NULL OR locked_until <= NOW())
+           AND NOT EXISTS (
+             SELECT 1
+             FROM collaboration_event_outbox AS earlier
+             WHERE earlier.aggregate_id = collaboration_event_outbox.aggregate_id
+               AND earlier.aggregate_sequence < collaboration_event_outbox.aggregate_sequence
+               AND earlier.published_at IS NULL
+           )
          ORDER BY outbox_id
          LIMIT $1
          FOR UPDATE SKIP LOCKED

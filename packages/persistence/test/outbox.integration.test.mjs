@@ -101,6 +101,29 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     assert.equal(await outbox.acknowledge({ workerId: owner, eventId: claimed.eventId }), false);
 
     await documents.appendUpdate({
+      sessionId, documentId: "outbox-document", updateId: "ordered-update-2",
+      update: Uint8Array.from([10, 11, 12])
+    });
+    await documents.appendUpdate({
+      sessionId, documentId: "outbox-document", updateId: "ordered-update-3",
+      update: Uint8Array.from([13, 14, 15])
+    });
+    const orderedFirst = await outbox.claim({ workerId: "gateway-order-a", limit: 10 });
+    assert.equal(orderedFirst.length, 1, "only the earliest unpublished event for an aggregate may be claimed");
+    assert.equal(orderedFirst[0].sequence, 2);
+    const blockedLater = await outbox.claim({ workerId: "gateway-order-b", limit: 10 });
+    assert.equal(blockedLater.length, 0, "a second worker must not overtake a leased earlier event");
+    assert.equal(await outbox.acknowledge({
+      workerId: "gateway-order-a", eventId: orderedFirst[0].eventId
+    }), true);
+    const orderedSecond = await outbox.claim({ workerId: "gateway-order-b", limit: 10 });
+    assert.equal(orderedSecond.length, 1);
+    assert.equal(orderedSecond[0].sequence, 3);
+    assert.equal(await outbox.acknowledge({
+      workerId: "gateway-order-b", eventId: orderedSecond[0].eventId
+    }), true);
+
+    await documents.appendUpdate({
       sessionId, documentId: "outbox-document", updateId: "lease-expiry-update",
       update: Uint8Array.from([6, 6, 6])
     });

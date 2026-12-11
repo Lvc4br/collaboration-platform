@@ -85,6 +85,28 @@ export class PostgresDocumentRepository {
     }
   }
 
+  async #nextAggregateSequence(client, aggregateId) {
+    const result = await client.query(
+      `INSERT INTO collaboration_event_aggregate_sequences (aggregate_id, last_sequence)
+       VALUES ($1, GREATEST(1, COALESCE((
+         SELECT MAX(aggregate_sequence) + 1
+         FROM collaboration_event_outbox WHERE aggregate_id = $1
+       ), 1)))
+       ON CONFLICT (aggregate_id)
+       DO UPDATE SET last_sequence = GREATEST(
+         collaboration_event_aggregate_sequences.last_sequence,
+         COALESCE((
+           SELECT MAX(aggregate_sequence)
+           FROM collaboration_event_outbox WHERE aggregate_id = $1
+         ), 0)
+       ) + 1,
+       updated_at = NOW()
+       RETURNING last_sequence`,
+      [aggregateId]
+    );
+    return Number(result.rows[0].last_sequence);
+  }
+
   async ensureDocument({ sessionId, documentId }) {
     validateDocumentKey(sessionId, documentId);
     await this.pool.query(
@@ -204,6 +226,7 @@ export class PostgresDocumentRepository {
         const aggregateKey = JSON.stringify([sessionId, documentId]);
         const eventId = `document.updated:${createHash("sha256").update(JSON.stringify([sessionId, documentId, updateId])).digest("hex")}`;
         const aggregateId = `document:${createHash("sha256").update(aggregateKey).digest("hex")}`;
+        const eventSequence = await this.#nextAggregateSequence(client, aggregateId);
         await client.query(
           `INSERT INTO collaboration_event_outbox
             (event_id, event_type, aggregate_id, aggregate_sequence, payload)
@@ -212,8 +235,8 @@ export class PostgresDocumentRepository {
           [
             eventId,
             aggregateId,
-            sequence,
-            JSON.stringify({ sessionId, documentId, updateId, sequence })
+            eventSequence,
+            JSON.stringify({ sessionId, documentId, updateId, sequence, aggregateSequence: eventSequence })
           ]
         );
       }
@@ -302,13 +325,14 @@ export class PostgresDocumentRepository {
       if (this.outboxEnabled) {
         const aggregateId = `document:${createHash("sha256").update(JSON.stringify([sessionId, documentId])).digest("hex")}`;
         const eventId = `document.compacted:${createHash("sha256").update(JSON.stringify([sessionId, documentId, throughSequence])).digest("hex")}`;
+        const eventSequence = await this.#nextAggregateSequence(client, aggregateId);
         await client.query(
           `INSERT INTO collaboration_event_outbox
             (event_id, event_type, aggregate_id, aggregate_sequence, payload)
            VALUES ($1, 'document.compacted', $2, $3, $4::jsonb)
            ON CONFLICT (event_id) DO NOTHING`,
-          [eventId, aggregateId, throughSequence + 1,
-            JSON.stringify({ sessionId, documentId, sequence: throughSequence })]
+          [eventId, aggregateId, eventSequence,
+            JSON.stringify({ sessionId, documentId, sequence: throughSequence, aggregateSequence: eventSequence })]
         );
       }
       await client.query(
@@ -361,13 +385,14 @@ export class PostgresDocumentRepository {
       if (this.outboxEnabled) {
         const aggregateId = `document:${createHash("sha256").update(JSON.stringify([sessionId, documentId])).digest("hex")}`;
         const eventId = `document.snapshot.stored:${createHash("sha256").update(JSON.stringify([sessionId, documentId, transferId])).digest("hex")}`;
+        const eventSequence = await this.#nextAggregateSequence(client, aggregateId);
         await client.query(
           `INSERT INTO collaboration_event_outbox
             (event_id, event_type, aggregate_id, aggregate_sequence, payload)
            VALUES ($1, 'document.snapshot.stored', $2, $3, $4::jsonb)
-           ON CONFLICT (event_type, aggregate_id, aggregate_sequence) DO NOTHING`,
-          [eventId, aggregateId, expectedSequence + 1,
-            JSON.stringify({ sessionId, documentId, sequence: expectedSequence })]
+           ON CONFLICT (event_id) DO NOTHING`,
+          [eventId, aggregateId, eventSequence,
+            JSON.stringify({ sessionId, documentId, sequence: expectedSequence, aggregateSequence: eventSequence })]
         );
       }
       await client.query(
