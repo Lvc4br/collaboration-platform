@@ -1,10 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const Y = require("yjs");
 const { DocumentSyncManager } = require("../src/document-sync.js");
+const { DocumentRecoveryStore } = require("../src/document-recovery-store.js");
 
 class FakeDocument {
   constructor(text = "", path = "src/app.js") {
@@ -66,7 +70,7 @@ class FakeWorkspace {
   }
 }
 
-function fixture({ text = "", role = "owner", path = "src/app.js" } = {}) {
+function fixture({ text = "", role = "owner", path = "src/app.js", recoveryStore } = {}) {
   const document = new FakeDocument(text, path);
   const workspace = new FakeWorkspace(document);
   const sentMessages = [];
@@ -106,6 +110,7 @@ function fixture({ text = "", role = "owner", path = "src/app.js" } = {}) {
   const manager = new DocumentSyncManager({
     vscode,
     session: { sessionId: "session-1", participantId: "participant-1", role },
+    recoveryStore,
     sendMessage: (type, payload) => {
       if (!connected) return false;
       sentMessages.push({ type, payload });
@@ -480,4 +485,65 @@ test("pending document updates are retained until ACK and reuse the operation ID
   assert.equal(entry.pendingUpdates.length, 0, "matching ACK clears the pending operation");
   env.manager.stop();
   empty.destroy();
+});
+
+test("restores pending Yjs updates after Extension Host restart and clears the journal only after ACK", async () => {
+  const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "collaboration-sync-recovery-"));
+  const recoveryStore = new DocumentRecoveryStore({ storagePath });
+  const empty = new Y.Doc();
+  let first;
+  let second;
+  try {
+    first = fixture({ recoveryStore });
+    first.setConnected(true);
+    first.manager.start();
+    first.manager.openAll();
+    const firstEntry = [...first.manager.entries.values()][0];
+    await firstEntry.recoveryReady;
+    await first.manager.handleMessage({
+      type: "document.sync.response",
+      payload: {
+        documentId: firstEntry.documentId,
+        stateVectorBase64: Buffer.from(Y.encodeStateVector(empty)).toString("base64"),
+        updateBase64: Buffer.from(Y.encodeStateAsUpdate(empty)).toString("base64")
+      }
+    });
+
+    first.manager.sendDocumentUpdate = async () => false;
+    first.document.text = "edit survives host restart";
+    first.workspace.fireChange(first.document);
+    await firstEntry.persistenceQueue;
+    await firstEntry.flushPromise;
+    assert.equal(firstEntry.pendingUpdates.length, 1);
+    const savedOperationId = firstEntry.pendingUpdates[0].operationId;
+    assert.equal((await recoveryStore.load("session-1", firstEntry.documentId))[0].operationId, savedOperationId);
+    first.manager.stop();
+
+    second = fixture({ text: "edit survives host restart", recoveryStore });
+    second.setConnected(true);
+    second.manager.start();
+    second.manager.openAll();
+    const restoredEntry = [...second.manager.entries.values()][0];
+    await restoredEntry.recoveryReady;
+    assert.equal(restoredEntry.pendingUpdates.length, 1);
+    assert.equal(restoredEntry.pendingUpdates[0].operationId, savedOperationId);
+    assert.equal(restoredEntry.text.toString(), "edit survives host restart");
+
+    await second.manager.handleMessage({
+      type: "document.sync.response",
+      payload: {
+        documentId: restoredEntry.documentId,
+        stateVectorBase64: Buffer.from(Y.encodeStateVector(empty)).toString("base64"),
+        updateBase64: Buffer.from(Y.encodeStateAsUpdate(empty)).toString("base64")
+      }
+    });
+    await restoredEntry.flushPromise;
+    assert.equal(restoredEntry.pendingUpdates.length, 0);
+    assert.deepEqual(await recoveryStore.load("session-1", restoredEntry.documentId), []);
+  } finally {
+    first?.manager.stop();
+    second?.manager.stop();
+    empty.destroy();
+    await fs.rm(storagePath, { recursive: true, force: true });
+  }
 });
