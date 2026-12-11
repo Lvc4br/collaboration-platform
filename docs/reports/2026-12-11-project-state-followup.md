@@ -189,3 +189,6 @@ Foram adicionados testes unitários da condição SQL e teste de integração Po
 
 
 **Primeira execução de CI da PR #102:** lint, testes da extensão no Windows, build de imagem/stack self-hosted e empacotamento VSIX passaram. A suíte de persistência encontrou quatro falhas nos testes: três mocks PostgreSQL não retornavam o novo contador agregado e uma asserção de payload não considerava `aggregateSequence`. Os testes foram atualizados para refletir a nova consulta e o contrato do evento. A nova execução para o head atual `4a4f9200f16d96bafade0f0b24c9c9a24c0375a3` ainda precisa ser observada; não declarar validação aprovada até a conclusão.
+
+
+**Segunda execução da CI:** os mocks e payload de `document.updated` foram corrigidos; a suíte passou por essa etapa e encontrou duas asserções restantes nos payloads de compactação e snapshot transferido, que também passaram a carregar `aggregateSequence`. As duas asserções foram ajustadas para as sequências 6 e 7 observadas no fluxo de integração. A próxima execução no novo head ainda precisa confirmar a aprovação completa.
