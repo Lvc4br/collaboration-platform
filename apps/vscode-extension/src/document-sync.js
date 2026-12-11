@@ -76,6 +76,7 @@ class DocumentSyncManager {
     for (const entry of this.entries.values()) {
       entry.synced = false;
       entry.initialSyncing = true;
+      entry.openSent = false;
       if (this.recoveryStore) {
         void entry.recoveryReady.then(() => this.sendOpen(entry)).catch(() => {});
       } else {
