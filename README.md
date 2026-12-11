@@ -2,9 +2,11 @@
 
 > Open-source collaborative development platform for code editors. The first client is Visual Studio Code; the protocol and server are designed to remain editor-independent.
 
-**Project status: pre-alpha / active development.** The current feature branch chain implements real-time collaborative text editing, participant presence, cursor and selection awareness, session roles, PostgreSQL-backed multi-gateway coordination, invitation expiry/rotation/revocation, rotating session credentials, a VS Code extension, and an early host-approved shared-terminal workflow. The terminal uses a pipe-based shell rather than a true PTY and is not full Live Share parity. Work is developed through stacked draft pull requests; these changes are not yet merged into `main` or declared production-ready.
+**Project status: pre-alpha / active development.** The feature-branch chain includes real-time collaborative text editing, participant presence, cursor/selection awareness, session roles, PostgreSQL-backed multi-gateway coordination, invitation lifecycle, rotating session credentials, a VS Code extension, and an early host-approved shared-terminal pilot. The terminal is pipe-based (not PTY) and is not full Live Share parity. Changes remain in stacked Draft pull requests; they are not all merged into `main`, and the project is not production-ready.
 
-## What works on the current feature line
+**Current release gate:** PR #97 proposes an additive PostgreSQL migration for empty-document snapshot receipts at sequence zero. It is awaiting CI and real-PostgreSQL integration validation. Critical work remains for post-commit document acknowledgements, durable local recovery, outbox ordering, multi-gateway consistency, document path authorization, and operational acceptance. See the [latest project-state report](docs/reports/2026-12-11-project-state-followup.md) and [roadmap](docs/roadmap/README.md).
+
+## What exists on the current feature line
 
 ### Collaboration and sessions
 - Create, join, inspect, and leave collaboration sessions.
@@ -14,10 +16,10 @@
 - Per-session participant and connection limits, distributed rate limits, and bounded message queues.
 
 ### Collaborative editing
-- Yjs-based shared text documents with durable PostgreSQL snapshots and update journal.
-- Cross-gateway document update fan-out and consistent document-state recovery.
+- Yjs-based shared text documents with PostgreSQL snapshots and update journal.
+- Cross-gateway document update fan-out and document-state recovery paths.
 - Chunked large-document transfers with integrity verification and bounded resource use.
-- Offline update reconciliation after reconnect.
+- Offline update reconciliation after reconnect (currently insufficient for process-restart durability).
 - Participant-colored cursor and selection awareness using Yjs-relative anchors.
 
 ### Visual Studio Code extension
@@ -32,15 +34,17 @@
 - Numbered database migrations, backup/restore commands, retention safeguards, and Caddy TLS reverse-proxy example.
 - PostgreSQL-backed leases and notification streams for multi-gateway coordination.
 
-## What is not implemented yet
+## What is not complete
 
+- Post-commit ACK protocol and durable client-side document recovery across Extension Host restarts.
+- Globally ordered outbox publication for each aggregate under concurrent workers and retries.
+- Fully race-free cross-gateway document opening and complete presence/awareness behavior in the alternative transport.
+- Explicit per-session document allowlists and robust realpath/symlink containment.
 - Production identity, hardened account authentication, organization management, and SSO.
-- Full PTY terminal parity, debugger, port forwarding, and remote execution beyond the explicitly approved shared-terminal pilot.
-- A local execution agent wired to operating-system capabilities.
-- Browser dashboard, public SDK, additional editor clients, P2P transport, and authenticated relay.
+- Full PTY terminal parity, OS sandboxing, cross-gateway terminal relay, debugger, and port forwarding.
 - Production operations, monitoring, disaster-recovery exercises, multi-region guarantees, and Marketplace publication.
 
-The shared-terminal pilot can execute commands on the host only after an explicit local approval prompt, starting in the selected workspace directory and bounded by the grant lifetime. The workspace is not a filesystem sandbox: commands run with the host user's normal OS permissions and may access other files. It is pipe-based: full-screen interactive programs and TTY-dependent tools are unsupported; avoid detached/background processes because process-tree cleanup is platform-dependent. Cross-gateway terminal relay is not implemented. Arbitrary filesystem access is not provided. Do not expose an unreviewed deployment to untrusted networks.
+The shared-terminal pilot can execute commands on the host only after an explicit local approval prompt, starting in the selected workspace directory and bounded by the grant lifetime. The workspace is not a filesystem sandbox: commands run with the host user's normal OS permissions and may access other files. It is pipe-based: full-screen interactive programs and TTY-dependent tools are unsupported; avoid detached/background processes because process-tree cleanup is platform-dependent. Cross-gateway terminal relay is not implemented. Do not expose an unreviewed deployment to untrusted networks. Keep this pilot out of a stable general release until isolation, lifecycle and relay are addressed.
 
 ## Architecture
 
@@ -87,7 +91,7 @@ npm run package:vsix --workspace collaboration-platform-vscode
 
 The resulting VSIX is a local build artifact. CI artifacts are temporary validation outputs, not Marketplace releases.
 
-For a small team pilot using PostgreSQL and HTTPS, follow the [TCC pilot deployment and two-computer acceptance guide](docs/deployment/tcc-pilot.md). A Vercel Functions deployment is under evaluation; see the [Vercel Functions pilot architecture gate](docs/deployment/vercel-functions-pilot.md). It is not yet deployable and does not replace the validated self-host baseline.
+For a small team pilot using PostgreSQL and HTTPS, follow the [TCC pilot deployment and two-computer acceptance guide](docs/deployment/tcc-pilot.md). A Vercel Functions deployment is under evaluation; see the [Vercel Functions pilot architecture gate](docs/deployment/vercel-functions-pilot.md). It is not yet validated as deployable and does not replace the self-host baseline.
 
 ## Development workflow
 
@@ -96,6 +100,7 @@ For a small team pilot using PostgreSQL and HTTPS, follow the [TCC pilot deploym
 - Include tests and documentation with behavior changes.
 - Keep security-sensitive functionality opt-in, least-privilege, and auditable.
 - Never commit credentials, access tokens, private keys, or real session data.
+- Do not create a `v1.0.0` tag until all release gates in the roadmap pass on the exact candidate commit.
 
 ## License
 

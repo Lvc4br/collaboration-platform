@@ -1,6 +1,6 @@
 # Roadmap
 
-This roadmap distinguishes delivered work on the current feature line from planned work. A checked item means implementation and tests exist in the draft feature-branch chain; it does not mean the work has been merged into `main` or is production-ready.
+This roadmap distinguishes delivered work on the current feature line from planned work. A checked item means implementation and tests exist in the draft feature-branch chain; it does not mean the work has been merged into `main` or is production-ready. Current audit and release gates: [project-state report, 2026-12-11](../reports/2026-12-11-project-state-followup.md).
 
 ## M0 — Foundation
 - [x] Public repository and Apache-2.0 license.
@@ -42,11 +42,17 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] CRDT update transport, durable journal, snapshots, and compaction.
 - [x] Large initial/incremental sync and large updates through chunked transfers.
 - [x] VS Code local/remote text synchronization and viewer read-only behavior.
-- [x] Offline local update reconciliation and reconnect tests.
+- [x] Offline local update reconciliation and reconnect tests (in-memory lifetime only; restart durability remains open).
 - [x] Remote cursors/selections with Yjs relative cursor anchors.
 - [x] Multi-instance durable document update fan-out through PostgreSQL notifications and consistent snapshot/journal reads.
 - [x] Cross-gateway cursor/selection awareness leases, fan-out, removal, and recovery from listener interruption.
 - [x] Real PostgreSQL two-gateway integration coverage for document updates and awareness.
+- [ ] Post-commit document update ACKs, stable operation IDs, retry deduplication and durable local recovery across Extension Host restart (P0).
+- [ ] Snapshot transfer ACK after database commit; retain transfer buffers until acknowledged (P0).
+- [ ] Empty-document snapshot receipt sequence-zero constraint: proposed additive migration in PR #97; await CI and real PostgreSQL integration tests before marking complete (P0).
+- [ ] Monotonic aggregate outbox sequence and strict per-aggregate publication order across workers/retries (P0).
+- [ ] Race-free document.open registration/reconciliation across gateways (P1).
+- [ ] Session/workspace document allowlist, realpath/symlink containment, and cross-session access tests (P1).
 - [ ] Broader concurrency, fuzzing, and long-running session tests.
 
 ## M4 — VS Code product experience
@@ -62,6 +68,7 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] Screen-reader labels for session/participant trees and Brazilian Portuguese localization for manifest and runtime UI.
 - [x] Owner-only invitation rotation/revocation commands, expiry display, and pt-BR localization.
 - [x] Atomic SecretStorage credential pair, proactive refresh, cross-window operation coordination, realtime reconnect with rotated access token, and rejoin recovery that preserves unsent local edits in memory.
+- [ ] Durable document cache and pending-update journal using VS Code global storage.
 - [ ] Broader accessibility audit, additional locales, UX polish, and Marketplace release.
 
 ## M5 — Secure local capabilities
@@ -80,7 +87,18 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] Single-host Docker Compose self-hosting baseline with PostgreSQL, mounted secrets, loopback binding, and container hardening.
 - [x] PostgreSQL backup/restore, safe backup retention, Caddy TLS/reverse-proxy baseline, and self-hosted restart/persistence CI verification.
 - [ ] Vercel Functions deployment adapter, Hobby-duration reconnect acceptance, cross-instance terminal feature gating/relay, and PostgreSQL LISTEN/NOTIFY connection-topology validation (architecture investigation documented; not deployable yet).
+- [ ] Upstash transport failure, trimming, ordering, deduplication, and presence/awareness acceptance.
 - [ ] Broader production operations, monitoring, disaster-recovery drills, and multi-region deployment.
 - [ ] P2P and authenticated relay fallback.
 - [ ] Public SDK, plugin API, and additional editor adapters.
 - [ ] Organizations, SSO, retention, audit export, and operational hardening.
+
+## Release gates — v1.0.0
+- [ ] All P0/P1 issues applicable to the selected release scope closed with regression tests.
+- [ ] CI green on the exact release candidate SHA.
+- [ ] VSIX install, upgrade, rollback and clean-profile validation.
+- [ ] Two-computer acceptance: simultaneous edits, roles, disconnect/reconnect, Extension Host restart and recovery.
+- [ ] Security review, threat-model updates and documented terminal scope (recommendation: exclude shared terminal from stable v1.0.0).
+- [ ] Backup/restore rehearsal and operational runbook.
+- [ ] Protocol/server/extension version compatibility and release policy verified.
+- [ ] No production release until explicit release approval.
