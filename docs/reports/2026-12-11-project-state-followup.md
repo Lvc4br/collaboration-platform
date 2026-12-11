@@ -134,3 +134,17 @@ A execução inicial da CI no SHA `265867830fd31fa95fe01bdc6682b894537da6ee` fal
 2. O teste de transferência em chunks esperava receber imediatamente o relay no socket do autor; agora diferencia o ACK de persistência enviado ao autor do relay recebido pelo observador e verifica o `transferId`.
 
 O workflow de empacotamento/testes da extensão passou naquele SHA. A CI principal ainda estava falhando no SHA anterior, e não havia execução concluída para o SHA mais recente `b4fb3eb0f8bb59468e48c16015f4a7131d228cc7` no momento desta atualização. Portanto, as duas correções estão commitadas, mas ainda não estão validadas por uma execução posterior.
+
+
+### Resultado de CI — SHA `258e5af7bf5260825450a9733a9a665f1d444b97`
+
+A execução mais recente observada para o código e testes desta etapa concluiu com sucesso:
+- workflow **CI**: sucesso;
+- testes de backend: **208 passaram, 0 falharam**;
+- testes de persistência/integration no job: **48 passaram, 0 falharam**;
+- validação da extensão VS Code no job Windows: sucesso;
+- workflow **Package VS Code extension**: sucesso.
+
+O teste adicional de rejeição pós-commit/stale foi incluído no SHA `258e5af7bf5260825450a9733a9a665f1d444b97`, e a CI desse SHA também concluiu com sucesso. Isso valida a suíte automatizada executada pelo pipeline, mas não substitui o aceite manual em duas máquinas nem comprova recuperação após reinício do Extension Host.
+
+**Conclusão desta etapa:** o fluxo de ACK pós-commit e os testes automatizados correspondentes estão implementados na branch e a CI está verde no SHA acima. A PR #100 continua Draft e não integrada. Persistência local durável após reinício do Extension Host continua como o próximo P0.
