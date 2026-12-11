@@ -631,9 +631,10 @@ export function attachRealtime(server, {
         return;
       }
       const update = decode(payload.updateBase64);
-      const updateId = createHash("sha256")
-        .update(`${participant.id}:${message.messageId}`)
-        .digest("hex");
+      const operationId = payload.operationId;
+      const updateId = operationId
+        ? createHash("sha256").update(`${participant.id}:${operationId}`).digest("hex")
+        : createHash("sha256").update(`${participant.id}:${message.messageId}`).digest("hex");
 
       await enqueueDocumentWrite(entry, async () => {
         // Validate against a temporary copy before committing bytes to durable storage.
@@ -645,13 +646,33 @@ export function attachRealtime(server, {
           candidate.destroy();
         }
 
-        const stored = await documentRepository.appendUpdate({
-          sessionId: socket.sessionId,
-          documentId,
-          updateId,
-          update,
-          expectedSequence: entry.lastSequence
-        });
+        let stored;
+        try {
+          stored = await documentRepository.appendUpdate({
+            sessionId: socket.sessionId,
+            documentId,
+            updateId,
+            update,
+            expectedSequence: entry.lastSequence
+          });
+        } catch (error) {
+          if (operationId) {
+            safeSend(socket, createEnvelope({
+              type: "document.update.rejected",
+              sessionId: socket.sessionId,
+              senderId: "server",
+              payload: {
+                documentId,
+                operationId,
+                code: /stale|sequence/i.test(error.message) ? "DOCUMENT_STALE" : "PERSISTENCE_FAILED",
+                message: "The document update was not confirmed as persisted. Keep it pending and retry after resolving the error."
+              }
+            }));
+          } else {
+            sendProtocolError(socket, socket.sessionId, "DOCUMENT_PERSISTENCE_FAILED", "The document update could not be persisted.");
+          }
+          return;
+        }
         entry.shared.applyUpdate(update, socket);
         if (stored.stored) {
           entry.lastSequence = stored.sequence;
@@ -670,6 +691,15 @@ export function attachRealtime(server, {
           }
         }
         requestOutboxDispatch();
+
+        if (operationId) {
+          safeSend(socket, createEnvelope({
+            type: "document.update.ack",
+            sessionId: socket.sessionId,
+            senderId: "server",
+            payload: { documentId, operationId, serverSequence: stored.sequence }
+          }));
+        }
 
         broadcastDocument(entry, createEnvelope({
           type: "document.update",
