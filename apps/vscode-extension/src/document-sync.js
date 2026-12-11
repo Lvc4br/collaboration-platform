@@ -3,6 +3,7 @@ const { createHash, randomUUID } = require("node:crypto");
 
 const LOCAL_ORIGIN = Symbol("collaboration-local");
 const REMOTE_ORIGIN = Symbol("collaboration-remote");
+const RECOVERY_ORIGIN = Symbol("collaboration-recovery");
 const MAX_PENDING_BYTES = 16 * 1024 * 1024;
 const normalizeText = (value) => value.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 const EXCLUDED_DIRECTORIES = new Set([".git", "node_modules", ".venv", "venv", "dist", "build", "coverage", ".ssh", ".aws", ".gnupg"]);
@@ -35,8 +36,9 @@ function documentIdentity(vscode, document) {
 }
 
 class DocumentSyncManager {
-  constructor({ vscode, session, sendMessage, sendDocumentUpdate, output }) {
+  constructor({ vscode, session, sendMessage, sendDocumentUpdate, recoveryStore, output }) {
     this.vscode = vscode;
+    this.recoveryStore = recoveryStore ?? null;
     this.session = session;
     this.sendMessage = sendMessage;
     this.sendDocumentUpdate = sendDocumentUpdate;
@@ -74,11 +76,39 @@ class DocumentSyncManager {
     for (const entry of this.entries.values()) {
       entry.synced = false;
       entry.initialSyncing = true;
-      entry.openSent = this.sendMessage("document.open", {
-        documentId: entry.documentId,
-        path: entry.path
-      }) === true;
+      if (this.recoveryStore) {
+        void entry.recoveryReady.then(() => this.sendOpen(entry)).catch(() => {});
+      } else {
+        this.sendOpen(entry);
+      }
     }
+  }
+
+  sendOpen(entry) {
+    if (entry.recoveryError) return false;
+    if (entry.openSent) return true;
+    entry.openSent = this.sendMessage("document.open", {
+      documentId: entry.documentId,
+      path: entry.path
+    }) === true;
+    return entry.openSent;
+  }
+
+  persistPending(entry) {
+    if (!this.recoveryStore) return Promise.resolve();
+    const operations = entry.pendingUpdates.map((item) => ({
+      operationId: item.operationId,
+      bytes: new Uint8Array(item.bytes)
+    }));
+    const save = entry.persistenceQueue.then(async () => {
+      await this.recoveryStore.save(this.session.sessionId, entry.documentId, operations);
+      entry.persistenceError = null;
+    });
+    entry.persistenceQueue = save.catch((error) => {
+      entry.persistenceError = error;
+      this.output?.appendLine(`Could not persist pending edits for ${entry.path}: ${error.message}`);
+    });
+    return save;
   }
 
   openDocument(document, deferSend = false) {
@@ -111,6 +141,9 @@ class DocumentSyncManager {
       applyingRemote: false,
       pendingUpdates: [],
       pendingBytes: 0,
+      recoveryReady: Promise.resolve(),
+      persistenceQueue: Promise.resolve(),
+      persistenceError: null,
       clientSequence: 0,
       serverStateVector: null,
       flushing: false,
@@ -132,8 +165,27 @@ class DocumentSyncManager {
 
     this.entries.set(entry.documentId, entry);
     this.byUri.set(uriKey, entry);
-    if (this.sendMessage("document.open", { documentId: entry.documentId, path: entry.path }) === true) {
-      entry.openSent = true;
+    if (this.recoveryStore) {
+      entry.recoveryReady = this.recoveryStore.load(this.session.sessionId, entry.documentId)
+        .then((operations) => {
+          entry.pendingUpdates = operations;
+          entry.pendingBytes = operations.reduce((total, operation) => total + operation.bytes.byteLength, 0);
+          for (const operation of operations) {
+            Y.applyUpdate(entry.ydoc, operation.bytes, RECOVERY_ORIGIN);
+          }
+        })
+        .catch((error) => {
+          entry.recoveryError = error;
+          this.output?.appendLine(`Could not restore pending edits for ${entry.path}: ${error.message}`);
+          throw error;
+        });
+    }
+    if (!deferSend) {
+      if (this.recoveryStore) {
+        void entry.recoveryReady.then(() => this.sendOpen(entry)).catch(() => {});
+      } else {
+        this.sendOpen(entry);
+      }
     }
     return entry;
   }
@@ -179,6 +231,7 @@ class DocumentSyncManager {
       entry.pendingUpdates.push({ bytes, operationId: randomUUID() });
       entry.pendingBytes += bytes.byteLength;
     }
+    void this.persistPending(entry).catch(() => {});
     void this.flushPending(entry);
   }
 
@@ -188,6 +241,8 @@ class DocumentSyncManager {
     entry.flushing = true;
     entry.flushPromise = (async () => {
       while (entry.pendingUpdates.length > 0 && entry.synced) {
+        await entry.persistenceQueue;
+        if (entry.persistenceError) break;
         const pending = entry.pendingUpdates[0];
         const nextSequence = entry.clientSequence + 1;
         const sent = await this.sendDocumentUpdate(entry.documentId, pending.bytes, nextSequence, pending.operationId);
@@ -195,6 +250,11 @@ class DocumentSyncManager {
         entry.pendingUpdates.shift();
         entry.pendingBytes -= pending.bytes.byteLength;
         entry.clientSequence = nextSequence;
+        try {
+          await this.persistPending(entry);
+        } catch {
+          break;
+        }
       }
     })();
     try {
