@@ -26,6 +26,7 @@ export const MESSAGE_TYPES = Object.freeze([
   "document.transfer.start",
   "document.transfer.chunk",
   "document.transfer.complete",
+  "document.transfer.ack",
   "document.transfer.abort",
   "permission.changed",
   "terminal.request",
@@ -144,6 +145,7 @@ const payloadValidators = {
     Number.isSafeInteger(p.chunkIndex) && p.chunkIndex >= 0 &&
     isBase64WithinLimit(p.dataBase64, MAX_DOCUMENT_TRANSFER_CHUNK_BYTES),
   "document.transfer.complete": (p) => isDocumentRef(p) && isTransferId(p.transferId),
+  "document.transfer.ack": (p) => isDocumentRef(p) && isTransferId(p.transferId),
   "document.transfer.abort": (p) => isDocumentRef(p) && isTransferId(p.transferId),
   "permission.changed": (p) =>
     isRecord(p) &&
