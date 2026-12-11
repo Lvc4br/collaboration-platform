@@ -189,3 +189,14 @@ Foram adicionados testes unitários da condição SQL e teste de integração Po
 
 
 **Primeira execução de CI da PR #102:** lint, testes da extensão no Windows, build de imagem/stack self-hosted e empacotamento VSIX passaram. A suíte de persistência encontrou quatro falhas nos testes: três mocks PostgreSQL não retornavam o novo contador agregado e uma asserção de payload não considerava `aggregateSequence`. Os testes foram atualizados para refletir a nova consulta e o contrato do evento. A nova execução para o head atual `4a4f9200f16d96bafade0f0b24c9c9a24c0375a3` ainda precisa ser observada; não declarar validação aprovada até a conclusão.
+
+
+## 13. P1 — Corrida de registro de réplica durante document.open
+
+A auditoria identificou uma janela entre a leitura do estado PostgreSQL e o registro da réplica em memória do gateway. Um commit confirmado nessa janela podia gerar uma notificação recebida quando ainda não havia entrada local; o evento era ignorado e a réplica podia iniciar defasada.
+
+A correção registra a entrada com uma barreira `ready` na fila serializada antes de uma segunda leitura autoritativa. Eventos recebidos após o registro ficam enfileirados atrás dessa reconciliação; commits anteriores ao registro são capturados pela segunda leitura. Chamadas concorrentes a `document.open` aguardam a barreira.
+
+Foi adicionado teste determinístico com dois gateways e leitura remota pausada: um update é confirmado durante a abertura remota, e o estado inicial do gateway remoto precisa incluir o texto confirmado.
+
+**Validação pendente:** a branch `fix/document-open-cross-gateway-race` ainda precisa passar pela CI e teste. A PR #102, da qual esta branch depende, também permanece sujeita à conclusão da CI de outbox.
