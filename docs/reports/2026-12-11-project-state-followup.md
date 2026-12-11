@@ -199,7 +199,7 @@ A correção registra a entrada com uma barreira `ready` na fila serializada ant
 
 Foi adicionado teste determinístico com dois gateways e leitura remota pausada: um update é confirmado durante a abertura remota, e o estado inicial do gateway remoto precisa incluir o texto confirmado.
 
-**Validação pendente:** a branch `fix/document-open-cross-gateway-race` ainda precisa passar pela CI e teste. A PR #102, da qual esta branch depende, também permanece sujeita à conclusão da CI de outbox.
+**Validação pendente:** a branch `fix/document-open-cross-gateway-race-v2` ainda precisa passar pela CI e teste. A PR #102, da qual esta branch depende, também permanece sujeita à conclusão da CI de outbox.
 
 
 **Atualização da segunda execução da CI da PR #102:** a suíte de persistência reduziu as falhas a duas asserções de payload, nos eventos de compactação e snapshot transferido. O diagnóstico foi confirmado nos logs: os eventos agora incluem `aggregateSequence: 6` e `aggregateSequence: 7`; ambas as expectativas foram corrigidas na branch base `fix/outbox-per-aggregate-ordering`. O próximo CI da cadeia (PR #103) deve validar o estado combinado. A PR #102 não deve ser marcada como aprovada antes disso.
