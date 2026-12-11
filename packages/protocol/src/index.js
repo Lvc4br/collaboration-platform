@@ -18,6 +18,8 @@ export const MESSAGE_TYPES = Object.freeze([
   "document.sync.request",
   "document.sync.response",
   "document.update",
+  "document.update.ack",
+  "document.update.rejected",
   "document.awareness",
   "document.awareness.remove",
   "document.close",
@@ -102,8 +104,15 @@ const payloadValidators = {
   "document.update": (p) =>
     isDocumentRef(p) &&
     isBase64WithinLimit(p.updateBase64, MAX_DOCUMENT_UPDATE_BYTES) &&
+    (p.operationId === undefined || isTransferId(p.operationId)) &&
     ((Number.isSafeInteger(p.clientSequence) && p.clientSequence >= 0 && p.serverSequence === undefined) ||
       (p.clientSequence === undefined && Number.isSafeInteger(p.serverSequence) && p.serverSequence >= 0)),
+  "document.update.ack": (p) =>
+    isDocumentRef(p) && isTransferId(p.operationId) &&
+    Number.isSafeInteger(p.serverSequence) && p.serverSequence >= 0,
+  "document.update.rejected": (p) =>
+    isDocumentRef(p) && isTransferId(p.operationId) &&
+    isNonEmptyString(p.code, 80) && isNonEmptyString(p.message, 240),
   "document.awareness": (p) =>
     isDocumentRef(p) &&
     isRecord(p.state) &&
