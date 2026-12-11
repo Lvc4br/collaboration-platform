@@ -186,3 +186,6 @@ A correção proposta aloca uma sequência própria por agregado de documento na
 Foram adicionados testes unitários da condição SQL e teste de integração PostgreSQL com dois workers, verificando que o segundo evento não é reivindicado até o ACK do primeiro.
 
 **Validação pendente:** alterações foram registradas na branch, mas ainda não executadas pelo CI nesta atualização. A correção não fecha o P0 até a CI e o teste PostgreSQL real passarem. Eventos antigos já publicados não são reordenados; lacunas históricas e dead-letters exigem ferramenta/rotina de reconciliação futura.
+
+
+**Primeira execução de CI da PR #102:** lint, testes da extensão no Windows, build de imagem/stack self-hosted e empacotamento VSIX passaram. A suíte de persistência encontrou quatro falhas nos testes: três mocks PostgreSQL não retornavam o novo contador agregado e uma asserção de payload não considerava `aggregateSequence`. Os testes foram atualizados para refletir a nova consulta e o contrato do evento. A nova execução para o head atual `4a4f9200f16d96bafade0f0b24c9c9a24c0375a3` ainda precisa ser observada; não declarar validação aprovada até a conclusão.
