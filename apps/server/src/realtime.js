@@ -775,6 +775,12 @@ export function attachRealtime(server, {
             expectedSequence: entry.lastSequence
           });
           requestOutboxDispatch();
+          safeSend(socket, createEnvelope({
+            type: "document.transfer.ack",
+            sessionId: socket.sessionId,
+            senderId: "server",
+            payload: { documentId, transferId: payload.transferId }
+          }));
           if (stored.stored) {
             entry.shared.applySnapshot(transferredUpdate);
             entry.updatesSinceSnapshot = 0;
