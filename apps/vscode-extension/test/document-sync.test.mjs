@@ -262,6 +262,7 @@ test("reconnect sync recomputes local updates missing from the server state vect
   env.setConnected(false);
   env.document.text = "offline edit";
   env.workspace.fireChange(env.document);
+  await entry.flushPromise;
   assert.equal(env.sentUpdates.length, 0);
 
   env.setConnected(true);
