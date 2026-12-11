@@ -594,6 +594,46 @@ test("Yjs document sync is session-scoped and viewer writes are rejected", { tim
   }
 });
 
+test("document update ACK is sent only after durable append and duplicate retries return the original sequence", { timeout: 15000 }, async () => {
+  const documentRepository = new InMemoryDocumentRepository();
+  const env = await setup({ documentRepository });
+  const source = createSharedDocument();
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const queue = createMessageQueue(owner);
+    await once(owner, "open");
+    assert.equal((await queue.next("session.snapshot")).type, "session.snapshot");
+    sendEnvelope(owner, "document.open", { documentId: "ack-doc" }, host.sessionId);
+    assert.equal((await queue.next("document.sync.response")).type, "document.sync.response");
+
+    source.getText().insert(0, "durably acknowledged");
+    const updateBase64 = Buffer.from(source.encodeState()).toString("base64");
+    const operationId = "2f1b5a7e-4b8d-4a3c-9a21-8f7d6c5b4a30";
+    const payload = { documentId: "ack-doc", operationId, updateBase64, clientSequence: 1 };
+
+    sendEnvelope(owner, "document.update", payload, host.sessionId);
+    const firstAck = await queue.next("document.update.ack");
+    assert.equal(firstAck.payload.operationId, operationId);
+    assert.equal(firstAck.payload.serverSequence, 1);
+    assert.equal((await documentRepository.getUpdates({
+      sessionId: host.sessionId, documentId: "ack-doc"
+    })).length, 1);
+
+    sendEnvelope(owner, "document.update", payload, host.sessionId);
+    const retryAck = await queue.next("document.update.ack");
+    assert.equal(retryAck.payload.operationId, operationId);
+    assert.equal(retryAck.payload.serverSequence, firstAck.payload.serverSequence);
+    assert.equal((await documentRepository.getUpdates({
+      sessionId: host.sessionId, documentId: "ack-doc"
+    })).length, 1);
+    owner.close();
+  } finally {
+    source.destroy();
+    await env.close();
+  }
+});
+
 test("document updates are replayed after the realtime gateway restarts", { timeout: 15000 }, async () => {
   const sessionRepository = new InMemorySessionRepository();
   const documentRepository = new InMemoryDocumentRepository();
