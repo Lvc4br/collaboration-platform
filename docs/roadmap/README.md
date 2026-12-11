@@ -37,6 +37,8 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [ ] Broader abuse, sustained-load, and distributed failure testing.
 
 ## M3 — Collaborative document editing
+
+ACK pós-commit: contrato definido no [ADR de confirmação de persistência](../architecture/adr-document-update-post-commit-ack.md); implementação e testes ainda pendentes. O contrato cobre IDs estáveis, deduplicação, ACK somente após commit e retry de transferências.
 - [x] Adopt Yjs for shared text documents.
 - [x] Document update authorization and schema/size validation.
 - [x] CRDT update transport, durable journal, snapshots, and compaction.
