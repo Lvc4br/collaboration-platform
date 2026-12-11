@@ -86,7 +86,7 @@ class DocumentSyncManager {
   }
 
   sendOpen(entry) {
-    if (entry.recoveryError) return false;
+    if (entry.recoveryError || this.entries.get(entry.documentId) !== entry) return false;
     if (entry.openSent) return true;
     entry.openSent = this.sendMessage("document.open", {
       documentId: entry.documentId,
@@ -97,11 +97,12 @@ class DocumentSyncManager {
 
   persistPending(entry) {
     if (!this.recoveryStore) return Promise.resolve();
-    const operations = entry.pendingUpdates.map((item) => ({
-      operationId: item.operationId,
-      bytes: new Uint8Array(item.bytes)
-    }));
     const save = entry.persistenceQueue.then(async () => {
+      await entry.recoveryReady;
+      const operations = entry.pendingUpdates.map((item) => ({
+        operationId: item.operationId,
+        bytes: new Uint8Array(item.bytes)
+      }));
       await this.recoveryStore.save(this.session.sessionId, entry.documentId, operations);
       entry.persistenceError = null;
     });
@@ -169,11 +170,16 @@ class DocumentSyncManager {
     if (this.recoveryStore) {
       entry.recoveryReady = this.recoveryStore.load(this.session.sessionId, entry.documentId)
         .then((operations) => {
-          entry.pendingUpdates = operations;
-          entry.pendingBytes = operations.reduce((total, operation) => total + operation.bytes.byteLength, 0);
+          const queuedDuringRestore = entry.pendingUpdates;
+          const queuedIds = new Set(queuedDuringRestore.map((operation) => operation.operationId));
           for (const operation of operations) {
             Y.applyUpdate(entry.ydoc, operation.bytes, RECOVERY_ORIGIN);
           }
+          entry.pendingUpdates = [
+            ...operations.filter((operation) => !queuedIds.has(operation.operationId)),
+            ...queuedDuringRestore
+          ];
+          entry.pendingBytes = entry.pendingUpdates.reduce((total, operation) => total + operation.bytes.byteLength, 0);
         })
         .catch((error) => {
           entry.recoveryError = error;
