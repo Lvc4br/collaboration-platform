@@ -185,4 +185,4 @@ A correção proposta aloca uma sequência própria por agregado de documento na
 
 Foram adicionados testes unitários da condição SQL e teste de integração PostgreSQL com dois workers, verificando que o segundo evento não é reivindicado até o ACK do primeiro.
 
-**Importante:** alterações ainda não foram executadas pelo CI nesta atualização. A correção não fecha o P0 até a CI e o teste PostgreSQL real passarem. Eventos antigos já publicados não são reordenados; lacunas históricas e dead-letters exigem ferramenta/rotina de reconciliação futura.
+**Validação pendente:** alterações foram registradas na branch, mas ainda não executadas pelo CI nesta atualização. A correção não fecha o P0 até a CI e o teste PostgreSQL real passarem. Eventos antigos já publicados não são reordenados; lacunas históricas e dead-letters exigem ferramenta/rotina de reconciliação futura.
