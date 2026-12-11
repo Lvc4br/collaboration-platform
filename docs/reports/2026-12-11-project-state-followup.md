@@ -148,3 +148,26 @@ A execução mais recente observada para o código e testes desta etapa concluiu
 O teste adicional de rejeição pós-commit/stale foi incluído no SHA `258e5af7bf5260825450a9733a9a665f1d444b97`, e a CI desse SHA também concluiu com sucesso. Isso valida a suíte automatizada executada pelo pipeline, mas não substitui o aceite manual em duas máquinas nem comprova recuperação após reinício do Extension Host.
 
 **Conclusão desta etapa:** o fluxo de ACK pós-commit e os testes automatizados correspondentes estão implementados na branch e a CI está verde no SHA acima. A PR #100 continua Draft e não integrada. Persistência local durável após reinício do Extension Host continua como o próximo P0.
+
+
+## 11. Recuperação durável local — PR #101
+
+**Branch:** `feat/durable-document-recovery`  
+**PR:** https://github.com/Lvc4br/collaboration-platform/pull/101  
+**Base:** PR #100 (`feat/post-commit-document-ack-runtime`)  
+**Estado:** aberta, Draft, não integrada.
+
+Foi adicionado o `DocumentRecoveryStore`, integrado ao `DocumentSyncManager` e à ativação da extensão:
+- journal de operações pendentes em `context.globalStorageUri`;
+- chave de arquivo derivada de SHA-256 da sessão/documento;
+- bytes Yjs e `operationId` estável, sem tokens ou credenciais;
+- escrita em temporário exclusivo, fsync e rename atômico;
+- restauração do journal antes de enviar `document.open`;
+- envio bloqueado até persistência local; remoção após ACK;
+- falhas de leitura/gravação não descartam pendências silenciosamente.
+
+Foram adicionados testes para round-trip do journal, isolamento de sessão/documento, remoção da fila vazia, dados corrompidos, validação de UUID/tamanho e simulação de recuperação após reinício do gerenciador.
+
+**CI inicial:** lint e empacotamento VSIX passaram; a suíte da extensão encontrou uma corrida no teste de reconexão offline, pois o teste alterava a conectividade antes de aguardar a tentativa de envio terminar. O teste foi corrigido para aguardar a conclusão da tentativa offline antes de reconectar. A nova execução para o SHA `4761d3f25fd6db70c1833a81631cb274500b5dd8` estava em andamento no momento desta atualização; não declarar PR #101 verde até concluir.
+
+**Limitação importante:** o teste automatizado simula reinício do gerenciador, não substitui o encerramento real do Extension Host no VS Code nem o aceite em dois computadores. A janela entre o evento de edição e a conclusão do fsync permanece documentada.

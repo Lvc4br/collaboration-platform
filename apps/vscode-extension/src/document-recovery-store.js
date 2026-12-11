@@ -1,0 +1,122 @@
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const { createHash, randomUUID } = require("node:crypto");
+
+const SCHEMA_VERSION = 1;
+const MAX_PENDING_BYTES = 16 * 1024 * 1024;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const BASE64_PATTERN = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+function validateIdentity(sessionId, documentId) {
+  if (typeof sessionId !== "string" || !sessionId.trim() ||
+      typeof documentId !== "string" || !documentId.trim()) {
+    throw new TypeError("A session ID and document ID are required.");
+  }
+}
+
+function encodeIdentity(sessionId, documentId) {
+  return createHash("sha256").update(JSON.stringify([sessionId, documentId])).digest("hex");
+}
+
+function decodeOperations(value, sessionId, documentId) {
+  if (!value || value.schemaVersion !== SCHEMA_VERSION ||
+      value.sessionId !== sessionId || value.documentId !== documentId ||
+      !Array.isArray(value.operations)) {
+    throw new Error("Local document recovery journal has an unsupported or mismatched format.");
+  }
+  let totalBytes = 0;
+  const operations = value.operations.map((item) => {
+    if (!item || typeof item.operationId !== "string" || !UUID_PATTERN.test(item.operationId) ||
+        typeof item.updateBase64 !== "string" || !item.updateBase64 ||
+        !BASE64_PATTERN.test(item.updateBase64)) {
+      throw new Error("Local document recovery journal contains an invalid operation.");
+    }
+    const bytes = Buffer.from(item.updateBase64, "base64");
+    if (bytes.byteLength === 0 || bytes.toString("base64") !== item.updateBase64) {
+      throw new Error("Local document recovery journal contains invalid update bytes.");
+    }
+    totalBytes += bytes.byteLength;
+    if (totalBytes > MAX_PENDING_BYTES) {
+      throw new RangeError("Local document recovery journal exceeds the 16 MiB limit.");
+    }
+    return { operationId: item.operationId, bytes: new Uint8Array(bytes) };
+  });
+  return operations;
+}
+
+class DocumentRecoveryStore {
+  constructor({ storagePath, fsImpl = fs, pathImpl = path }) {
+    if (typeof storagePath !== "string" || !storagePath.trim()) {
+      throw new TypeError("A VS Code global storage path is required.");
+    }
+    this.storagePath = storagePath;
+    this.fs = fsImpl;
+    this.path = pathImpl;
+  }
+
+  filePath(sessionId, documentId) {
+    validateIdentity(sessionId, documentId);
+    return this.path.join(this.storagePath, "document-recovery", encodeIdentity(sessionId, documentId) + ".json");
+  }
+
+  async load(sessionId, documentId) {
+    const filePath = this.filePath(sessionId, documentId);
+    let raw;
+    try {
+      raw = await this.fs.readFile(filePath, "utf8");
+    } catch (error) {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new Error("Local document recovery journal is corrupted; pending edits were not discarded.");
+    }
+    return decodeOperations(parsed, sessionId, documentId);
+  }
+
+  async save(sessionId, documentId, operations) {
+    const filePath = this.filePath(sessionId, documentId);
+    if (!Array.isArray(operations)) throw new TypeError("Pending document operations must be an array.");
+    if (operations.length === 0) {
+      await this.fs.rm(filePath, { force: true });
+      return;
+    }
+    let totalBytes = 0;
+    const serialized = operations.map((item) => {
+      if (!item || typeof item.operationId !== "string" || !UUID_PATTERN.test(item.operationId) ||
+          !(item.bytes instanceof Uint8Array) || item.bytes.byteLength === 0) {
+        throw new TypeError("A pending document operation is invalid.");
+      }
+      totalBytes += item.bytes.byteLength;
+      if (totalBytes > MAX_PENDING_BYTES) throw new RangeError("Pending document updates exceed the 16 MiB limit.");
+      return { operationId: item.operationId, updateBase64: Buffer.from(item.bytes).toString("base64") };
+    });
+    const data = JSON.stringify({
+      schemaVersion: SCHEMA_VERSION,
+      sessionId,
+      documentId,
+      updatedAt: new Date().toISOString(),
+      operations: serialized
+    });
+    await this.fs.mkdir(this.path.dirname(filePath), { recursive: true });
+    const temporaryPath = filePath + "." + randomUUID() + ".tmp";
+    let handle;
+    try {
+      handle = await this.fs.open(temporaryPath, "wx", 0o600);
+      await handle.writeFile(data, "utf8");
+      await handle.sync();
+      await handle.close();
+      handle = null;
+      await this.fs.rename(temporaryPath, filePath);
+    } catch (error) {
+      await handle?.close().catch(() => {});
+      await this.fs.rm(temporaryPath, { force: true }).catch(() => {});
+      throw error;
+    }
+  }
+}
+
+module.exports = { DocumentRecoveryStore, MAX_PENDING_BYTES };
