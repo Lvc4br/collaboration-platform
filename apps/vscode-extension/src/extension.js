@@ -82,6 +82,7 @@ class RealtimeConnection {
     this.onTerminalMessage = onTerminalMessage;
     this.transferReceiver = new DocumentTransferReceiver();
     this.sendQueue = Promise.resolve();
+    this.pendingDocumentAcks = new Map();
     this.socket = null;
     this.stopped = false;
     this.retry = 0;
