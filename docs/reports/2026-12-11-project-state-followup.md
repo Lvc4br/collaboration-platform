@@ -125,3 +125,12 @@ A implementação proposta inclui:
 **CI observado:** os workflows `CI` e `Package VS Code extension` foram iniciados e estavam `in_progress` na consulta. Nenhum resultado verde foi confirmado ainda. Os testes não foram executados localmente nesta sessão.
 
 **Limitações abertas:** journal durável no armazenamento global do VS Code ainda não foi implementado; o caminho de rejeição por réplica stale precisa de reconciliação automatizada e teste; concorrência da fila e ACK de transferências precisam de validação completa. Portanto, este P0 permanece aberto até CI e testes passarem.
+
+
+### CI — diagnóstico e correções subsequentes
+
+A execução inicial da CI no SHA `265867830fd31fa95fe01bdc6682b894537da6ee` falhou em dois testes:
+1. O teste de migrações esperava até `012_event_aggregate_sequences.sql`; foi atualizado para incluir a migração `013_document_snapshot_zero_sequence.sql` já presente na base desta PR.
+2. O teste de transferência em chunks esperava receber imediatamente o relay no socket do autor; agora diferencia o ACK de persistência enviado ao autor do relay recebido pelo observador e verifica o `transferId`.
+
+O workflow de empacotamento/testes da extensão passou naquele SHA. A CI principal ainda estava falhando no SHA anterior, e não havia execução concluída para o SHA mais recente `b4fb3eb0f8bb59468e48c16015f4a7131d228cc7` no momento desta atualização. Portanto, as duas correções estão commitadas, mas ainda não estão validadas por uma execução posterior.
