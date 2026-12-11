@@ -747,16 +747,29 @@ test("stale durable replicas receive a resynchronization error and are not broad
     assert.equal((await nextMessage(secondConnection)).type, "document.sync.response");
 
     source.getText().insert(0, "must not be broadcast");
+    const updateBase64 = Buffer.from(source.encodeState()).toString("base64");
     sendEnvelope(owner, "document.update", {
       documentId: "fail-closed-doc",
-      updateBase64: Buffer.from(source.encodeState()).toString("base64"),
+      operationId: "2f1b5a7e-4b8d-4a3c-9a21-8f7d6c5b4a31",
+      updateBase64,
       clientSequence: 1
     }, host.sessionId);
 
-    const error = await nextMessage(owner, "stale replica protocol error");
-    assert.equal(error.type, "protocol.error");
-    assert.equal(error.payload.code, "DOCUMENT_STALE");
-    assert.match(error.payload.message, /newer document version/);
+    const rejected = await nextMessage(owner, "stale durable update rejection");
+    assert.equal(rejected.type, "document.update.rejected");
+    assert.equal(rejected.payload.code, "DOCUMENT_STALE");
+    assert.match(rejected.payload.message, /Keep it pending/);
+    await expectNoMessage(secondConnection);
+
+    sendEnvelope(owner, "document.update", {
+      documentId: "fail-closed-doc",
+      updateBase64,
+      clientSequence: 1
+    }, host.sessionId);
+    const legacyError = await nextMessage(owner, "legacy stale replica protocol error");
+    assert.equal(legacyError.type, "protocol.error");
+    assert.equal(legacyError.payload.code, "DOCUMENT_STALE");
+    assert.match(legacyError.payload.message, /newer document version/);
     await expectNoMessage(secondConnection);
     assert.equal((await backing.getUpdates({
       sessionId: host.sessionId,
