@@ -63,6 +63,7 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] Screen-reader labels for session/participant trees and Brazilian Portuguese localization for manifest and runtime UI.
 - [x] Owner-only invitation rotation/revocation commands, expiry display, and pt-BR localization.
 - [x] Atomic SecretStorage credential pair, proactive refresh, cross-window operation coordination, realtime reconnect with rotated access token, and rejoin recovery that preserves unsent local edits in memory.
+- [ ] Durable pending-document journal in VS Code global storage (implementation in progress on `feat/durable-document-recovery`: atomic journal, startup restoration before `document.open`, and ACK-driven cleanup; tests/CI pending).
 - [ ] Broader accessibility audit, additional locales, UX polish, and Marketplace release.
 
 ## M5 — Secure local capabilities
