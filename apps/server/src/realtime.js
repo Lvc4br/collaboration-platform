@@ -669,7 +669,15 @@ export function attachRealtime(server, {
               }
             }));
           } else {
-            sendProtocolError(socket, socket.sessionId, "DOCUMENT_PERSISTENCE_FAILED", "The document update could not be persisted.");
+            const stale = /stale|sequence/i.test(error.message);
+            sendProtocolError(
+              socket,
+              socket.sessionId,
+              stale ? "DOCUMENT_STALE" : "DOCUMENT_PERSISTENCE_FAILED",
+              stale
+                ? "The document replica is stale and must synchronize with the newer document version before writing."
+                : "The document update could not be persisted."
+            );
           }
           return;
         }
