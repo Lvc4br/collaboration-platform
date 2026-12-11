@@ -446,3 +446,38 @@ test("presence cursor sharing is limited to documents accepted by workspace shar
   assert.equal(secret.manager.isDocumentShared(secret.document.uri.toString()), false);
   secret.manager.stop();
 });
+
+test("pending document updates are retained until ACK and reuse the operation ID on retry", async () => {
+  const env = fixture();
+  env.manager.start();
+  env.manager.openAll();
+  const entry = [...env.manager.entries.values()][0];
+  const empty = new Y.Doc();
+  await env.manager.handleMessage({
+    type: "document.sync.response",
+    payload: {
+      documentId: entry.documentId,
+      stateVectorBase64: Buffer.from(Y.encodeStateVector(empty)).toString("base64"),
+      updateBase64: Buffer.from(Y.encodeStateAsUpdate(empty)).toString("base64")
+    }
+  });
+
+  const attempts = [];
+  env.manager.sendDocumentUpdate = async (documentId, update, sequence, operationId) => {
+    attempts.push({ documentId, update: new Uint8Array(update), sequence, operationId });
+    return attempts.length > 1;
+  };
+  env.document.text = "awaiting durable commit";
+  env.workspace.fireChange(env.document);
+  await entry.flushPromise;
+  assert.equal(entry.pendingUpdates.length, 1, "a send without ACK must not clear the queue");
+  const firstOperationId = entry.pendingUpdates[0].operationId;
+  assert.match(firstOperationId, /^[0-9a-f-]{36}$/i);
+
+  await env.manager.flushPending(entry);
+  assert.equal(attempts.length, 2);
+  assert.equal(attempts[1].operationId, firstOperationId, "retry must reuse the original idempotency key");
+  assert.equal(entry.pendingUpdates.length, 0, "matching ACK clears the pending operation");
+  env.manager.stop();
+  empty.destroy();
+});
