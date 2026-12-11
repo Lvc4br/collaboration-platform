@@ -43,6 +43,7 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] Large initial/incremental sync and large updates through chunked transfers.
 - [x] VS Code local/remote text synchronization and viewer read-only behavior.
 - [x] Offline local update reconciliation and reconnect tests.
+- [ ] Post-commit document ACK implementation in progress on `feat/post-commit-document-ack-runtime`: stable operation IDs, server commit ACK/rejection, transfer commit ACK, and client queue retention/retry are coded; CI and runtime tests still pending.
 - [x] Remote cursors/selections with Yjs relative cursor anchors.
 - [x] Multi-instance durable document update fan-out through PostgreSQL notifications and consistent snapshot/journal reads.
 - [x] Cross-gateway cursor/selection awareness leases, fan-out, removal, and recovery from listener interruption.
