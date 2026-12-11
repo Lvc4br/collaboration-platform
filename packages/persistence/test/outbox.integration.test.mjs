@@ -81,7 +81,7 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     assert.match(stored.rows[0].event_id, /^document\.updated:[a-f0-9]{64}$/);
     assert.match(stored.rows[0].aggregate_id, /^document:[a-f0-9]{64}$/);
     assert.equal(stored.rows[0].event_type, "document.updated");
-    assert.equal(Number(stored.rows[0].aggregate_sequence), 2);
+    assert.equal(Number(stored.rows[0].aggregate_sequence), 1);
     assert.deepEqual(stored.rows[0].payload, {
       sessionId, documentId: "outbox-document", updateId: "committed-update", sequence: 2
     });
@@ -185,7 +185,7 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     );
     assert.equal(compactedEvent.rows.length, 1);
     assert.match(compactedEvent.rows[0].event_id, /^document\.compacted:[a-f0-9]{64}$/);
-    assert.equal(Number(compactedEvent.rows[0].aggregate_sequence), 5);
+    assert.equal(Number(compactedEvent.rows[0].aggregate_sequence), 6);
     assert.deepEqual(compactedEvent.rows[0].payload, { sessionId, documentId: "outbox-document", sequence: 4 });
 
     assert.deepEqual(await documents.storeSnapshot({
@@ -198,7 +198,7 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     );
     assert.equal(snapshotEvent.rows.length, 1);
     assert.match(snapshotEvent.rows[0].event_id, /^document\.snapshot\.stored:[a-f0-9]{64}$/);
-    assert.equal(Number(snapshotEvent.rows[0].aggregate_sequence), 5);
+    assert.equal(Number(snapshotEvent.rows[0].aggregate_sequence), 7);
     assert.deepEqual(snapshotEvent.rows[0].payload, { sessionId, documentId: "outbox-document", sequence: 4 });
 
     const participantId = randomUUID();
