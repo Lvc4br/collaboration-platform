@@ -25,6 +25,9 @@ test("reassembles chunks out of order and verifies SHA-256", () => {
   const assembler = new DocumentTransferAssembler(), f = fixture();
   start(assembler, f); sendAll(assembler, f, [2, 0, 1, 4, 3, 5]);
   assert.deepEqual(Buffer.from(assembler.complete(f)), f.bytes);
+  assert.equal(assembler.activeCount, 1, "verified bytes remain reserved until durable commit");
+  assert.equal(assembler.reservedBytes, f.bytes.length);
+  assert.equal(assembler.commit(f), f.bytes.length);
   assert.equal(assembler.activeCount, 0); assert.equal(assembler.reservedBytes, 0);
   assembler.close();
 });
@@ -37,6 +40,24 @@ test("accepts identical retries and rejects conflicting duplicate chunks", () =>
   assert.throws(() => assembler.addChunk({ ...chunk, dataBase64: Buffer.from("different").toString("base64") }), /Conflicting/);
   assembler.close();
 });
+test("completed transfers remain retryable after a failed persistence attempt", () => {
+  const assembler = new DocumentTransferAssembler();
+  const f = fixture();
+  start(assembler, f);
+  sendAll(assembler, f);
+  const firstAttempt = assembler.complete(f);
+  firstAttempt[0] ^= 0xff;
+  const retry = assembler.complete(f);
+  assert.deepEqual(Buffer.from(retry), f.bytes, "each retry receives an independent verified byte array");
+  assert.equal(assembler.activeCount, 1);
+  assert.equal(assembler.reservedBytes, f.bytes.length);
+  assembler.commit(f);
+  assert.equal(assembler.activeCount, 0);
+  assert.equal(assembler.reservedBytes, 0);
+  assert.throws(() => assembler.complete(f), /Unknown transfer/);
+  assembler.close();
+});
+
 test("keeps incomplete transfers until abort and releases reservations", () => {
   const assembler = new DocumentTransferAssembler(), f = fixture(); start(assembler, f);
   assert.throws(() => assembler.complete(f), /incomplete/);
