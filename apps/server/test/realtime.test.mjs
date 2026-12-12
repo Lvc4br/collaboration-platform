@@ -1122,6 +1122,79 @@ test("active websocket connections use the latest owner-assigned participant rol
   }
 });
 
+test("queued realtime writes recheck authorization after a concurrent role downgrade", { timeout: 20000 }, async () => {
+  const env = await setup();
+  const source = createSharedDocument();
+  let releaseLookup;
+  let enteredLookup;
+  const lookupGate = new Promise((resolve) => { releaseLookup = resolve; });
+  const lookupEntered = new Promise((resolve) => { enteredLookup = resolve; });
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const ownerMessages = createMessageQueue(owner);
+    await once(owner, "open");
+    await ownerMessages.next("session.snapshot");
+
+    const join = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Queued role change", inviteToken: host.inviteToken })
+    });
+    assert.equal(join.status, 201);
+    const guest = await join.json();
+    const editor = connect(env.wsUrl, guest.accessToken);
+    const editorMessages = createMessageQueue(editor);
+    await once(editor, "open");
+    await editorMessages.next("session.snapshot");
+    await ownerMessages.next("session.join");
+
+    const originalLookup = env.repository.getAccessIdentity.bind(env.repository);
+    const guestTokenHash = createHash("sha256").update(guest.accessToken).digest("hex");
+    let gateNextGuestLookup = false;
+    env.repository.getAccessIdentity = async (tokenHash) => {
+      if (tokenHash === guestTokenHash && gateNextGuestLookup) {
+        gateNextGuestLookup = false;
+        enteredLookup();
+        await lookupGate;
+      }
+      return originalLookup(tokenHash);
+    };
+
+    sendEnvelope(owner, "document.open", { documentId: "queued-role-race" }, host.sessionId);
+    await ownerMessages.next("document.sync.response");
+    sendEnvelope(editor, "document.open", { documentId: "queued-role-race" }, host.sessionId);
+    await editorMessages.next("document.sync.response");
+
+    source.getText().insert(0, "must remain uncommitted");
+    gateNextGuestLookup = true;
+    sendEnvelope(editor, "document.update", {
+      documentId: "queued-role-race",
+      updateBase64: Buffer.from(source.encodeState()).toString("base64"),
+      clientSequence: 1
+    }, host.sessionId);
+    await lookupEntered;
+
+    const permissionChange = ownerMessages.next("permission.changed");
+    const demote = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/participants/${guest.participantId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", authorization: `Bearer ${host.accessToken}` },
+      body: JSON.stringify({ role: "viewer" })
+    });
+    assert.equal(demote.status, 200);
+    await permissionChange;
+
+    releaseLookup();
+    const denied = await editorMessages.next("protocol.error");
+    assert.equal(denied.payload.code, "READ_ONLY");
+    await expectNoMessage(owner);
+  } finally {
+    releaseLookup?.();
+    source.destroy();
+    await env.close();
+  }
+});
+
 test("deployment can disable shared-terminal messages without affecting realtime sessions", { timeout: 20000 }, async () => {
   const env = await setup({ terminalEnabled: false });
   try {
