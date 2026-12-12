@@ -1,0 +1,22 @@
+# Changelog
+
+All notable changes to the Collaboration Platform VS Code extension are documented here.
+
+This project is pre-alpha. Versions and features may change before the first stable release.
+
+## [Unreleased]
+
+- Continue hardening session authorization, durable document synchronization, reconnect recovery, and multi-gateway behavior.
+- Improve VSIX packaging validation and localization coverage.
+- Complete clean-install, upgrade, and two-computer acceptance testing before Marketplace publication.
+
+## [0.1.0] — Initial development preview
+
+- Add Sessions and Participants views in the VS Code Activity Bar.
+- Add invitation-based session creation and joining, invitation rotation, and revocation.
+- Add owner-managed editor/viewer roles and live participant presence.
+- Add opt-in Yjs text-document synchronization, cursor awareness, and reconnect reconciliation.
+- Store session credentials in VS Code SecretStorage.
+- Add an early host-approved shared-terminal pilot with explicit security limitations.
+
+This preview is for controlled development testing only. It is not a stable or production release.
