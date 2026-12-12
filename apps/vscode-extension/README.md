@@ -53,7 +53,7 @@ npm install
 npm run start --workspace @collaboration-platform/server
 ```
 
-The server listens on `127.0.0.1:4317` by default.
+The server listens on `127.0.0.1:4317` by default. Shared terminal execution is disabled by default; for a controlled pilot only, start the server with `COLLABORATION_TERMINAL_ENABLED=true` after reviewing the security warning below. Shell commands run with the host user's OS permissions and are not sandboxed.
 
 ## Try it with two VS Code windows
 
