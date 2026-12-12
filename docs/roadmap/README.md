@@ -91,8 +91,10 @@ This roadmap distinguishes delivered work on the current feature line from plann
 
 
 ## Release 1.0.0 — bloqueadores atualizados (12/12/2026)
-- [ ] PR #107: reconciliar o estado autoritativo antes do sync inicial quando `document.open` concorre com commits de outro gateway; aguardar CI completa no head atual.
+- [x] PR #107: reconciliar o estado autoritativo antes do sync inicial quando `document.open` concorre com commits de outro gateway; CI completa aprovada no head `755d03530bfa12d31c5a0c6af0938155a9e94099`.
 - [ ] PR #109: tratar Pub/Sub como wakeup best-effort após XADD durável; aguardar CI completa.
 - [ ] Validar autorização de documentos e recursos por sessão/workspace, incluindo traversal, symlinks e acesso cruzado.
 - [ ] Testar recuperação com reinício real do Extension Host e aceite com dois computadores.
 - [ ] Executar revisão de segurança, backup/restore e runbook operacional antes da tag 1.0.0.
+
+- [ ] PR #110: iniciar polling durável Upstash sem aguardar handshake SSE; implementação e teste adicionados, aguardando CI.
