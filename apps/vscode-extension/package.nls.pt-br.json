@@ -13,7 +13,7 @@
   "stopSharingWorkspaceFilesCommand": "Colaboração: Parar compartilhamento de arquivos",
   "changeParticipantRoleCommand": "Colaboração: Alterar papel do participante",
   "configurationTitle": "Plataforma de Colaboração",
-  "serverUrlDescription": "Endereço do servidor local da Plataforma de Colaboração.",
+  "serverUrlDescription": "Use HTTPS para servidores remotos. HTTP sem TLS é permitido somente em localhost ou loopback para desenvolvimento.",
   "displayNameDescription": "Nome exibido aos outros participantes da sessão.",
   "copyInvitationCommand": "Colaboração: Copiar novo convite",
   "revokeInvitationCommand": "Colaboração: Revogar convite",
