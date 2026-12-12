@@ -24,7 +24,7 @@ function readInteger(env, name, fallback, { min, max, description = name } = {})
   return value;
 }
 
-function readRuntimeConfig(env) {
+export function readRuntimeConfig(env) {
   const storageMode = env.COLLABORATION_STORAGE ??
     (env.NODE_ENV === "production" ? "postgres" : "memory");
   if (!["memory", "postgres"].includes(storageMode)) {
