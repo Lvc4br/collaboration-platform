@@ -98,3 +98,7 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [ ] Executar revisão de segurança, backup/restore e runbook operacional antes da tag 1.0.0.
 
 - [ ] PR #110: iniciar polling durável Upstash sem aguardar handshake SSE; implementação e teste adicionados, aguardando CI.
+
+- [x] PR #109: wakeup Pub/Sub best-effort após XADD durável; CI completa aprovada.
+- [x] PR #110: polling durável inicia independentemente do handshake SSE; CI completa aprovada.
+- [ ] PR #111: teste determinístico de downgrade de role enquanto uma escrita está enfileirada; aguardar CI.
