@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-12  
 **Branch:** `prep/marketplace-package-fixes`  
-**Audited head:** `4e97f78812b7ed1de1a5be94716926cb711240f8`  
+**Audited head:** `faa593a8d08d0f730e5b962617f6d0e42857b9f2`  
 **Execution status:** source changes and test cases committed; automated tests were not executed because the user-confirmed GitHub Actions resource freeze remains in effect and no local checkout/runtime is available in this work session.
 
 ## Finding
@@ -13,7 +13,7 @@
 
 1. `complete()` now verifies SHA-256 and returns an independent byte array without releasing the reservation.
 2. A completed transfer enters a persistence-in-flight state: its inactivity timer is paused so a slow but active database transaction cannot expire the transfer before the server can commit it.
-3. `commit()` releases the reservation only after `storeSnapshot()` resolves successfully. The gateway then schedules outbox dispatch, sends `document.transfer.ack`, updates the live replica, and relays to peers.
+3. `commit()` refuses to release an unverified or incomplete transfer and releases the reservation only after `storeSnapshot()` resolves successfully. The gateway then schedules outbox dispatch, sends `document.transfer.ack`, updates the live replica, and relays to peers.
 4. If persistence fails transiently, the gateway calls `retry()` to re-arm bounded inactivity expiry; a subsequent `document.transfer.complete` can retry the same verified payload.
 5. Terminal validation failures, conflicting transfer receipts, and stale document sequence failures abort and release the transfer instead of retaining an unrecoverable payload.
 6. Disconnect, document close, explicit abort, checksum mismatch, timeout after a failed attempt, and gateway shutdown continue to release reservations.
