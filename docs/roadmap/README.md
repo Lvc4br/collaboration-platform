@@ -105,3 +105,5 @@ This roadmap distinguishes delivered work on the current feature line from plann
 
 - [x] P0 — ACK pós-commit e recuperação durável: PRs #100 e #101 com CI completa aprovada; reinício real do Extension Host ainda pendente de aceite.
 - [x] P0 — ordenação do Outbox por agregado: PR #102 com CI completa aprovada, incluindo suíte PostgreSQL integrada.
+
+- [ ] PR #111: primeira CI identificou erro no cenário (participante não promovido antes do downgrade); teste corrigido no head `ef47482159fa6620d7667213f8c701d44d10a7be`, nova CI pendente.
