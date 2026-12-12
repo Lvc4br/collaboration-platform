@@ -9,7 +9,7 @@ The realtime gateway transfers Yjs document state over authenticated WebSocket c
 3. `document.transfer.chunk` accepts canonical base64 chunks (maximum 48 KiB raw), including out-of-order arrival and identical retries.
 4. `document.transfer.complete` verifies the payload and digest without releasing the assembled buffer. The gateway merges it into a temporary Yjs document, then atomically stores a full snapshot and idempotency receipt against the current durable sequence.
 5. The completed update is relayed to other sockets subscribed to the same document using a separate outbound transfer.
-6. Only after the snapshot transaction succeeds does the gateway commit the assembler reservation, send `document.transfer.ack`, and update the live replica. A transient persistence failure leaves the verified transfer retryable until its bounded inactivity timeout. Explicit abort, document close, disconnect, timeout, checksum failure, or gateway shutdown releases reserved memory.
+6. Only after the snapshot transaction succeeds does the gateway commit the assembler reservation, send `document.transfer.ack`, and update the live replica. A transient persistence failure leaves the verified transfer retryable and re-arms a bounded inactivity timeout. While a persistence attempt is in flight, the transfer remains reserved and is released by commit, terminal rejection, explicit abort, disconnect, or gateway shutdown. Checksum failure, document close, and inactivity timeout also release reserved memory.
 
 Viewer participants cannot start, append, or complete document writes. Client-originated transfer metadata containing the server-only sync state vector is rejected.
 
