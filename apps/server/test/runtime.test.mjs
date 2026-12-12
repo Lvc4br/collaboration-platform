@@ -81,3 +81,25 @@ test("runtime factory requires explicit Upstash credentials and an outbox dispat
   );
   assert.equal(poolCreated, false);
 });
+
+test("shared terminal is disabled by default and requires explicit opt-in", async () => {
+  const { readRuntimeConfig } = await import("../src/runtime.js");
+  const defaults = readRuntimeConfig({ NODE_ENV: "test", COLLABORATION_STORAGE: "memory" });
+  assert.equal(defaults.terminalEnabled, false);
+
+  const optedIn = readRuntimeConfig({
+    NODE_ENV: "test",
+    COLLABORATION_STORAGE: "memory",
+    COLLABORATION_TERMINAL_ENABLED: "true"
+  });
+  assert.equal(optedIn.terminalEnabled, true);
+
+  assert.throws(
+    () => readRuntimeConfig({
+      NODE_ENV: "test",
+      COLLABORATION_STORAGE: "memory",
+      COLLABORATION_TERMINAL_ENABLED: "yes"
+    }),
+    /COLLABORATION_TERMINAL_ENABLED/
+  );
+});
