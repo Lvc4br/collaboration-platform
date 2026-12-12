@@ -87,7 +87,7 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [ ] Public SDK, plugin API, and additional editor adapters.
 - [ ] Organizations, SSO, retention, audit export, and operational hardening.
 
-- [ ] P0 — Outbox: sequência monotônica própria por agregado de documento e claim serializado por predecessor não publicado; implementação em `fix/outbox-per-aggregate-ordering`, aguardando CI e PostgreSQL real.
+- [x] P0 — Outbox: sequência monotônica própria por agregado e claim serializado por predecessor não publicado; implementação e testes integrados PostgreSQL aprovados na PR #102 no SHA `f49f3e327c5128242b501962fadf6bdf36d937fd`.
 
 
 ## Estado consolidado do projeto e gates da versão 1.0.0 — 12/12/2026
