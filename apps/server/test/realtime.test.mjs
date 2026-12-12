@@ -527,6 +527,25 @@ function sendEnvelope(socket, type, payload, sessionId, senderId = "client") {
   socket.send(JSON.stringify(createEnvelope({ type, payload, sessionId, senderId })));
 }
 
+test("realtime sockets reject envelopes that claim another session", { timeout: 15000 }, async () => {
+  const env = await setup();
+  try {
+    const ownSession = await createSession(env.baseUrl);
+    const otherSession = await createSession(env.baseUrl);
+    const socket = connect(env.wsUrl, ownSession.accessToken);
+    const queue = createMessageQueue(socket);
+    await once(socket, "open");
+    assert.equal((await queue.next("own session snapshot")).type, "session.snapshot");
+
+    const closed = once(socket, "close");
+    sendEnvelope(socket, "presence.update", { state: "active" }, otherSession.sessionId);
+    const [code] = await closed;
+    assert.equal(code, 1008);
+  } finally {
+    await env.close();
+  }
+});
+
 test("identical document IDs remain isolated across separate sessions", { timeout: 20000 }, async () => {
   const env = await setup();
   const source = createSharedDocument();
