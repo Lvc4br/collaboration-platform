@@ -668,6 +668,7 @@ test("document open reconciles a commit racing with cross-gateway replica regist
     source.getText().insert(0, "committed during remote open");
     sendEnvelope(owner, "document.update", {
       documentId: "cross-gateway-race",
+      clientSequence: 0,
       updateBase64: Buffer.from(source.encodeState()).toString("base64")
     }, host.sessionId);
     const committed = await durableWrite;
