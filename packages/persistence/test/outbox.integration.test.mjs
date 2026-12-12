@@ -192,7 +192,7 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
       sessionId, documentId: "outbox-document", transferId: randomUUID(),
       update: Uint8Array.from([3, 3]), snapshot: Uint8Array.from([8, 8, 8]),
       expectedSequence: 6
-    }), { stored: true, duplicate: false, sequence: 4 });
+    }), { stored: true, duplicate: false, sequence: 6 });
     const snapshotEvent = await pool.query(
       "SELECT event_id, event_type, aggregate_sequence, payload FROM collaboration_event_outbox WHERE event_type = 'document.snapshot.stored'"
     );
