@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const extensionSource = await readFile(new URL("../src/extension.js", import.meta.url), "utf8");
-
 const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
 
 test("extension manifest contributes an Activity Bar container", () => {
@@ -53,6 +52,25 @@ test("shared terminal request command is contributed and activated", () => {
 test("VSIX packaging includes the isolated local terminal agent directory", async () => {
   const packaging = await readFile(new URL("../../../scripts/package-vsix.mjs", import.meta.url), "utf8");
   assert.match(packaging, /\["src", "resources", "agent"\]/);
+});
+
+test("VSIX packaging includes both localization catalogs", async () => {
+  const packaging = await readFile(new URL("../../../scripts/package-vsix.mjs", import.meta.url), "utf8");
+  assert.match(packaging, /"package\.nls\.json"/);
+  assert.match(packaging, /"package\.nls\.pt-br\.json"/);
+  const english = JSON.parse(await readFile(new URL("../package.nls.json", import.meta.url), "utf8"));
+  const portuguese = JSON.parse(await readFile(new URL("../package.nls.pt-br.json", import.meta.url), "utf8"));
+  const localizedKeys = [...new Set([...Object.keys(english), ...Object.keys(portuguese)])];
+  for (const key of localizedKeys) {
+    assert.ok(Object.hasOwn(english, key), `English localization is missing "${key}".`);
+    assert.ok(Object.hasOwn(portuguese, key), `Brazilian Portuguese localization is missing "${key}".`);
+  }
+  for (const value of Object.values(manifest)) {
+    if (typeof value === "string" && value.startsWith("%") && value.endsWith("%")) {
+      assert.ok(Object.hasOwn(english, value.slice(1, -1)), `English localization is missing manifest key ${value}.`);
+      assert.ok(Object.hasOwn(portuguese, value.slice(1, -1)), `Brazilian Portuguese localization is missing manifest key ${value}.`);
+    }
+  }
 });
 
 test("shared terminal emergency stop command is contributed and activated", () => {
