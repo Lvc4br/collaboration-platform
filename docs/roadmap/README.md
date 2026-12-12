@@ -88,3 +88,11 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [ ] Organizations, SSO, retention, audit export, and operational hardening.
 
 - [ ] P0 — Outbox: sequência monotônica própria por agregado de documento e claim serializado por predecessor não publicado; implementação em `fix/outbox-per-aggregate-ordering`, aguardando CI e PostgreSQL real.
+
+
+## Release 1.0.0 — bloqueadores atualizados (12/12/2026)
+- [ ] PR #107: reconciliar o estado autoritativo antes do sync inicial quando `document.open` concorre com commits de outro gateway; aguardar CI completa no head atual.
+- [ ] PR #109: tratar Pub/Sub como wakeup best-effort após XADD durável; aguardar CI completa.
+- [ ] Validar autorização de documentos e recursos por sessão/workspace, incluindo traversal, symlinks e acesso cruzado.
+- [ ] Testar recuperação com reinício real do Extension Host e aceite com dois computadores.
+- [ ] Executar revisão de segurança, backup/restore e runbook operacional antes da tag 1.0.0.
