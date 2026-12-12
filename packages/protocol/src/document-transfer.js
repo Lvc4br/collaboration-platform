@@ -66,7 +66,8 @@ export class DocumentTransferAssembler {
     const totalChunks = Math.ceil(totalBytes / chunkSize);
     const transfer = {
       transferId, documentId, totalBytes, chunkSize, totalChunks,
-      digest: Buffer.from(sha256, "hex"), chunks: new Map(), receivedBytes: 0, timer: null
+      digest: Buffer.from(sha256, "hex"), chunks: new Map(), receivedBytes: 0, timer: null,
+      completed: false
     };
     transfer.timer = setTimeout(() => this.#drop(transferId), this.limits.timeoutMs);
     transfer.timer.unref?.();
@@ -77,6 +78,7 @@ export class DocumentTransferAssembler {
 
   addChunk({ transferId, documentId, chunkIndex, dataBase64 }) {
     const transfer = this.#get(transferId, documentId);
+    if (transfer.completed) fail("Transfer is already complete.");
     if (!Number.isSafeInteger(chunkIndex) || chunkIndex < 0 || chunkIndex >= transfer.totalChunks) {
       fail("chunkIndex is outside the transfer.");
     }
@@ -111,9 +113,18 @@ export class DocumentTransferAssembler {
     // confirms durable persistence with commit(). A failed storage attempt can
     // call complete() again before the bounded inactivity timeout.
     clearTimeout(transfer.timer);
+    transfer.timer = null;
+    transfer.completed = true;
+    return new Uint8Array(payload);
+  }
+
+  retry({ transferId, documentId }) {
+    const transfer = this.#get(transferId, documentId);
+    if (!transfer.completed) fail("Only a completed transfer can be retried.");
+    clearTimeout(transfer.timer);
     transfer.timer = setTimeout(() => this.#drop(transferId), this.limits.timeoutMs);
     transfer.timer.unref?.();
-    return new Uint8Array(payload);
+    return transfer.totalBytes;
   }
 
   commit({ transferId, documentId }) {
