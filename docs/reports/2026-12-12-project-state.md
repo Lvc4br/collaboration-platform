@@ -91,6 +91,19 @@ Na consulta ao GitHub feita durante este relatório, as verificações para o SH
 
 O `README.md` atualmente presente em `main` ainda descreve principalmente o marco M1 e a arquitetura inicial, sem refletir a evolução das branches. A atualização deste relatório e da roadmap está na branch de desenvolvimento, não em `main`. É necessária uma PR de documentação para atualizar o README sem violar a regra de não editar diretamente a branch principal.
 
+## 9. Restrição operacional confirmada — GitHub Actions e recursos CI/CD
+
+**Atualização confirmada pelo responsável em 12/12/2026:** o projeto está sem tokens/créditos/recursos disponíveis para CI/CD e demais execuções dependentes desses recursos no GitHub. A disponibilidade só deverá retornar no próximo mês (**janeiro de 2027**).
+
+Consequências para o plano de trabalho:
+- Não disparar workflows, builds remotos, deploys ou outras ações que consumam esses recursos antes da renovação.
+- Não interpretar verificações antigas aprovadas como validação dos commits atuais.
+- Verificações que já estavam em andamento devem ser consultadas passivamente; não iniciar novas tentativas.
+- Continuar o desenvolvimento por revisão estática, análise de código, documentação, testes adicionados e validações locais que não dependam dos recursos indisponíveis.
+- Em janeiro de 2027, confirmar a disponibilidade real antes de retomar CI/CD e então executar primeiro os testes focados, depois a matriz completa.
+
+Esta restrição é um bloqueio operacional temporário, não uma falha técnica do produto. A data é uma previsão informada pelo responsável, não uma confirmação automática de renovação.
+
 ## 8. Próximas ações
 
 1. Continuar revisão de segurança e testes de regressão sem disparar CI.
