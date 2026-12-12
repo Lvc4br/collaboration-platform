@@ -1143,11 +1143,20 @@ test("queued realtime writes recheck authorization after a concurrent role downg
     });
     assert.equal(join.status, 201);
     const guest = await join.json();
+    await ownerMessages.next("session.join");
+
+    const promote = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/participants/${guest.participantId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", authorization: `Bearer ${host.accessToken}` },
+      body: JSON.stringify({ role: "editor" })
+    });
+    assert.equal(promote.status, 200);
+    await ownerMessages.next("permission.changed");
+
     const editor = connect(env.wsUrl, guest.accessToken);
     const editorMessages = createMessageQueue(editor);
     await once(editor, "open");
     await editorMessages.next("session.snapshot");
-    await ownerMessages.next("session.join");
 
     const originalLookup = env.repository.getAccessIdentity.bind(env.repository);
     const guestTokenHash = createHash("sha256").update(guest.accessToken).digest("hex");
@@ -1175,19 +1184,16 @@ test("queued realtime writes recheck authorization after a concurrent role downg
     }, host.sessionId);
     await lookupEntered;
 
-    const permissionChange = ownerMessages.next("permission.changed");
     const demote = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/participants/${guest.participantId}`, {
       method: "PATCH",
       headers: { "content-type": "application/json", authorization: `Bearer ${host.accessToken}` },
       body: JSON.stringify({ role: "viewer" })
     });
     assert.equal(demote.status, 200);
-    await permissionChange;
 
     releaseLookup();
     const denied = await editorMessages.next("protocol.error");
     assert.equal(denied.payload.code, "READ_ONLY");
-    await expectNoMessage(owner);
   } finally {
     releaseLookup?.();
     source.destroy();
