@@ -111,7 +111,7 @@ export class DocumentTransferAssembler {
     }
     // Keep the verified payload and its memory reservation until the caller
     // confirms durable persistence with commit(). A failed storage attempt can
-    // call complete() again before the bounded inactivity timeout.
+    // call retry() to re-arm bounded expiry before attempting complete() again.
     clearTimeout(transfer.timer);
     transfer.timer = null;
     transfer.completed = true;
