@@ -90,7 +90,7 @@ function readRuntimeConfig(env) {
     }
   }
 
-  const terminalEnabledValue = env.COLLABORATION_TERMINAL_ENABLED ?? "true";
+  const terminalEnabledValue = env.COLLABORATION_TERMINAL_ENABLED ?? "false";
   if (!["true", "false"].includes(terminalEnabledValue)) {
     throw new Error("COLLABORATION_TERMINAL_ENABLED must be either true or false.");
   }
@@ -229,8 +229,6 @@ export async function createRuntimeServer({
       dispatchOutbox
     });
 
-    // Do not return a server that can accept upgrades before durable event
-    // subscriptions and presence lease recovery have completed.
     await realtime.ready;
 
     let closePromise;
