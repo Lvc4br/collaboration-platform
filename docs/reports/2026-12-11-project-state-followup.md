@@ -292,3 +292,8 @@ Foi adicionado em `apps/server/test/realtime.test.mjs` o teste `identical docume
 3. Documentar as verificações locais indisponíveis como pendências, sem marcar como concluídas.
 4. Após renovação: rodar primeiro a suíte focada de realtime, depois a suíte completa do servidor, persistência PostgreSQL, extensão Windows, build/VSIX e stack self-hosted.
 5. Só então consolidar a cadeia de PRs, realizar aceite real do Extension Host e teste em duas máquinas. Nenhum merge ou release foi autorizado nesta etapa.
+
+
+### Reforço adicional — identidade de sessão no envelope realtime
+
+A implementação já compara `message.sessionId` com a sessão derivada da identidade autenticada do socket e fecha a conexão com código 1008 em caso de divergência. Foi adicionado teste de regressão que autentica um socket na sessão A e envia `presence.update` declarando a sessão B; a expectativa é fechamento por política, sem aceitar a operação. Commit: `1ba573b6932714c43356a45a5565c4010a4784c7`. Este teste, assim como o isolamento por `documentId`, ainda aguarda execução local/CI.
