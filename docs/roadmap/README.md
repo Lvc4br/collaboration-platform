@@ -88,3 +88,5 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [ ] Organizations, SSO, retention, audit export, and operational hardening.
 
 - [ ] P0 — Outbox: sequência monotônica própria por agregado de documento e claim serializado por predecessor não publicado; implementação em `fix/outbox-per-aggregate-ordering`, aguardando CI e PostgreSQL real.
+
+- [ ] P1 — Reconciliar estado durável durante registro de réplica em `document.open`; correção e teste de corrida em `fix/document-open-cross-gateway-race-v2`, aguardando CI.
