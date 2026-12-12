@@ -372,7 +372,10 @@ export function attachRealtime(server, {
     }
     const key = documentKey(sessionId, documentId);
     const cached = documents.get(key);
-    if (cached) return cached;
+    if (cached) {
+      await cached.ready;
+      return cached;
+    }
     if (!create) return null;
 
     let loading = documentLoads.get(key);
@@ -413,13 +416,32 @@ export function attachRealtime(server, {
             subscribers: new Set(),
             awareness: new Map(),
             writeQueue: Promise.resolve(),
+            ready: null,
             updatesSinceSnapshot: updates.length >= SNAPSHOT_COMPACT_UPDATE_THRESHOLD ||
               replayBytes >= SNAPSHOT_COMPACT_BYTES_THRESHOLD ? 0 : updates.length,
             bytesSinceSnapshot: updates.length >= SNAPSHOT_COMPACT_UPDATE_THRESHOLD ||
               replayBytes >= SNAPSHOT_COMPACT_BYTES_THRESHOLD ? 0 : replayBytes,
             lastSequence: latestSequence
           };
+
+          // Publish the entry before the authoritative reconciliation read.
+          // A commit before registration is included by this read; a commit
+          // after registration is queued behind this readiness barrier.
+          entry.ready = enqueueDocumentWrite(entry, async () => {
+            const reconciled = await documentRepository.getDocumentState({ sessionId, documentId });
+            if (!reconciled) throw new Error("Committed document state is missing.");
+            if (reconciled.snapshot) shared.applySnapshot(reconciled.snapshot);
+            for (const record of reconciled.updates ?? []) shared.applyUpdate(record.update);
+            const reconciledSequence = reconciled.updates?.at(-1)?.sequence ?? reconciled.sequence ?? 0;
+            entry.lastSequence = Math.max(entry.lastSequence, reconciledSequence);
+          });
           documents.set(key, entry);
+          try {
+            await entry.ready;
+          } catch (error) {
+            documents.delete(key);
+            throw error;
+          }
           return entry;
         } catch (error) {
           shared.destroy();
