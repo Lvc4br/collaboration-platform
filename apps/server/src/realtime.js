@@ -807,9 +807,12 @@ export function attachRealtime(server, {
               expectedSequence: entry.lastSequence
             });
           } catch (error) {
-            // Persistence may be temporarily unavailable. Re-arm a bounded
-            // retry window; disconnect/shutdown still closes and releases it.
-            try { socket.transferAssembler.retry(payload); } catch { /* socket may already be closing */ }
+            const terminalRejection = error instanceof TypeError || error instanceof RangeError ||
+              /different payload|replica is stale|has not been initialized/i.test(error?.message ?? "");
+            try {
+              if (terminalRejection) socket.transferAssembler.abort(payload);
+              else socket.transferAssembler.retry(payload);
+            } catch { /* socket may already be closing */ }
             throw error;
           }
           // The assembler owns the verified bytes until the repository confirms
