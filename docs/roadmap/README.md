@@ -98,3 +98,12 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [ ] Executar revisão de segurança, backup/restore e runbook operacional antes da tag 1.0.0.
 
 - [ ] PR #110: iniciar polling durável Upstash sem aguardar handshake SSE; implementação e teste adicionados, aguardando CI.
+
+- [x] PR #109: wakeup Pub/Sub best-effort após XADD durável; CI completa aprovada.
+- [x] PR #110: polling durável inicia independentemente do handshake SSE; CI completa aprovada.
+- [ ] PR #111: teste determinístico de downgrade de role enquanto uma escrita está enfileirada; aguardar CI.
+
+- [x] P0 — ACK pós-commit e recuperação durável: PRs #100 e #101 com CI completa aprovada; reinício real do Extension Host ainda pendente de aceite.
+- [x] P0 — ordenação do Outbox por agregado: PR #102 com CI completa aprovada, incluindo suíte PostgreSQL integrada.
+
+- [ ] PR #111: primeira CI identificou erro no cenário (participante não promovido antes do downgrade); teste corrigido no head `ef47482159fa6620d7667213f8c701d44d10a7be`, nova CI pendente.

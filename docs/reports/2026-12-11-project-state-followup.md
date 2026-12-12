@@ -229,3 +229,41 @@ No transporte Upstash, `XADD` é o ponto de aceitação durável. O `PUBLISH` de
 **Estado:** aberta, Draft, mergeable; CI enfileirada na última consulta.
 
 O handshake SSE do Pub/Sub era aguardado antes do primeiro polling durável, permitindo que uma conexão lenta ou travada atrasasse o início da reconciliação. Agora `connectWakeup()` inicia em background e o primeiro `XREAD` segue independente. Foi incluído teste com handshake pendente, verificando que `subscribe()` inicia e pode ser encerrado sem esperar o SSE. CI pendente.
+
+
+## Atualização de validação — 12/12/2026 (consulta posterior)
+
+As verificações dos heads atuais das seguintes PRs foram confirmadas como concluídas com sucesso:
+- PR #107 — validação da fundação e extensão Windows.
+- PR #109 — validação da fundação, extensão Windows e empacotamento VSIX.
+- PR #110 — validação da fundação, extensão Windows e empacotamento VSIX.
+
+As PRs continuam abertas como Draft e não foram integradas. O estado verde de CI não equivale a aceite manual em duas máquinas nem à release 1.0.0.
+
+### PR #111 — regressão de downgrade de permissão com mensagem enfileirada
+**URL:** https://github.com/Lvc4br/collaboration-platform/pull/111  
+**Branch:** `test/role-downgrade-queued-message-race`  
+**Head:** `181997223ed8f2c0bc280018cc437c1a4794b5ed`  
+**Base:** PR #110  
+**Estado:** aberta, Draft; CI pendente.
+
+O novo teste cria uma corrida controlada: uma escrita de um editor fica aguardando a leitura autoritativa de identidade; enquanto isso, o proprietário rebaixa o participante para viewer. Ao liberar a consulta, a escrita deve ser rejeitada com `READ_ONLY` e não pode ser retransmitida ao proprietário. A alteração é somente de teste e protege o contrato de revalidação de permissões por mensagem.
+
+
+## Consolidação de validações das PRs de base — 12/12/2026
+
+Consulta aos check-runs dos heads atuais das PRs empilhadas confirmou:
+- PR #100 — fundação, extensão Windows e VSIX: sucesso.
+- PR #101 — fundação, extensão Windows e VSIX: sucesso.
+- PR #102 — fundação, extensão Windows e VSIX: sucesso.
+- PR #107 — fundação (incluindo stack self-hosted/PostgreSQL restart) e extensão Windows: sucesso.
+- PR #109 — fundação, extensão Windows e VSIX: sucesso.
+- PR #110 — fundação, extensão Windows e VSIX: sucesso.
+
+Todas permanecem abertas como Draft, sem merge. A PR #111 é o único novo teste pendente desta sequência. Heads confirmados: #100 `45f628a68f78c7bba6736ba5dd053b54bd64c3eb`; #101 `0f1f276397ab8efd3222f92aac1c4e74a4249650`; #102 `f49f3e327c5128242b501962fadf6bdf36d937fd`; #107 `755d03530bfa12d31c5a0c6af0938155a9e94099`; #109 `a07eecdaf9b0ec1d4488cc30ca0f9ad1fbf07758`; #110 `276b0a127ba5c343923b3fde75aea5cea920ef8d`.
+
+A sequência de branches está linear: #100 → #101 → #102 → #107 → #109 → #110 → #111. Nenhuma PR foi mesclada. Não criar release até resolver os testes reais do Extension Host, aceite multi-máquina, segurança operacional e revisão final.
+
+
+### PR #111 — ajuste após primeira execução de CI
+A primeira execução falhou no próprio teste de regressão, não em produção: o cenário tentava rebaixar um participante que ainda estava como viewer, portanto não havia transição de role nem evento `permission.changed` a aguardar. O teste foi corrigido para promover explicitamente o participante a editor antes de enfileirar a escrita e executar o downgrade. Novo head: `ef47482159fa6620d7667213f8c701d44d10a7be`. CI desse head enfileirada; não declarar aprovada até concluir.
