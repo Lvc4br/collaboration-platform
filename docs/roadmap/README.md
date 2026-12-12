@@ -145,3 +145,14 @@ Os testes novos estão no branch da PR #111, mas não foram confirmados por exec
 ### Observação sobre documentação
 
 O `README.md` da branch `main` ainda descreve principalmente a fundação M1 e precisa ser atualizado por uma PR própria, deixando claro o contraste entre o estado do `main` e as funcionalidades presentes na cadeia de PRs. Esta roadmap acompanha o estado da cadeia de desenvolvimento, não o conteúdo já integrado ao `main`.
+
+
+## Restrição operacional CI/CD — confirmada em 12/12/2026
+
+- [!] O responsável confirmou que o projeto está sem tokens/créditos/recursos para CI/CD e demais execuções dependentes desses recursos no GitHub; a disponibilidade está prevista somente para janeiro de 2027.
+- [x] Pausar novos workflows, builds remotos, deploys e execuções que consumam esses recursos até a renovação.
+- [x] Manter o desenvolvimento ativo por revisão de código, análise estática, documentação e preparação de testes; não confundir isso com CI aprovada.
+- [ ] Em janeiro de 2027, confirmar que os recursos voltaram antes de iniciar testes focados e a matriz completa.
+- [ ] Consultar passivamente o resultado de execuções que já estavam em andamento, sem disparar novas tentativas.
+
+A renovação em janeiro é uma previsão informada pelo responsável, não uma confirmação automática. Esta restrição é operacional e não deve ser classificada como falha técnica do produto.
