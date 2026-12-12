@@ -51,7 +51,10 @@ export class DocumentTransferAssembler {
     duplicate: boolean;
     receivedChunks: number;
   }>;
+  /** Returns verified bytes without releasing the reservation. */
   complete(input: DocumentTransferReference): Uint8Array;
+  /** Releases the completed transfer after its durable side effect succeeds. */
+  commit(input: DocumentTransferReference): number;
   abort(input: DocumentTransferReference): number;
   abortDocument(documentId: string): void;
   close(): void;
