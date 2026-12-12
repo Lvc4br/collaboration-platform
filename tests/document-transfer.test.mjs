@@ -77,6 +77,7 @@ test("in-flight durable persistence is retained and failed attempts re-arm bound
 test("keeps incomplete transfers until abort and releases reservations", () => {
   const assembler = new DocumentTransferAssembler(), f = fixture(); start(assembler, f);
   assert.throws(() => assembler.complete(f), /incomplete/);
+  assert.throws(() => assembler.commit(f), /verified before/);
   assert.equal(assembler.activeCount, 1); assembler.abort(f);
   assert.equal(assembler.reservedBytes, 0); assembler.close();
 });
