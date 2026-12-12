@@ -1021,6 +1021,51 @@ test("failed snapshot persistence keeps the completed transfer retryable until d
 });
 
 
+test("stale transfer persistence rejection releases the assembled buffer", { timeout: 20000 }, async () => {
+  const documentRepository = new InMemoryDocumentRepository();
+  documentRepository.storeSnapshot = async () => {
+    throw new Error("Document replica is stale; reopen and synchronize before writing.");
+  };
+  const env = await setup({ documentRepository });
+  const source = createSharedDocument();
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const snapshot = nextMessage(owner, "stale transfer owner snapshot");
+    await once(owner, "open");
+    await snapshot;
+    sendEnvelope(owner, "document.open", { documentId: "stale-transfer-doc" }, host.sessionId);
+    await nextMessage(owner, "stale transfer document open");
+
+    source.getText().insert(0, "stale transfer payload");
+    const update = Buffer.from(source.encodeState());
+    const transferId = randomUUID();
+    sendEnvelope(owner, "document.transfer.start", {
+      documentId: "stale-transfer-doc", transferId, totalBytes: update.byteLength,
+      chunkSize: 48 * 1024, sha256: createHash("sha256").update(update).digest("hex")
+    }, host.sessionId);
+    sendEnvelope(owner, "document.transfer.chunk", {
+      documentId: "stale-transfer-doc", transferId, chunkIndex: 0, dataBase64: update.toString("base64")
+    }, host.sessionId);
+
+    const staleErrorPromise = nextMessageType(owner, "protocol.error", "stale transfer rejection");
+    sendEnvelope(owner, "document.transfer.complete", { documentId: "stale-transfer-doc", transferId }, host.sessionId);
+    const staleError = await staleErrorPromise;
+    assert.equal(staleError.payload.code, "DOCUMENT_STALE");
+
+    const rejectedRetryPromise = nextMessageType(owner, "protocol.error", "rejected transfer is no longer retained");
+    sendEnvelope(owner, "document.transfer.complete", { documentId: "stale-transfer-doc", transferId }, host.sessionId);
+    const rejectedRetry = await rejectedRetryPromise;
+    assert.equal(rejectedRetry.payload.code, "DOCUMENT_OPERATION_FAILED");
+    assert.match(rejectedRetry.payload.message, /Unknown transfer/);
+    owner.close();
+  } finally {
+    source.destroy();
+    await env.close();
+  }
+});
+
+
 test("large documents use chunked initial open and incremental sync responses", { timeout: 30000 }, async () => {
   const documentRepository = new InMemoryDocumentRepository();
   const env = await setup({ documentRepository });
