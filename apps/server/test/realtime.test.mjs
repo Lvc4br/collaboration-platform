@@ -958,6 +958,69 @@ test("chunked Yjs updates are permission-checked, persisted as snapshots, and re
 });
 
 
+test("failed snapshot persistence keeps the completed transfer retryable until durable commit", { timeout: 20000 }, async () => {
+  const documentRepository = new InMemoryDocumentRepository();
+  const originalStoreSnapshot = documentRepository.storeSnapshot.bind(documentRepository);
+  let attempts = 0;
+  documentRepository.storeSnapshot = async (input) => {
+    attempts += 1;
+    if (attempts === 1) throw new Error("temporary persistence outage");
+    return originalStoreSnapshot(input);
+  };
+  const env = await setup({ documentRepository });
+  const source = createSharedDocument();
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const snapshot = nextMessage(owner, "transfer retry owner snapshot");
+    await once(owner, "open");
+    await snapshot;
+    sendEnvelope(owner, "document.open", { documentId: "retry-doc" }, host.sessionId);
+    assert.equal((await nextMessage(owner, "retry document open")).type, "document.sync.response");
+
+    source.getText().insert(0, "retryable durable transfer payload");
+    const update = Buffer.from(source.encodeState());
+    const transferId = randomUUID();
+    const chunkSize = 48 * 1024;
+    sendEnvelope(owner, "document.transfer.start", {
+      documentId: "retry-doc", transferId, totalBytes: update.byteLength,
+      chunkSize, sha256: createHash("sha256").update(update).digest("hex")
+    }, host.sessionId);
+    sendEnvelope(owner, "document.transfer.chunk", {
+      documentId: "retry-doc", transferId, chunkIndex: 0, dataBase64: update.toString("base64")
+    }, host.sessionId);
+
+    const firstFailure = nextMessageType(owner, "protocol.error", "first persistence failure");
+    sendEnvelope(owner, "document.transfer.complete", { documentId: "retry-doc", transferId }, host.sessionId);
+    const failure = await firstFailure;
+    assert.equal(failure.payload.code, "DOCUMENT_OPERATION_FAILED");
+    assert.equal(attempts, 1);
+
+    const ackPromise = nextMessageType(owner, "document.transfer.ack", "retry transfer durable ACK");
+    sendEnvelope(owner, "document.transfer.complete", { documentId: "retry-doc", transferId }, host.sessionId);
+    const ack = await ackPromise;
+    assert.equal(ack.payload.transferId, transferId);
+    assert.equal(attempts, 2);
+
+    const stored = await documentRepository.getDocumentSnapshot({
+      sessionId: host.sessionId, documentId: "retry-doc"
+    });
+    assert.ok(stored.snapshot);
+    const replica = createSharedDocument();
+    try {
+      replica.applySnapshot(stored.snapshot);
+      assert.equal(replica.getText().toString(), source.getText().toString());
+    } finally {
+      replica.destroy();
+    }
+    owner.close();
+  } finally {
+    source.destroy();
+    await env.close();
+  }
+});
+
+
 test("large documents use chunked initial open and incremental sync responses", { timeout: 30000 }, async () => {
   const documentRepository = new InMemoryDocumentRepository();
   const env = await setup({ documentRepository });
