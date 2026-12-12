@@ -85,6 +85,49 @@ test("Upstash transport captures the current stream tail before state reconcilia
   await transport.close();
 });
 
+test("Upstash starts durable polling without waiting for a stalled Pub/Sub SSE handshake", async () => {
+  let wakeupAborted = false;
+  const commands = [];
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    pubSubEnabled: true,
+    pollIntervalMs: 60_000,
+    fetchImpl: async (url, init) => {
+      if (url.endsWith("/subscribe/collaboration%3Aevents%3Awakeup")) {
+        return await new Promise((_resolve, reject) => {
+          init.signal.addEventListener("abort", () => {
+            wakeupAborted = true;
+            reject(new Error("aborted"));
+          }, { once: true });
+        });
+      }
+      const command = JSON.parse(init.body);
+      commands.push(command);
+      if (command[0] === "XRANGE") return response([]);
+      if (command[0] === "XREAD") return response(null);
+      throw new Error("Unexpected Redis command: " + command[0]);
+    }
+  });
+
+  const unsubscribe = await Promise.race([
+    transport.subscribe({
+      consumerId: "gateway-stalled-sse",
+      cursor: "0-0",
+      onEvent() {}
+    }),
+    new Promise((_, reject) => {
+      const timeout = setTimeout(() => reject(new Error("SSE handshake blocked durable polling startup.")), 500);
+      timeout.unref?.();
+    })
+  ]);
+
+  assert.ok(commands.some(([name]) => name === "XREAD"));
+  await unsubscribe();
+  assert.equal(wakeupAborted, true);
+  await transport.close();
+});
+
 test("Upstash subscribers independently XREAD after their cursor and advance only after handling", async () => {
   const commands = [];
   const delivered = [];
