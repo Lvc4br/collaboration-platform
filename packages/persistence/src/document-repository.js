@@ -367,10 +367,14 @@ export class PostgresDocumentRepository {
       }
       const latest = Number(locked.rows[0].latest_sequence);
       if (latest !== expectedSequence) throw new Error("Document replica is stale; reopen and synchronize before writing.");
+      const committedSequence = expectedSequence + 1;
+      if (!Number.isSafeInteger(committedSequence)) {
+        throw new RangeError("Document sequence limit reached.");
+      }
       await client.query(
         `UPDATE collaboration_documents SET snapshot_data = $3, snapshot_sequence = $4
          WHERE session_id = $1 AND document_id = $2`,
-        [sessionId, documentId, Buffer.from(snapshot), expectedSequence]
+        [sessionId, documentId, Buffer.from(snapshot), committedSequence]
       );
       await client.query(
         `DELETE FROM collaboration_document_updates WHERE session_id = $1 AND document_id = $2`,
@@ -380,7 +384,7 @@ export class PostgresDocumentRepository {
         `INSERT INTO collaboration_document_update_receipts
           (session_id, document_id, update_id, payload_hash, hash_algorithm, sequence)
          VALUES ($1, $2, $3, $4, 'sha256', $5)`,
-        [sessionId, documentId, transferId, hashUpdate(update), expectedSequence]
+        [sessionId, documentId, transferId, hashUpdate(update), committedSequence]
       );
       if (this.outboxEnabled) {
         const aggregateId = `document:${createHash("sha256").update(JSON.stringify([sessionId, documentId])).digest("hex")}`;
@@ -392,14 +396,14 @@ export class PostgresDocumentRepository {
            VALUES ($1, 'document.snapshot.stored', $2, $3, $4::jsonb)
            ON CONFLICT (event_id) DO NOTHING`,
           [eventId, aggregateId, eventSequence,
-            JSON.stringify({ sessionId, documentId, sequence: expectedSequence, aggregateSequence: eventSequence })]
+            JSON.stringify({ sessionId, documentId, sequence: committedSequence, aggregateSequence: eventSequence })]
         );
       }
       await client.query(
         "SELECT pg_notify('collaboration_document_events', $1)",
-        [JSON.stringify({ sessionId, documentId, sequence: expectedSequence })]
+        [JSON.stringify({ sessionId, documentId, sequence: committedSequence })]
       );
-      return { stored: true, duplicate: false, sequence: expectedSequence };
+      return { stored: true, duplicate: false, sequence: committedSequence };
     });
   }
 
@@ -522,11 +526,14 @@ export class InMemoryDocumentRepository {
       return { stored: false, duplicate: true, sequence: receipt.sequence };
     }
     if (document.sequence !== expectedSequence) throw new Error("Document replica is stale; reopen and synchronize before writing.");
+    const committedSequence = expectedSequence + 1;
+    if (!Number.isSafeInteger(committedSequence)) throw new RangeError("Document sequence limit reached.");
     document.snapshot = new Uint8Array(snapshot);
-    document.snapshotSequence = expectedSequence;
+    document.snapshotSequence = committedSequence;
+    document.sequence = committedSequence;
     document.journal.clear();
-    document.receipts.set(transferId, { payloadHash: hashUpdate(update), sequence: expectedSequence });
-    return { stored: true, duplicate: false, sequence: expectedSequence };
+    document.receipts.set(transferId, { payloadHash: hashUpdate(update), sequence: committedSequence });
+    return { stored: true, duplicate: false, sequence: committedSequence };
   }
   async deleteDocument({ sessionId, documentId }) {
     return this.#documents.delete(this.#key(sessionId, documentId));
