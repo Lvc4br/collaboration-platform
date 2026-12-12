@@ -2037,3 +2037,102 @@ test("realtime gateway opportunistically dispatches outbox after presence joins"
     await env.close();
   }
 });
+
+test("document open reconciles a commit racing with cross-gateway replica registration", { timeout: 20000 }, async () => {
+  const base = new InMemoryDocumentRepository();
+  const listeners = new Set();
+  let resolveDurableWrite;
+  const durableWrite = new Promise((resolve) => { resolveDurableWrite = resolve; });
+  const sharedRepository = {
+    ensureDocument: (input) => base.ensureDocument(input),
+    getDocumentSnapshot: (input) => base.getDocumentSnapshot(input),
+    getDocumentState: (input) => base.getDocumentState(input),
+    getUpdates: (input) => base.getUpdates(input),
+    compactDocument: (input) => base.compactDocument(input),
+    storeSnapshot: (input) => base.storeSnapshot(input),
+    subscribe: async (listener) => {
+      listeners.add(listener);
+      return async () => listeners.delete(listener);
+    },
+    appendUpdate: async (input) => {
+      const result = await base.appendUpdate(input);
+      if (result.stored) {
+        resolveDurableWrite(result);
+        for (const listener of listeners) {
+          void listener({
+            sessionId: input.sessionId, documentId: input.documentId, sequence: result.sequence
+          });
+        }
+      }
+      return result;
+    }
+  };
+
+  let releaseSecondRead;
+  let signalSecondRead;
+  const secondReadStarted = new Promise((resolve) => { signalSecondRead = resolve; });
+  const secondReadGate = new Promise((resolve) => { releaseSecondRead = resolve; });
+  let remoteReadCount = 0;
+  const delayedRepository = {
+    ...sharedRepository,
+    getDocumentState: async (input) => {
+      remoteReadCount += 1;
+      if (remoteReadCount === 2) {
+        signalSecondRead();
+        await secondReadGate;
+      }
+      return sharedRepository.getDocumentState(input);
+    }
+  };
+
+  const repository = new InMemorySessionRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  const gatewayA = await setup({ repository, documentRepository: sharedRepository, presenceRepository });
+  const gatewayB = await setup({ repository, documentRepository: delayedRepository, presenceRepository });
+  const source = createSharedDocument();
+  let replica;
+  try {
+    const host = await createSession(gatewayA.baseUrl);
+    const owner = connect(gatewayA.wsUrl, host.accessToken);
+    const ownerSnapshot = nextMessage(owner, "race owner session snapshot");
+    await once(owner, "open");
+    await ownerSnapshot;
+
+    const remote = connect(gatewayB.wsUrl, host.accessToken);
+    const remoteSnapshot = nextMessage(remote, "race remote session snapshot");
+    await once(remote, "open");
+    await remoteSnapshot;
+
+    sendEnvelope(owner, "document.open", { documentId: "cross-gateway-race" }, host.sessionId);
+    assert.equal((await nextMessage(owner, "race owner initial document sync")).type, "document.sync.response");
+
+    sendEnvelope(remote, "document.open", { documentId: "cross-gateway-race" }, host.sessionId);
+    await secondReadStarted;
+
+    source.getText().insert(0, "committed during remote open");
+    sendEnvelope(owner, "document.update", {
+      documentId: "cross-gateway-race",
+      clientSequence: 1,
+      updateBase64: Buffer.from(source.encodeState()).toString("base64")
+    }, host.sessionId);
+    const committed = await durableWrite;
+    assert.equal(committed.sequence, 1);
+
+    releaseSecondRead();
+    const initialSync = await nextMessage(remote, "race remote reconciled sync");
+    assert.equal(initialSync.type, "document.sync.response");
+    replica = createSharedDocument();
+    replica.applyUpdate(new Uint8Array(Buffer.from(initialSync.payload.updateBase64, "base64")));
+    assert.equal(replica.getText().toString(), "committed during remote open");
+
+    owner.close();
+    remote.close();
+  } finally {
+    releaseSecondRead();
+    source.destroy();
+    replica?.destroy();
+    await gatewayB.close();
+    await gatewayA.close();
+  }
+});
+
