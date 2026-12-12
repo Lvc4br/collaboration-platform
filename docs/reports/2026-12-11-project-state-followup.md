@@ -200,7 +200,7 @@ Foram adicionados testes unitários da condição SQL e teste de integração Po
 **URL:** https://github.com/Lvc4br/collaboration-platform/pull/107  
 **Branch:** `fix/cross-gateway-open-and-snapshot-sequence`  
 **Head observado:** `755d03530bfa12d31c5a0c6af0938155a9e94099`  
-**Estado:** aberta, Draft, mergeable; CI em andamento na última consulta.
+**Estado:** aberta, Draft, mergeable; CI concluída com sucesso no head acima.
 
 A branch reaplica a correção de prontidão/reconciliação da réplica antes do sync inicial e inclui teste determinístico de commit remoto durante o segundo carregamento de estado. A execução anterior identificou que a asserção de snapshot usava sequência incorreta após compactação parcial; foi corrigida para preservar a sequência do journal observada no cenário de integração. A execução do novo head ainda precisa concluir; não declarar a PR aprovada.
 
@@ -214,8 +214,18 @@ A branch reaplica a correção de prontidão/reconciliação da réplica antes d
 No transporte Upstash, `XADD` é o ponto de aceitação durável. O `PUBLISH` de wakeup passou a ser best-effort: uma falha no aviso não propaga erro após a gravação durável, evitando que o chamador repita a operação e gere duplicata. A recuperação continua apoiada no `XREAD` periódico independente. Foi incluído teste que verifica que a operação não executa um segundo `XADD` quando o wakeup falha. A CI ainda precisa validar a alteração.
 
 ### Estado de validação observado
-- PR #107: Windows e fundação em execução no SHA acima.
+- PR #107: Windows e fundação concluídas com sucesso no SHA `755d03530bfa12d31c5a0c6af0938155a9e94099`; o job de testes inclui validação da stack self-hosted e persistência PostgreSQL após reinício.
 - PR #109: Windows, fundação e build VSIX enfileirados.
 - Nenhuma dessas PRs foi mesclada; nenhuma release/tag 1.0.0 foi criada.
 - A correção de sequência do Outbox segue dependendo de CI verde no head atual e da validação PostgreSQL da suíte integrada.
 - Próximos bloqueadores de lançamento: autorização/isolamento de recursos por sessão e workspace; validação de caminhos e symlinks; teste real de reinício do Extension Host e aceite em duas máquinas; revisão de segurança e ensaio de backup/restore.
+
+
+### PR #110 — polling durável independente do handshake SSE
+**URL:** https://github.com/Lvc4br/collaboration-platform/pull/110  
+**Branch:** `fix/upstash-polling-independent-of-sse`  
+**Head:** `d49566070a972b1a1b1e4d34fd0669000c0fc7ba`  
+**Base:** PR #109  
+**Estado:** aberta, Draft, mergeable; CI enfileirada na última consulta.
+
+O handshake SSE do Pub/Sub era aguardado antes do primeiro polling durável, permitindo que uma conexão lenta ou travada atrasasse o início da reconciliação. Agora `connectWakeup()` inicia em background e o primeiro `XREAD` segue independente. Foi incluído teste com handshake pendente, verificando que `subscribe()` inicia e pode ser encerrado sem esperar o SSE. CI pendente.
