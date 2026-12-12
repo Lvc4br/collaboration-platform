@@ -229,3 +229,71 @@ No transporte Upstash, `XADD` é o ponto de aceitação durável. O `PUBLISH` de
 **Estado:** aberta, Draft, mergeable; CI enfileirada na última consulta.
 
 O handshake SSE do Pub/Sub era aguardado antes do primeiro polling durável, permitindo que uma conexão lenta ou travada atrasasse o início da reconciliação. Agora `connectWakeup()` inicia em background e o primeiro `XREAD` segue independente. Foi incluído teste com handshake pendente, verificando que `subscribe()` inicia e pode ser encerrado sem esperar o SSE. CI pendente.
+
+
+## Atualização de validação — 12/12/2026 (consulta posterior)
+
+As verificações dos heads atuais das seguintes PRs foram confirmadas como concluídas com sucesso:
+- PR #107 — validação da fundação e extensão Windows.
+- PR #109 — validação da fundação, extensão Windows e empacotamento VSIX.
+- PR #110 — validação da fundação, extensão Windows e empacotamento VSIX.
+
+As PRs continuam abertas como Draft e não foram integradas. O estado verde de CI não equivale a aceite manual em duas máquinas nem à release 1.0.0.
+
+### PR #111 — regressão de downgrade de permissão com mensagem enfileirada
+**URL:** https://github.com/Lvc4br/collaboration-platform/pull/111  
+**Branch:** `test/role-downgrade-queued-message-race`  
+**Head:** `181997223ed8f2c0bc280018cc437c1a4794b5ed`  
+**Base:** PR #110  
+**Estado:** aberta, Draft; CI pendente.
+
+O novo teste cria uma corrida controlada: uma escrita de um editor fica aguardando a leitura autoritativa de identidade; enquanto isso, o proprietário rebaixa o participante para viewer. Ao liberar a consulta, a escrita deve ser rejeitada com `READ_ONLY` e não pode ser retransmitida ao proprietário. A alteração é somente de teste e protege o contrato de revalidação de permissões por mensagem.
+
+
+## Consolidação de validações das PRs de base — 12/12/2026
+
+Consulta aos check-runs dos heads atuais das PRs empilhadas confirmou:
+- PR #100 — fundação, extensão Windows e VSIX: sucesso.
+- PR #101 — fundação, extensão Windows e VSIX: sucesso.
+- PR #102 — fundação, extensão Windows e VSIX: sucesso.
+- PR #107 — fundação (incluindo stack self-hosted/PostgreSQL restart) e extensão Windows: sucesso.
+- PR #109 — fundação, extensão Windows e VSIX: sucesso.
+- PR #110 — fundação, extensão Windows e VSIX: sucesso.
+
+Todas permanecem abertas como Draft, sem merge. A PR #111 é o único novo teste pendente desta sequência. Heads confirmados: #100 `45f628a68f78c7bba6736ba5dd053b54bd64c3eb`; #101 `0f1f276397ab8efd3222f92aac1c4e74a4249650`; #102 `f49f3e327c5128242b501962fadf6bdf36d937fd`; #107 `755d03530bfa12d31c5a0c6af0938155a9e94099`; #109 `a07eecdaf9b0ec1d4488cc30ca0f9ad1fbf07758`; #110 `276b0a127ba5c343923b3fde75aea5cea920ef8d`.
+
+A sequência de branches está linear: #100 → #101 → #102 → #107 → #109 → #110 → #111. Nenhuma PR foi mesclada. Não criar release até resolver os testes reais do Extension Host, aceite multi-máquina, segurança operacional e revisão final.
+
+
+### PR #111 — ajuste após primeira execução de CI
+A primeira execução falhou no próprio teste de regressão, não em produção: o cenário tentava rebaixar um participante que ainda estava como viewer, portanto não havia transição de role nem evento `permission.changed` a aguardar. O teste foi corrigido para promover explicitamente o participante a editor antes de enfileirar a escrita e executar o downgrade. Novo head: `ef47482159fa6620d7667213f8c701d44d10a7be`. CI desse head enfileirada; não declarar aprovada até concluir.
+
+
+## Continuidade de desenvolvimento sem CI — 12/12/2026
+
+### Decisão operacional
+
+O usuário informou que os tokens/recursos usados para CI e validações automatizadas do GitHub estão esgotados até a renovação prevista para o fim do mês. O desenvolvimento continuará sem iniciar novas execuções de CI. Nenhum resultado será descrito como aprovado até a retomada das verificações.
+
+### PR #111 — correção da sincronização do teste
+
+A primeira correção do teste de downgrade ainda tinha uma ordem de eventos inadequada: aguardava-se `session.join` antes de estabelecer a conexão WebSocket do convidado. O teste foi reordenado para conectar o convidado, confirmar `session.snapshot` e a entrada no owner, promover o participante a editor e aguardar os eventos `permission.changed` nos dois sockets antes de iniciar a corrida. Commit: `764ec080c1193496667110349cc84f54a5b7f64f`.
+
+### Novo teste P0 — isolamento entre sessões
+
+Foi adicionado em `apps/server/test/realtime.test.mjs` o teste `identical document IDs remain isolated across separate sessions`. Ele cria duas sessões distintas usando o mesmo `documentId`, persiste conteúdo na primeira e abre o documento na segunda. O estado recebido pela segunda deve permanecer vazio, prevenindo vazamento entre tenants/sessões por colisão de identificador lógico. Commit: `4e44b355ec70260bb714538ceaddc8b4b5ea65fc`.
+
+**Status de validação:** o código foi registrado na branch do PR #111, mas a nova suíte não foi executada por CI nem localmente nesta etapa. A validação está explicitamente pendente; revisar o teste quanto ao formato do `document.sync.response` e ao ACK durante a retomada.
+
+### Próxima sequência
+
+1. Revisar o teste de isolamento e os caminhos de autorização/documento no código.
+2. Continuar adicionando testes de regressão de segurança sem consumir CI.
+3. Documentar as verificações locais indisponíveis como pendências, sem marcar como concluídas.
+4. Após renovação: rodar primeiro a suíte focada de realtime, depois a suíte completa do servidor, persistência PostgreSQL, extensão Windows, build/VSIX e stack self-hosted.
+5. Só então consolidar a cadeia de PRs, realizar aceite real do Extension Host e teste em duas máquinas. Nenhum merge ou release foi autorizado nesta etapa.
+
+
+### Reforço adicional — identidade de sessão no envelope realtime
+
+A implementação já compara `message.sessionId` com a sessão derivada da identidade autenticada do socket e fecha a conexão com código 1008 em caso de divergência. Foi adicionado teste de regressão que autentica um socket na sessão A e envia `presence.update` declarando a sessão B; a expectativa é fechamento por política, sem aceitar a operação. Commit: `1ba573b6932714c43356a45a5565c4010a4784c7`. Este teste, assim como o isolamento por `documentId`, ainda aguarda execução local/CI.

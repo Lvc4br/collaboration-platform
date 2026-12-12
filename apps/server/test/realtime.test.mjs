@@ -527,6 +527,69 @@ function sendEnvelope(socket, type, payload, sessionId, senderId = "client") {
   socket.send(JSON.stringify(createEnvelope({ type, payload, sessionId, senderId })));
 }
 
+test("realtime sockets reject envelopes that claim another session", { timeout: 15000 }, async () => {
+  const env = await setup();
+  try {
+    const ownSession = await createSession(env.baseUrl);
+    const otherSession = await createSession(env.baseUrl);
+    const socket = connect(env.wsUrl, ownSession.accessToken);
+    const queue = createMessageQueue(socket);
+    await once(socket, "open");
+    assert.equal((await queue.next("own session snapshot")).type, "session.snapshot");
+
+    const closed = once(socket, "close");
+    sendEnvelope(socket, "presence.update", { state: "active" }, otherSession.sessionId);
+    const [code] = await closed;
+    assert.equal(code, 1008);
+  } finally {
+    await env.close();
+  }
+});
+
+test("identical document IDs remain isolated across separate sessions", { timeout: 20000 }, async () => {
+  const env = await setup();
+  const source = createSharedDocument();
+  const replica = createSharedDocument();
+  try {
+    const firstSession = await createSession(env.baseUrl);
+    const secondSession = await createSession(env.baseUrl);
+    const firstOwner = connect(env.wsUrl, firstSession.accessToken);
+    const firstQueue = createMessageQueue(firstOwner);
+    await once(firstOwner, "open");
+    assert.equal((await firstQueue.next("first session snapshot")).type, "session.snapshot");
+
+    sendEnvelope(firstOwner, "document.open", { documentId: "same-document-id" }, firstSession.sessionId);
+    assert.equal((await firstQueue.next("first session initial sync")).type, "document.sync.response");
+
+    source.getText().insert(0, "private to first session");
+    sendEnvelope(firstOwner, "document.update", {
+      documentId: "same-document-id",
+      operationId: randomUUID(),
+      clientSequence: 1,
+      updateBase64: Buffer.from(source.encodeState()).toString("base64")
+    }, firstSession.sessionId);
+    const accepted = await firstQueue.next("first session durable update acknowledgement");
+    assert.equal(accepted.type, "document.update.ack");
+
+    const secondOwner = connect(env.wsUrl, secondSession.accessToken);
+    const secondQueue = createMessageQueue(secondOwner);
+    await once(secondOwner, "open");
+    assert.equal((await secondQueue.next("second session snapshot")).type, "session.snapshot");
+    sendEnvelope(secondOwner, "document.open", { documentId: "same-document-id" }, secondSession.sessionId);
+    const isolatedSync = await secondQueue.next("second session isolated initial sync");
+    assert.equal(isolatedSync.type, "document.sync.response");
+    replica.applyUpdate(new Uint8Array(Buffer.from(isolatedSync.payload.updateBase64, "base64")));
+    assert.equal(replica.getText().toString(), "");
+
+    firstOwner.close();
+    secondOwner.close();
+  } finally {
+    source.destroy();
+    replica.destroy();
+    await env.close();
+  }
+});
+
 test("Yjs document sync is session-scoped and viewer writes are rejected", { timeout: 15000 }, async () => {
   const env = await setup();
   const source = createSharedDocument();
@@ -1117,6 +1180,89 @@ test("active websocket connections use the latest owner-assigned participant rol
     owner.close();
     editor.close();
   } finally {
+    source.destroy();
+    await env.close();
+  }
+});
+
+test("queued realtime writes recheck authorization after a concurrent role downgrade", { timeout: 20000 }, async () => {
+  const env = await setup();
+  const source = createSharedDocument();
+  let releaseLookup;
+  let enteredLookup;
+  const lookupGate = new Promise((resolve) => { releaseLookup = resolve; });
+  const lookupEntered = new Promise((resolve) => { enteredLookup = resolve; });
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const ownerMessages = createMessageQueue(owner);
+    await once(owner, "open");
+    await ownerMessages.next("session.snapshot");
+
+    const join = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Queued role change", inviteToken: host.inviteToken })
+    });
+    assert.equal(join.status, 201);
+    const guest = await join.json();
+    await ownerMessages.next("session.join");
+
+    const editor = connect(env.wsUrl, guest.accessToken);
+    const editorMessages = createMessageQueue(editor);
+    await once(editor, "open");
+    await editorMessages.next("session.snapshot");
+    await ownerMessages.next("session.join");
+
+    const promote = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/participants/${guest.participantId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", authorization: `Bearer ${host.accessToken}` },
+      body: JSON.stringify({ role: "editor" })
+    });
+    assert.equal(promote.status, 200);
+    await Promise.all([
+      ownerMessages.next("permission.changed"),
+      editorMessages.next("permission.changed")
+    ]);
+
+    const originalLookup = env.repository.getAccessIdentity.bind(env.repository);
+    const guestTokenHash = createHash("sha256").update(guest.accessToken).digest("hex");
+    let gateNextGuestLookup = false;
+    env.repository.getAccessIdentity = async (tokenHash) => {
+      if (tokenHash === guestTokenHash && gateNextGuestLookup) {
+        gateNextGuestLookup = false;
+        enteredLookup();
+        await lookupGate;
+      }
+      return originalLookup(tokenHash);
+    };
+
+    sendEnvelope(owner, "document.open", { documentId: "queued-role-race" }, host.sessionId);
+    await ownerMessages.next("document.sync.response");
+    sendEnvelope(editor, "document.open", { documentId: "queued-role-race" }, host.sessionId);
+    await editorMessages.next("document.sync.response");
+
+    source.getText().insert(0, "must remain uncommitted");
+    gateNextGuestLookup = true;
+    sendEnvelope(editor, "document.update", {
+      documentId: "queued-role-race",
+      updateBase64: Buffer.from(source.encodeState()).toString("base64"),
+      clientSequence: 1
+    }, host.sessionId);
+    await lookupEntered;
+
+    const demote = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/participants/${guest.participantId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", authorization: `Bearer ${host.accessToken}` },
+      body: JSON.stringify({ role: "viewer" })
+    });
+    assert.equal(demote.status, 200);
+
+    releaseLookup();
+    const denied = await editorMessages.next("protocol.error");
+    assert.equal(denied.payload.code, "READ_ONLY");
+  } finally {
+    releaseLookup?.();
     source.destroy();
     await env.close();
   }
