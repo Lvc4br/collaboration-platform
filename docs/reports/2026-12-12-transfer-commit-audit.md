@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-12  
 **Branch:** `prep/marketplace-package-fixes`  
-**Audited head:** `39859b719208555e93f797bb6547cb564066e058`  
+**Audited head:** `4e97f78812b7ed1de1a5be94716926cb711240f8`  
 **Execution status:** source changes and test cases committed; automated tests were not executed because the user-confirmed GitHub Actions resource freeze remains in effect and no local checkout/runtime is available in this work session.
 
 ## Finding
@@ -24,7 +24,7 @@
 - Protocol test: completed bytes can be retried after a failed persistence attempt; returned byte arrays are independent copies.
 - Protocol test: an in-flight persistence attempt remains reserved; a failed attempt re-arms bounded expiry.
 - Realtime test: first `storeSnapshot()` call fails transiently, the same transfer ID is retried, durable snapshot succeeds, and ACK is emitted only after success.
-- Realtime test: stale-sequence rejection releases the buffer; another completion attempt is rejected as an unknown transfer.
+- Realtime test: stale-sequence rejection releases the buffer; another completion attempt does not reach persistence again.
 
 ## Files changed
 
