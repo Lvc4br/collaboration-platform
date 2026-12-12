@@ -827,8 +827,12 @@ export function attachRealtime(server, {
             senderId: "server",
             payload: { documentId, transferId: payload.transferId }
           }));
+          // A snapshot commit is a new durable document revision, even
+          // when its transfer receipt is an idempotent replay. Keep this
+          // gateway's sequence aligned before later writes are admitted.
+          entry.lastSequence = Math.max(entry.lastSequence, stored.sequence);
+          entry.shared.applySnapshot(transferredUpdate);
           if (stored.stored) {
-            entry.shared.applySnapshot(transferredUpdate);
             entry.updatesSinceSnapshot = 0;
             entry.bytesSinceSnapshot = 0;
           }
