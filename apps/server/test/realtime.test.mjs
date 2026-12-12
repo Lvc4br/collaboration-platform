@@ -1023,7 +1023,9 @@ test("failed snapshot persistence keeps the completed transfer retryable until d
 
 test("stale transfer persistence rejection releases the assembled buffer", { timeout: 20000 }, async () => {
   const documentRepository = new InMemoryDocumentRepository();
+  let persistenceAttempts = 0;
   documentRepository.storeSnapshot = async () => {
+    persistenceAttempts += 1;
     throw new Error("Document replica is stale; reopen and synchronize before writing.");
   };
   const env = await setup({ documentRepository });
@@ -1057,7 +1059,7 @@ test("stale transfer persistence rejection releases the assembled buffer", { tim
     sendEnvelope(owner, "document.transfer.complete", { documentId: "stale-transfer-doc", transferId }, host.sessionId);
     const rejectedRetry = await rejectedRetryPromise;
     assert.equal(rejectedRetry.payload.code, "DOCUMENT_OPERATION_FAILED");
-    assert.match(rejectedRetry.payload.message, /Unknown transfer/);
+    assert.equal(persistenceAttempts, 1, "the rejected transfer must not reach persistence again");
     owner.close();
   } finally {
     source.destroy();
