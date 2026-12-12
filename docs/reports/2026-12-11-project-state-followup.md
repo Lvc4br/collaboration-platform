@@ -229,3 +229,22 @@ No transporte Upstash, `XADD` é o ponto de aceitação durável. O `PUBLISH` de
 **Estado:** aberta, Draft, mergeable; CI enfileirada na última consulta.
 
 O handshake SSE do Pub/Sub era aguardado antes do primeiro polling durável, permitindo que uma conexão lenta ou travada atrasasse o início da reconciliação. Agora `connectWakeup()` inicia em background e o primeiro `XREAD` segue independente. Foi incluído teste com handshake pendente, verificando que `subscribe()` inicia e pode ser encerrado sem esperar o SSE. CI pendente.
+
+
+## Atualização de validação — 12/12/2026 (consulta posterior)
+
+As verificações dos heads atuais das seguintes PRs foram confirmadas como concluídas com sucesso:
+- PR #107 — validação da fundação e extensão Windows.
+- PR #109 — validação da fundação, extensão Windows e empacotamento VSIX.
+- PR #110 — validação da fundação, extensão Windows e empacotamento VSIX.
+
+As PRs continuam abertas como Draft e não foram integradas. O estado verde de CI não equivale a aceite manual em duas máquinas nem à release 1.0.0.
+
+### PR #111 — regressão de downgrade de permissão com mensagem enfileirada
+**URL:** https://github.com/Lvc4br/collaboration-platform/pull/111  
+**Branch:** `test/role-downgrade-queued-message-race`  
+**Head:** `181997223ed8f2c0bc280018cc437c1a4794b5ed`  
+**Base:** PR #110  
+**Estado:** aberta, Draft; CI pendente.
+
+O novo teste cria uma corrida controlada: uma escrita de um editor fica aguardando a leitura autoritativa de identidade; enquanto isso, o proprietário rebaixa o participante para viewer. Ao liberar a consulta, a escrita deve ser rejeitada com `READ_ONLY` e não pode ser retransmitida ao proprietário. A alteração é somente de teste e protege o contrato de revalidação de permissões por mensagem.
