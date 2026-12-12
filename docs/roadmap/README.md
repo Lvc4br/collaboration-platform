@@ -63,7 +63,7 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] Screen-reader labels for session/participant trees and Brazilian Portuguese localization for manifest and runtime UI.
 - [x] Owner-only invitation rotation/revocation commands, expiry display, and pt-BR localization.
 - [x] Atomic SecretStorage credential pair, proactive refresh, cross-window operation coordination, realtime reconnect with rotated access token, and rejoin recovery that preserves unsent local edits in memory.
-- [ ] Durable pending-document journal in VS Code global storage (implementation in progress on `feat/durable-document-recovery`: atomic journal, startup restoration before `document.open`, and ACK-driven cleanup; tests/CI pending).
+- [x] Durable pending-document journal in VS Code global storage (PR #101: atomic journal, startup restoration before `document.open`, and ACK-driven cleanup; CI green on the feature branch. Real Extension Host restart and two-computer acceptance remain release gates).
 - [ ] Broader accessibility audit, additional locales, UX polish, and Marketplace release.
 
 ## M5 — Secure local capabilities
@@ -87,6 +87,6 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [ ] Public SDK, plugin API, and additional editor adapters.
 - [ ] Organizations, SSO, retention, audit export, and operational hardening.
 
-- [ ] P0 — Outbox: sequência monotônica própria por agregado de documento e claim serializado por predecessor não publicado; implementação em `fix/outbox-per-aggregate-ordering`, aguardando CI e PostgreSQL real.
+- [x] P0 — Outbox: sequência monotônica própria por agregado de documento e claim serializado por predecessor não publicado; CI e integração PostgreSQL real passaram no head `f49f3e327c5128242b501962fadf6bdf36d937fd` (PR #102; ainda não integrada).
 
-- [ ] P1 — Reconciliar estado durável durante registro de réplica em `document.open`; correção e teste de corrida em `fix/document-open-cross-gateway-race-v2`, aguardando CI.
+- [ ] P1 — Reconciliar estado durável durante registro de réplica em `document.open`; correção e teste determinístico em `fix/document-open-cross-gateway-race-v4` (PR #106), CI em andamento.
