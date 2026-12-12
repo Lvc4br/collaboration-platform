@@ -47,6 +47,7 @@ test("completed transfers remain retryable after a failed persistence attempt", 
   sendAll(assembler, f);
   const firstAttempt = assembler.complete(f);
   firstAttempt[0] ^= 0xff;
+  assembler.retry(f);
   const retry = assembler.complete(f);
   assert.deepEqual(Buffer.from(retry), f.bytes, "each retry receives an independent verified byte array");
   assert.equal(assembler.activeCount, 1);
@@ -55,6 +56,21 @@ test("completed transfers remain retryable after a failed persistence attempt", 
   assert.equal(assembler.activeCount, 0);
   assert.equal(assembler.reservedBytes, 0);
   assert.throws(() => assembler.complete(f), /Unknown transfer/);
+  assembler.close();
+});
+
+test("in-flight durable persistence is retained and failed attempts re-arm bounded expiry", async () => {
+  const assembler = new DocumentTransferAssembler({ timeoutMs: 10 });
+  const f = fixture();
+  start(assembler, f);
+  sendAll(assembler, f);
+  assembler.complete(f);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(assembler.activeCount, 1, "an in-flight persistence attempt must not expire mid-commit");
+  assembler.retry(f);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(assembler.activeCount, 0, "a failed attempt must eventually release its reservation");
+  assert.equal(assembler.reservedBytes, 0);
   assembler.close();
 });
 
