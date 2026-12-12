@@ -19,7 +19,14 @@ try {
   for (const directory of ["src", "resources", "agent"]) {
     await cp(join(extensionRoot, directory), join(stagingRoot, directory), { recursive: true });
   }
-  for (const file of ["package.json", "README.md", "LICENSE", ".vscodeignore"]) {
+  for (const file of [
+    "package.json",
+    "package.nls.json",
+    "package.nls.pt-br.json",
+    "README.md",
+    "LICENSE",
+    ".vscodeignore"
+  ]) {
     await cp(join(extensionRoot, file), join(stagingRoot, file));
   }
 
