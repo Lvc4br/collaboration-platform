@@ -267,3 +267,28 @@ A sequência de branches está linear: #100 → #101 → #102 → #107 → #109 
 
 ### PR #111 — ajuste após primeira execução de CI
 A primeira execução falhou no próprio teste de regressão, não em produção: o cenário tentava rebaixar um participante que ainda estava como viewer, portanto não havia transição de role nem evento `permission.changed` a aguardar. O teste foi corrigido para promover explicitamente o participante a editor antes de enfileirar a escrita e executar o downgrade. Novo head: `ef47482159fa6620d7667213f8c701d44d10a7be`. CI desse head enfileirada; não declarar aprovada até concluir.
+
+
+## Continuidade de desenvolvimento sem CI — 12/12/2026
+
+### Decisão operacional
+
+O usuário informou que os tokens/recursos usados para CI e validações automatizadas do GitHub estão esgotados até a renovação prevista para o fim do mês. O desenvolvimento continuará sem iniciar novas execuções de CI. Nenhum resultado será descrito como aprovado até a retomada das verificações.
+
+### PR #111 — correção da sincronização do teste
+
+A primeira correção do teste de downgrade ainda tinha uma ordem de eventos inadequada: aguardava-se `session.join` antes de estabelecer a conexão WebSocket do convidado. O teste foi reordenado para conectar o convidado, confirmar `session.snapshot` e a entrada no owner, promover o participante a editor e aguardar os eventos `permission.changed` nos dois sockets antes de iniciar a corrida. Commit: `764ec080c1193496667110349cc84f54a5b7f64f`.
+
+### Novo teste P0 — isolamento entre sessões
+
+Foi adicionado em `apps/server/test/realtime.test.mjs` o teste `identical document IDs remain isolated across separate sessions`. Ele cria duas sessões distintas usando o mesmo `documentId`, persiste conteúdo na primeira e abre o documento na segunda. O estado recebido pela segunda deve permanecer vazio, prevenindo vazamento entre tenants/sessões por colisão de identificador lógico. Commit: `4e44b355ec70260bb714538ceaddc8b4b5ea65fc`.
+
+**Status de validação:** o código foi registrado na branch do PR #111, mas a nova suíte não foi executada por CI nem localmente nesta etapa. A validação está explicitamente pendente; revisar o teste quanto ao formato do `document.sync.response` e ao ACK durante a retomada.
+
+### Próxima sequência
+
+1. Revisar o teste de isolamento e os caminhos de autorização/documento no código.
+2. Continuar adicionando testes de regressão de segurança sem consumir CI.
+3. Documentar as verificações locais indisponíveis como pendências, sem marcar como concluídas.
+4. Após renovação: rodar primeiro a suíte focada de realtime, depois a suíte completa do servidor, persistência PostgreSQL, extensão Windows, build/VSIX e stack self-hosted.
+5. Só então consolidar a cadeia de PRs, realizar aceite real do Extension Host e teste em duas máquinas. Nenhum merge ou release foi autorizado nesta etapa.
