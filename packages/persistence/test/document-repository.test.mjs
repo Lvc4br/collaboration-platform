@@ -305,6 +305,46 @@ test("Postgres compaction writes an outbox event in the same transaction", async
   assert.equal(calls.at(-2).sql, "COMMIT");
 });
 
+test("Postgres transferred snapshots advance the durable revision and reject a competing stale snapshot", async () => {
+  let sequence = 0;
+  const receipts = new Map();
+  const client = {
+    async query(sql, values = []) {
+      if (sql.includes("SELECT GREATEST(snapshot_sequence")) {
+        return { rows: [{ latest_sequence: String(sequence) }] };
+      }
+      if (sql.includes("SELECT payload_hash, hash_algorithm, sequence")) {
+        const receipt = receipts.get(values[2]);
+        return { rows: receipt ? [receipt] : [] };
+      }
+      if (sql.includes("UPDATE collaboration_documents SET snapshot_data")) {
+        sequence = Number(values[3]);
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes("INSERT INTO collaboration_document_update_receipts")) {
+        receipts.set(values[2], { payload_hash: values[3], hash_algorithm: "sha256", sequence: String(values[4]) });
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes("INSERT INTO collaboration_event_aggregate_sequences")) return { rows: [{ last_sequence: String(sequence) }] };
+      return { rows: [], rowCount: 1 };
+    },
+    release() {}
+  };
+  const repository = new PostgresDocumentRepository({ async connect() { return client; } });
+  const first = await repository.storeSnapshot({
+    sessionId: "session-a", documentId: "doc",
+    transferId: "123e4567-e89b-42d3-a456-426614174000",
+    update: new Uint8Array([1]), snapshot: new Uint8Array([9]), expectedSequence: 0
+  });
+  assert.equal(first.sequence, 1);
+  await assert.rejects(repository.storeSnapshot({
+    sessionId: "session-a", documentId: "doc",
+    transferId: "123e4567-e89b-42d3-a456-426614174001",
+    update: new Uint8Array([2]), snapshot: new Uint8Array([8]), expectedSequence: 0
+  }), /replica is stale/);
+  assert.equal(sequence, 1, "the competing stale snapshot must not overwrite the committed snapshot");
+});
+
 test("Postgres transferred snapshot writes an outbox event atomically", async () => {
   const calls = [];
   const client = {
