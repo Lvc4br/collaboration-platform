@@ -43,7 +43,7 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] Large initial/incremental sync and large updates through chunked transfers.
 - [x] VS Code local/remote text synchronization and viewer read-only behavior.
 - [x] Offline local update reconciliation and reconnect tests.
-- [ ] Post-commit document ACK implementation in progress on `feat/post-commit-document-ack-runtime`: stable operation IDs, server commit ACK/rejection, transfer commit ACK, and client queue retention/retry are coded; CI and runtime tests still pending.
+- [x] Post-commit document ACK: implementado na PR #100; CI foundation, Windows extension e VSIX aprovadas no head `45f628a68f78c7bba6736ba5dd053b54bd64c3eb`. Reinício real do Extension Host e validação integrada permanecem pendentes.
 - [x] Remote cursors/selections with Yjs relative cursor anchors.
 - [x] Multi-instance durable document update fan-out through PostgreSQL notifications and consistent snapshot/journal reads.
 - [x] Cross-gateway cursor/selection awareness leases, fan-out, removal, and recovery from listener interruption.
@@ -63,7 +63,7 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] Screen-reader labels for session/participant trees and Brazilian Portuguese localization for manifest and runtime UI.
 - [x] Owner-only invitation rotation/revocation commands, expiry display, and pt-BR localization.
 - [x] Atomic SecretStorage credential pair, proactive refresh, cross-window operation coordination, realtime reconnect with rotated access token, and rejoin recovery that preserves unsent local edits in memory.
-- [ ] Durable pending-document journal in VS Code global storage (implementation in progress on `feat/durable-document-recovery`: atomic journal, startup restoration before `document.open`, and ACK-driven cleanup; tests/CI pending).
+- [x] Journal durável de updates pendentes no globalStorage, restauração antes de `document.open` e limpeza por ACK: implementado na PR #101; CI foundation, Windows extension e VSIX aprovadas no head `0f1f276397ab8efd3222f92aac1c4e74a4249650`. Aceite com reinício real do Extension Host ainda pendente.
 - [ ] Broader accessibility audit, additional locales, UX polish, and Marketplace release.
 
 ## M5 — Secure local capabilities
@@ -90,30 +90,58 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [ ] P0 — Outbox: sequência monotônica própria por agregado de documento e claim serializado por predecessor não publicado; implementação em `fix/outbox-per-aggregate-ordering`, aguardando CI e PostgreSQL real.
 
 
-## Release 1.0.0 — bloqueadores atualizados (12/12/2026)
-- [x] PR #107: reconciliar o estado autoritativo antes do sync inicial quando `document.open` concorre com commits de outro gateway; CI completa aprovada no head `755d03530bfa12d31c5a0c6af0938155a9e94099`.
-- [ ] PR #109: tratar Pub/Sub como wakeup best-effort após XADD durável; aguardar CI completa.
-- [ ] Validar autorização de documentos e recursos por sessão/workspace, incluindo traversal, symlinks e acesso cruzado.
-- [ ] Testar recuperação com reinício real do Extension Host e aceite com dois computadores.
-- [ ] Executar revisão de segurança, backup/restore e runbook operacional antes da tag 1.0.0.
+## Estado consolidado do projeto e gates da versão 1.0.0 — 12/12/2026
 
-- [ ] PR #110: iniciar polling durável Upstash sem aguardar handshake SSE; implementação e teste adicionados, aguardando CI.
+### Estado das PRs da cadeia principal
 
-- [x] PR #109: wakeup Pub/Sub best-effort após XADD durável; CI completa aprovada.
-- [x] PR #110: polling durável inicia independentemente do handshake SSE; CI completa aprovada.
-- [ ] PR #111: teste determinístico de downgrade de role enquanto uma escrita está enfileirada; aguardar CI.
+Todas as PRs abaixo continuam abertas, em Draft, sem merge. As aprovações de CI são históricas e vinculadas aos SHAs indicados; não representam validação dos commits posteriores nem aceite de produção.
 
-- [x] P0 — ACK pós-commit e recuperação durável: PRs #100 e #101 com CI completa aprovada; reinício real do Extension Host ainda pendente de aceite.
-- [x] P0 — ordenação do Outbox por agregado: PR #102 com CI completa aprovada, incluindo suíte PostgreSQL integrada.
+| PR | Entrega | Último SHA validado / estado observado |
+|---|---|---|
+| #100 | ACK pós-commit e idempotência | CI foundation, Windows e VSIX aprovadas em `45f628a68f78c7bba6736ba5dd053b54bd64c3eb` |
+| #101 | Journal local durável e recuperação | CI foundation, Windows e VSIX aprovadas em `0f1f276397ab8efd3222f92aac1c4e74a4249650` |
+| #102 | Ordenação do Outbox por agregado | CI foundation, Windows e VSIX aprovadas em `f49f3e327c5128242b501962fadf6bdf36d937fd`; integração PostgreSQL registrada como aprovada |
+| #107 | Reconciliação de abertura entre gateways | CI foundation e Windows aprovadas em `755d03530bfa12d31c5a0c6af0938155a9e94099` |
+| #109 | XADD durável com Pub/Sub best-effort | CI foundation, Windows e VSIX aprovadas em `a07eecdaf9b0ec1d4488cc30ca0f9ad1fbf07758` |
+| #110 | Polling Upstash independente do handshake SSE | CI foundation, Windows e VSIX aprovadas em `276b0a127ba5c343923b3fde75aea5cea920ef8d` |
+| #111 | Corrida de downgrade e isolamento de sessão | Head observado `457888dbb6d4ebd0e9dbe66b466708d8134c9664`; duas verificações estavam `in_progress` na consulta. Não há conclusão registrada para esse head. |
 
-- [ ] PR #111: primeira CI identificou erro no cenário (participante não promovido antes do downgrade); teste corrigido no head `ef47482159fa6620d7667213f8c701d44d10a7be`, nova CI pendente.
+### Escopo implementado nas branches de desenvolvimento
 
+- Protocolo realtime com envelopes versionados, validação e sincronização Yjs.
+- Sessões autenticadas, convites, papéis owner/editor/viewer, expiração e revogação de credenciais.
+- Presença multi-gateway, cursores/seleções e limites distribuídos.
+- Persistência PostgreSQL, journal de documentos, snapshots, compactação e ordenação do Outbox.
+- ACK pós-commit, retry idempotente e journal local para atualizações ainda não confirmadas.
+- Extensão VS Code com experiência de sessões/participantes, consentimento de workspace, cursores e empacotamento VSIX.
+- Piloto de terminal compartilhado com consentimento e grants locais, ainda experimental e sem sandbox de sistema operacional.
+- Base self-hosted com Docker Compose, PostgreSQL, backup/restore e TLS/reverse proxy documentados.
 
-## Continuidade sem CI — 12/12/2026
+### Trabalho de segurança adicionado à PR #111
 
-- [ ] PR #111: teste de downgrade de role corrigido novamente para aguardar a presença do convidado antes da promoção; head atual `764ec080c1193496667110349cc84f54a5b7f64f`. A execução de CI foi suspensa por indisponibilidade temporária de tokens/recursos; validação integral será retomada após a renovação no fim do mês.
-- [x] Adicionado teste de isolamento entre sessões com o mesmo `documentId`: a segunda sessão deve receber estado vazio mesmo após a primeira persistir conteúdo nesse identificador. Código no head `4e44b355ec70260bb714538ceaddc8b4b5ea65fc` (a branch pode avançar com commits posteriores).
-- [ ] Validar localmente a suíte de realtime quando houver ambiente de desenvolvimento disponível; até lá, testes adicionados permanecem não executados.
-- [ ] Após a renovação dos recursos de CI: executar a matriz completa, corrigir falhas, repetir testes de persistência PostgreSQL, Windows/VSIX e validar o fluxo integrado da cadeia de PRs.
+- Teste determinístico para garantir que escrita enfileirada seja revalidada após downgrade de editor para viewer.
+- Teste de isolamento entre duas sessões que usam o mesmo `documentId`; a sessão secundária deve receber documento vazio.
+- Teste de rejeição de envelope realtime que declara `sessionId` diferente daquele associado ao socket autenticado.
+- A correção de ordem dos eventos do teste de downgrade conecta o convidado e confirma presença antes de promovê-lo e iniciar a corrida.
 
-- [x] Acrescentado teste de envelope realtime com `sessionId` adulterado: socket autenticado na sessão A deve fechar com código 1008 ao receber mensagem que declara sessão B. Commit atual da branch: `1ba573b6932714c43356a45a5565c4010a4784c7`. Não executado (CI suspensa).
+Os testes novos estão no branch da PR #111, mas não foram confirmados por execução local nesta etapa. A consulta ao GitHub encontrou duas verificações já iniciadas para o head informado; não foram iniciadas novas execuções durante esta atualização.
+
+### Bloqueadores para 1.0.0
+
+- [ ] Confirmar a conclusão das verificações já iniciadas para PR #111 e validar os novos testes no ambiente local quando disponível.
+- [ ] Reexecutar a matriz completa de CI após a renovação dos recursos/tokens informada pelo usuário.
+- [ ] Executar a suíte realtime e a suíte completa do servidor, incluindo PostgreSQL real, dois gateways, retry, restart e concorrência.
+- [ ] Validar o journal com encerramento e reinício real do Extension Host, não apenas reinício simulado do gerenciador.
+- [ ] Realizar aceite ponta a ponta em dois computadores e redes distintas.
+- [ ] Completar revisão de segurança de autorização por sessão/workspace, limites, credenciais, caminhos e symlinks quando operações reais de filesystem forem habilitadas.
+- [ ] Ensaiar backup/restore, recuperação operacional, observabilidade e runbook.
+- [ ] Decidir o escopo estável do terminal compartilhado; manter explícitas as limitações de PTY, isolamento OS e relay multi-gateway.
+- [ ] Integrar a cadeia de PRs em ordem, após validação e revisão. Nenhuma integração foi realizada nesta atualização.
+
+### Estado de release
+
+**Ainda não é versão 1.0.0.** O repositório permanece em pré-alpha no `main`; as entregas acima existem em branches/PRs Draft. Não houve merge, deploy de produção, tag ou release 1.0.0.
+
+### Observação sobre documentação
+
+O `README.md` da branch `main` ainda descreve principalmente a fundação M1 e precisa ser atualizado por uma PR própria, deixando claro o contraste entre o estado do `main` e as funcionalidades presentes na cadeia de PRs. Esta roadmap acompanha o estado da cadeia de desenvolvimento, não o conteúdo já integrado ao `main`.
