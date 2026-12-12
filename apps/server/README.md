@@ -43,6 +43,7 @@ Important configuration:
 - DATABASE_URL or DATABASE_URL_FILE for the PostgreSQL connection
 - DATABASE_POOL_MAX (3–100; default 10; reserves two dedicated notification clients)
 - COLLABORATION_ALLOWED_ORIGINS for exact browser origins
+- COLLABORATION_TERMINAL_ENABLED (default false; set true only for a trusted, controlled pilot after reviewing the host-execution warning)
 - COLLABORATION_MAX_PENDING_UPGRADES (1–1000; default 64)
 - COLLABORATION_PRESENCE_LEASE_MS (10,000–600,000; default 90,000)
 - COLLABORATION_INVITATION_LIFETIME_MS (300,000–604,800,000; default 86,400,000 / 24 hours)
