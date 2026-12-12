@@ -1145,18 +1145,22 @@ test("queued realtime writes recheck authorization after a concurrent role downg
     const guest = await join.json();
     await ownerMessages.next("session.join");
 
+    const editor = connect(env.wsUrl, guest.accessToken);
+    const editorMessages = createMessageQueue(editor);
+    await once(editor, "open");
+    await editorMessages.next("session.snapshot");
+    await ownerMessages.next("session.join");
+
     const promote = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/participants/${guest.participantId}`, {
       method: "PATCH",
       headers: { "content-type": "application/json", authorization: `Bearer ${host.accessToken}` },
       body: JSON.stringify({ role: "editor" })
     });
     assert.equal(promote.status, 200);
-    await ownerMessages.next("permission.changed");
-
-    const editor = connect(env.wsUrl, guest.accessToken);
-    const editorMessages = createMessageQueue(editor);
-    await once(editor, "open");
-    await editorMessages.next("session.snapshot");
+    await Promise.all([
+      ownerMessages.next("permission.changed"),
+      editorMessages.next("permission.changed")
+    ]);
 
     const originalLookup = env.repository.getAccessIdentity.bind(env.repository);
     const guestTokenHash = createHash("sha256").update(guest.accessToken).digest("hex");
