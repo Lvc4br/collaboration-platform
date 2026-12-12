@@ -198,11 +198,22 @@ test("in-memory transferred snapshots are atomic, stale-safe, and idempotent", a
   const initial = await repository.appendUpdate({ sessionId: "session-a", documentId: "large-doc", updateId: "before-transfer", update: new Uint8Array([1, 2]), expectedSequence: 0 });
   const snapshot = new Uint8Array([9, 8, 7]);
   const transferId = "123e4567-e89b-42d3-a456-426614174000";
-  assert.deepEqual(await repository.storeSnapshot({ sessionId: "session-a", documentId: "large-doc", transferId, update: new Uint8Array([4, 5]), snapshot, expectedSequence: initial.sequence }), { stored: true, duplicate: false, sequence: initial.sequence });
+  const committed = initial.sequence + 1;
+  assert.deepEqual(await repository.storeSnapshot({ sessionId: "session-a", documentId: "large-doc", transferId, update: new Uint8Array([4, 5]), snapshot, expectedSequence: initial.sequence }), { stored: true, duplicate: false, sequence: committed });
   assert.deepEqual(await repository.getUpdates({ sessionId: "session-a", documentId: "large-doc" }), []);
   assert.deepEqual([...(await repository.getDocumentSnapshot({ sessionId: "session-a", documentId: "large-doc" })).snapshot], [9, 8, 7]);
-  assert.deepEqual(await repository.storeSnapshot({ sessionId: "session-a", documentId: "large-doc", transferId, update: new Uint8Array([4, 5]), snapshot, expectedSequence: initial.sequence }), { stored: false, duplicate: true, sequence: initial.sequence });
-  await assert.rejects(repository.storeSnapshot({ sessionId: "session-a", documentId: "large-doc", transferId: "123e4567-e89b-42d3-a456-426614174001", update: new Uint8Array([6]), snapshot: new Uint8Array([1]), expectedSequence: 0 }), /replica is stale/);
+  assert.deepEqual(await repository.storeSnapshot({ sessionId: "session-a", documentId: "large-doc", transferId, update: new Uint8Array([4, 5]), snapshot, expectedSequence: initial.sequence }), { stored: false, duplicate: true, sequence: committed });
+  await assert.rejects(repository.storeSnapshot({ sessionId: "session-a", documentId: "large-doc", transferId: "123e4567-e89b-42d3-a456-426614174001", update: new Uint8Array([6]), snapshot: new Uint8Array([1]), expectedSequence: initial.sequence }), /replica is stale/);
+  const afterSnapshot = await repository.appendUpdate({
+    sessionId: "session-a", documentId: "large-doc", updateId: "after-snapshot",
+    update: new Uint8Array([7]), expectedSequence: committed
+  });
+  assert.equal(afterSnapshot.sequence, committed + 1);
+  await assert.rejects(repository.storeSnapshot({
+    sessionId: "session-a", documentId: "large-doc",
+    transferId: "123e4567-e89b-42d3-a456-426614174002",
+    update: new Uint8Array([8]), snapshot: new Uint8Array([2]), expectedSequence: committed
+  }), /replica is stale/);
   await assert.rejects(repository.storeSnapshot({ sessionId: "session-a", documentId: "large-doc", transferId, update: new Uint8Array([4, 6]), snapshot: new Uint8Array([1]), expectedSequence: initial.sequence }), /different payload/);
 });
 
@@ -312,12 +323,12 @@ test("Postgres transferred snapshot writes an outbox event atomically", async ()
     transferId: "123e4567-e89b-42d3-a456-426614174000",
     update: new Uint8Array([1]), snapshot: new Uint8Array([9]), expectedSequence: 0
   });
-  assert.deepEqual(result, { stored: true, duplicate: false, sequence: 0 });
+  assert.deepEqual(result, { stored: true, duplicate: false, sequence: 1 });
   const event = calls.find((call) => call.sql.includes("INSERT INTO collaboration_event_outbox"));
   assert.ok(event);
   assert.equal(event.values[1], "document:" + createHash("sha256").update(JSON.stringify(["session-a", "doc"])).digest("hex"));
   assert.equal(event.values[2], 1);
-  assert.deepEqual(JSON.parse(event.values[3]), { sessionId: "session-a", documentId: "doc", sequence: 0, aggregateSequence: 1 });
+  assert.deepEqual(JSON.parse(event.values[3]), { sessionId: "session-a", documentId: "doc", sequence: 1, aggregateSequence: 1 });
   assert.equal(calls.at(-2).sql, "COMMIT");
 });
 
