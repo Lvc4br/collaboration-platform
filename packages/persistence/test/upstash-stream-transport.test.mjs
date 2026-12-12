@@ -48,6 +48,30 @@ test("Upstash transport publishes validated events using XADD with bounded appro
   await transport.close();
 });
 
+test("Upstash keeps durable acceptance when the optional Pub/Sub wakeup fails", async () => {
+  const commands = [];
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    pubSubEnabled: true,
+    fetchImpl: async (_url, init) => {
+      const command = JSON.parse(init.body);
+      commands.push(command);
+      if (command[0] === "XADD") return response("1733500000000-9");
+      if (command[0] === "PUBLISH") return response(null, { ok: false, statusText: "temporarily unavailable" });
+      throw new Error("Unexpected Redis command.");
+    }
+  });
+
+  const published = await transport.publish(event);
+  assert.deepEqual(published, {
+    accepted: true, deliveredTo: 0, eventId: event.eventId, streamId: "1733500000000-9"
+  });
+  assert.equal(commands.filter(([name]) => name === "XADD").length, 1);
+  assert.equal(commands.filter(([name]) => name === "PUBLISH").length, 1);
+  await transport.close();
+});
+
 test("Upstash transport captures the current stream tail before state reconciliation", async () => {
   const transport = createUpstashStreamsTransport({
     url: "https://example.upstash.io",
