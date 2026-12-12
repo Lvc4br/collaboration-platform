@@ -2,7 +2,9 @@
 
 > Open-source collaborative development platform for code editors. The first client is Visual Studio Code; the protocol and server are designed to remain editor-independent.
 
-**Project status: pre-alpha / active development.** The current feature branch chain implements real-time collaborative text editing, participant presence, cursor and selection awareness, session roles, PostgreSQL-backed multi-gateway coordination, invitation expiry/rotation/revocation, rotating session credentials, a VS Code extension, and an early host-approved shared-terminal workflow. The terminal uses a pipe-based shell rather than a true PTY and is not full Live Share parity. Work is developed through stacked draft pull requests; these changes are not yet merged into `main` or declared production-ready.
+**Project status: pre-alpha / active development.**
+
+Release decision and acceptance gates: [Marketplace release-readiness report](docs/release-readiness.md). The current feature branch chain implements real-time collaborative text editing, participant presence, cursor and selection awareness, session roles, PostgreSQL-backed multi-gateway coordination, invitation expiry/rotation/revocation, rotating session credentials, a VS Code extension, and an early host-approved shared-terminal workflow. The terminal uses a pipe-based shell rather than a true PTY and is not full Live Share parity. Work is developed through stacked draft pull requests; these changes are not yet merged into `main` or declared production-ready.
 
 ## What works on the current feature line
 
