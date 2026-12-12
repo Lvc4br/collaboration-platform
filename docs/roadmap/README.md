@@ -102,3 +102,6 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] PR #109: wakeup Pub/Sub best-effort após XADD durável; CI completa aprovada.
 - [x] PR #110: polling durável inicia independentemente do handshake SSE; CI completa aprovada.
 - [ ] PR #111: teste determinístico de downgrade de role enquanto uma escrita está enfileirada; aguardar CI.
+
+- [x] P0 — ACK pós-commit e recuperação durável: PRs #100 e #101 com CI completa aprovada; reinício real do Extension Host ainda pendente de aceite.
+- [x] P0 — ordenação do Outbox por agregado: PR #102 com CI completa aprovada, incluindo suíte PostgreSQL integrada.
