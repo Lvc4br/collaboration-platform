@@ -263,3 +263,7 @@ Consulta aos check-runs dos heads atuais das PRs empilhadas confirmou:
 Todas permanecem abertas como Draft, sem merge. A PR #111 é o único novo teste pendente desta sequência. Heads confirmados: #100 `45f628a68f78c7bba6736ba5dd053b54bd64c3eb`; #101 `0f1f276397ab8efd3222f92aac1c4e74a4249650`; #102 `f49f3e327c5128242b501962fadf6bdf36d937fd`; #107 `755d03530bfa12d31c5a0c6af0938155a9e94099`; #109 `a07eecdaf9b0ec1d4488cc30ca0f9ad1fbf07758`; #110 `276b0a127ba5c343923b3fde75aea5cea920ef8d`.
 
 A sequência de branches está linear: #100 → #101 → #102 → #107 → #109 → #110 → #111. Nenhuma PR foi mesclada. Não criar release até resolver os testes reais do Extension Host, aceite multi-máquina, segurança operacional e revisão final.
+
+
+### PR #111 — ajuste após primeira execução de CI
+A primeira execução falhou no próprio teste de regressão, não em produção: o cenário tentava rebaixar um participante que ainda estava como viewer, portanto não havia transição de role nem evento `permission.changed` a aguardar. O teste foi corrigido para promover explicitamente o participante a editor antes de enfileirar a escrita e executar o downgrade. Novo head: `ef47482159fa6620d7667213f8c701d44d10a7be`. CI desse head enfileirada; não declarar aprovada até concluir.
