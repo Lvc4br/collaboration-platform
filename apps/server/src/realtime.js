@@ -796,14 +796,22 @@ export function attachRealtime(server, {
           candidate.applyUpdate(entry.shared.encodeState());
           candidate.applySnapshot(transferredUpdate);
           const snapshot = candidate.encodeState();
-          const stored = await documentRepository.storeSnapshot({
-            sessionId: socket.sessionId,
-            documentId,
-            transferId: payload.transferId,
-            update: transferredUpdate,
-            snapshot,
-            expectedSequence: entry.lastSequence
-          });
+          let stored;
+          try {
+            stored = await documentRepository.storeSnapshot({
+              sessionId: socket.sessionId,
+              documentId,
+              transferId: payload.transferId,
+              update: transferredUpdate,
+              snapshot,
+              expectedSequence: entry.lastSequence
+            });
+          } catch (error) {
+            // Persistence may be temporarily unavailable. Re-arm a bounded
+            // retry window; disconnect/shutdown still closes and releases it.
+            try { socket.transferAssembler.retry(payload); } catch { /* socket may already be closing */ }
+            throw error;
+          }
           // The assembler owns the verified bytes until the repository confirms
           // its atomic snapshot + receipt transaction. On transient persistence
           // failure, the queued operation rejects but the transfer remains
