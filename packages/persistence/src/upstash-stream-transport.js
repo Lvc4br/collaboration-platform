@@ -158,7 +158,16 @@ export function createUpstashStreamsTransport({
       if (typeof result !== "string" || !STREAM_ID.test(result)) {
         throw new TypeError("Upstash XADD did not return a valid stream ID.");
       }
-      if (pubSubEnabled) await command(["PUBLISH", wakeupChannel, result]);
+      if (pubSubEnabled) {
+        // XADD is the durable acceptance point. Pub/Sub is only a latency
+        // optimization; a wakeup failure must not make callers retry XADD
+        // and create duplicate durable stream entries.
+        try {
+          await command(["PUBLISH", wakeupChannel, result]);
+        } catch {
+          // Subscribers recover through their independent periodic XREAD.
+        }
+      }
       return { accepted: true, deliveredTo: 0, eventId: event.eventId, streamId: result };
     },
 
