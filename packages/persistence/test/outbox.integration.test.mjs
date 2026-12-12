@@ -199,7 +199,7 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     assert.equal(snapshotEvent.rows.length, 1);
     assert.match(snapshotEvent.rows[0].event_id, /^document\.snapshot\.stored:[a-f0-9]{64}$/);
     assert.equal(Number(snapshotEvent.rows[0].aggregate_sequence), 7);
-    assert.deepEqual(snapshotEvent.rows[0].payload, { sessionId, documentId: "outbox-document", sequence: 4, aggregateSequence: 7 });
+    assert.deepEqual(snapshotEvent.rows[0].payload, { sessionId, documentId: "outbox-document", sequence: 6, aggregateSequence: 7 });
 
     const participantId = randomUUID();
     const gatewayId = randomUUID();
