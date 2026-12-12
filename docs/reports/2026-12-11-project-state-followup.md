@@ -192,3 +192,30 @@ Foram adicionados testes unitários da condição SQL e teste de integração Po
 
 
 **Segunda execução da CI:** os mocks e payload de `document.updated` foram corrigidos; a suíte passou por essa etapa e encontrou duas asserções restantes nos payloads de compactação e snapshot transferido, que também passaram a carregar `aggregateSequence`. As duas asserções foram ajustadas para as sequências 6 e 7 observadas no fluxo de integração. A próxima execução no novo head ainda precisa confirmar a aprovação completa.
+
+
+## 13. Continuação — corrida entre gateways e tolerância a falha de wakeup (12/12/2026)
+
+### PR #107 — reconciliação de `document.open` entre gateways
+**URL:** https://github.com/Lvc4br/collaboration-platform/pull/107  
+**Branch:** `fix/cross-gateway-open-and-snapshot-sequence`  
+**Head observado:** `755d03530bfa12d31c5a0c6af0938155a9e94099`  
+**Estado:** aberta, Draft, mergeable; CI em andamento na última consulta.
+
+A branch reaplica a correção de prontidão/reconciliação da réplica antes do sync inicial e inclui teste determinístico de commit remoto durante o segundo carregamento de estado. A execução anterior identificou que a asserção de snapshot usava sequência incorreta após compactação parcial; foi corrigida para preservar a sequência do journal observada no cenário de integração. A execução do novo head ainda precisa concluir; não declarar a PR aprovada.
+
+### PR #109 — falha de Pub/Sub não invalida XADD durável
+**URL:** https://github.com/Lvc4br/collaboration-platform/pull/109  
+**Branch:** `fix/upstash-publish-fallback-v2`  
+**Base:** PR #107  
+**Head:** `2f92ab1a9d07bdf8b1c4d3dbcee1022434daf17e`  
+**Estado:** aberta, Draft, mergeable; CI enfileirada na última consulta.
+
+No transporte Upstash, `XADD` é o ponto de aceitação durável. O `PUBLISH` de wakeup passou a ser best-effort: uma falha no aviso não propaga erro após a gravação durável, evitando que o chamador repita a operação e gere duplicata. A recuperação continua apoiada no `XREAD` periódico independente. Foi incluído teste que verifica que a operação não executa um segundo `XADD` quando o wakeup falha. A CI ainda precisa validar a alteração.
+
+### Estado de validação observado
+- PR #107: Windows e fundação em execução no SHA acima.
+- PR #109: Windows, fundação e build VSIX enfileirados.
+- Nenhuma dessas PRs foi mesclada; nenhuma release/tag 1.0.0 foi criada.
+- A correção de sequência do Outbox segue dependendo de CI verde no head atual e da validação PostgreSQL da suíte integrada.
+- Próximos bloqueadores de lançamento: autorização/isolamento de recursos por sessão e workspace; validação de caminhos e symlinks; teste real de reinício do Extension Host e aceite em duas máquinas; revisão de segurança e ensaio de backup/restore.
