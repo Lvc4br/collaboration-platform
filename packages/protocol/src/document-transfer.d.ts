@@ -53,6 +53,8 @@ export class DocumentTransferAssembler {
   }>;
   /** Returns verified bytes without releasing the reservation. */
   complete(input: DocumentTransferReference): Uint8Array;
+  /** Re-arms bounded expiry after a failed durable persistence attempt. */
+  retry(input: DocumentTransferReference): number;
   /** Releases the completed transfer after its durable side effect succeeds. */
   commit(input: DocumentTransferReference): number;
   abort(input: DocumentTransferReference): number;
