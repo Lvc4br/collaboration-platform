@@ -107,3 +107,11 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] P0 — ordenação do Outbox por agregado: PR #102 com CI completa aprovada, incluindo suíte PostgreSQL integrada.
 
 - [ ] PR #111: primeira CI identificou erro no cenário (participante não promovido antes do downgrade); teste corrigido no head `ef47482159fa6620d7667213f8c701d44d10a7be`, nova CI pendente.
+
+
+## Continuidade sem CI — 12/12/2026
+
+- [ ] PR #111: teste de downgrade de role corrigido novamente para aguardar a presença do convidado antes da promoção; head atual `764ec080c1193496667110349cc84f54a5b7f64f`. A execução de CI foi suspensa por indisponibilidade temporária de tokens/recursos; validação integral será retomada após a renovação no fim do mês.
+- [x] Adicionado teste de isolamento entre sessões com o mesmo `documentId`: a segunda sessão deve receber estado vazio mesmo após a primeira persistir conteúdo nesse identificador. Código no head `4e44b355ec70260bb714538ceaddc8b4b5ea65fc` (a branch pode avançar com commits posteriores).
+- [ ] Validar localmente a suíte de realtime quando houver ambiente de desenvolvimento disponível; até lá, testes adicionados permanecem não executados.
+- [ ] Após a renovação dos recursos de CI: executar a matriz completa, corrigir falhas, repetir testes de persistência PostgreSQL, Windows/VSIX e validar o fluxo integrado da cadeia de PRs.
