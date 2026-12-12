@@ -191,4 +191,32 @@ Foram adicionados testes unitários da condição SQL e teste de integração Po
 **Primeira execução de CI da PR #102:** lint, testes da extensão no Windows, build de imagem/stack self-hosted e empacotamento VSIX passaram. A suíte de persistência encontrou quatro falhas nos testes: três mocks PostgreSQL não retornavam o novo contador agregado e uma asserção de payload não considerava `aggregateSequence`. Os testes foram atualizados para refletir a nova consulta e o contrato do evento. A nova execução para o head atual `4a4f9200f16d96bafade0f0b24c9c9a24c0375a3` ainda precisa ser observada; não declarar validação aprovada até a conclusão.
 
 
-**Segunda execução da CI:** os mocks e payload de `document.updated` foram corrigidos; a suíte passou por essa etapa e encontrou duas asserções restantes nos payloads de compactação e snapshot transferido, que também passaram a carregar `aggregateSequence`. As duas asserções foram ajustadas para as sequências 6 e 7 observadas no fluxo de integração. A próxima execução no novo head ainda precisa confirmar a aprovação completa.
+## 13. P1 — Corrida de registro de réplica durante document.open
+
+A auditoria identificou uma janela entre a leitura do estado PostgreSQL e o registro da réplica em memória do gateway. Um commit confirmado nessa janela podia gerar uma notificação recebida quando ainda não havia entrada local; o evento era ignorado e a réplica podia iniciar defasada.
+
+A correção registra a entrada com uma barreira `ready` na fila serializada antes de uma segunda leitura autoritativa. Eventos recebidos após o registro ficam enfileirados atrás dessa reconciliação; commits anteriores ao registro são capturados pela segunda leitura. Chamadas concorrentes a `document.open` aguardam a barreira.
+
+Foi adicionado teste determinístico com dois gateways e leitura remota pausada: um update é confirmado durante a abertura remota, e o estado inicial do gateway remoto precisa incluir o texto confirmado.
+
+**Validação pendente:** a branch `fix/document-open-cross-gateway-race-v2` ainda precisa passar pela CI e teste. A PR #102, da qual esta branch depende, também permanece sujeita à conclusão da CI de outbox.
+
+
+**Atualização da segunda execução da CI da PR #102:** a suíte de persistência reduziu as falhas a duas asserções de payload, nos eventos de compactação e snapshot transferido. O diagnóstico foi confirmado nos logs: os eventos agora incluem `aggregateSequence: 6` e `aggregateSequence: 7`; ambas as expectativas foram corrigidas na branch base `fix/outbox-per-aggregate-ordering`. O próximo CI da cadeia (PR #103) deve validar o estado combinado. A PR #102 não deve ser marcada como aprovada antes disso.
+
+
+## 14. Atualização de validação — 12/12/2026
+
+### PR #102 — Outbox
+O head `f49f3e327c5128242b501962fadf6bdf36d937fd` passou na CI principal (execução 49025204663) e no empacotamento VSIX (49025204642). A execução principal incluiu a suíte PostgreSQL real com dois workers, retries, ACK e os testes da cadeia; 209 testes passaram, sem falhas. O P0 de ordenação está validado na branch, mas a PR continua Draft e não foi integrada.
+
+A validação encontrou duas expectativas antigas de sequência no teste de snapshot. Ambas foram corrigidas para refletir o domínio de sequência confirmado pelo repositório e o CI final passou no SHA acima.
+
+### PR #106 — Corrida de document.open
+A correção e o teste determinístico foram reaplicados sobre o head atualizado da PR #102, evitando a divergência de base que encerrou as tentativas #104 e #105. PR #106: https://github.com/Lvc4br/collaboration-platform/pull/106. Head `446df870e7296f03bda819c6fd6105e9cad9be62`. CI foi iniciada e permanece pendente nesta atualização.
+
+### Escopo de segurança e release
+O servidor trata `documentId` como identificador opaco limitado pelo protocolo, combina-o com `sessionId` para particionar o documento e não usa `payload.path` para acessar o filesystem. Portanto, traversal de caminho no servidor não é um vetor aplicável ao fluxo atual; ainda é necessário verificar a política de consentimento/allowlist no cliente para assegurar que a extensão nunca compartilhe arquivos fora do workspace autorizado. O aceite real do Extension Host e em duas máquinas permanece obrigatório.
+
+### Prazo
+O alvo solicitado é concluir até 31/12/2026. Para proteger a qualidade do núcleo v1.0.0, terminal compartilhado avançado e Vercel/Upstash ficam fora do caminho crítico e devem permanecer explicitamente experimentais/desativados se não forem validados. Não criar tag nem anunciar estabilidade até passar todos os gates de release.
