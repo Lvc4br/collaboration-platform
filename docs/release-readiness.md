@@ -1,0 +1,59 @@
+# Release readiness — Collaboration Platform
+
+**Assessment date:** 2026-12-12  
+**Current release line:** 0.1.0 development preview  
+**Repository status:** pre-alpha; no stable release or Marketplace publication  
+**CI constraint:** GitHub Actions credits/tokens are exhausted. Do not dispatch workflows, builds, deployments, or package jobs until the user confirms resources have returned (estimated January 2027).
+
+## Executive decision
+
+The project has a substantial VS Code collaboration foundation, but it is **not yet ready for public Marketplace publication or production use**. A package manifest and packaging script exist; that is not equivalent to a verified, installable, supportable release. Keep the extension in controlled preview until the release gates below pass.
+
+## Verified implementation present in the repository
+
+- VS Code extension manifest, English and Brazilian Portuguese localization catalogs, Activity Bar views, commands, settings, README, Apache-2.0 license, and changelog.
+- Invitation-based session creation/joining, rotation/revocation, participant roles, presence, Yjs text synchronization, awareness, reconnect reconciliation, and local durable document recovery.
+- Server persistence and realtime gateway with PostgreSQL-backed session/document/presence state, outbox transport options, and self-hosting assets.
+- Remote extension server URLs require HTTPS; plain HTTP is accepted only for loopback development.
+- Shared terminal is disabled by default. Enabling it executes commands with the host OS user's permissions; it is not an OS sandbox and remains a controlled-pilot feature.
+- VSIX staging explicitly includes both localization catalogs, source/resources/agent, README and license.
+
+## Release blockers
+
+| Gate | Current assessment | Required evidence |
+|---|---|---|
+| VSIX package reproducibility | Not verified | Pin the VSCE toolchain; generate the VSIX from a clean checkout; inspect its file list and metadata. |
+| Marketplace identity | Incomplete | Add a real 128×128 PNG Marketplace icon; verify publisher ownership and access in the Marketplace publisher portal. |
+| Clean installation | Not tested | Install the VSIX into a clean stable VS Code profile and verify activation, commands, views, settings, and uninstall. |
+| Upgrade path | Not tested | Upgrade from the previous preview with an active session and pending local edits; verify credentials and recovery. |
+| Two-machine acceptance | Not tested | Two independent machines, real network, session join, role downgrade, simultaneous edits, reconnect, and host shutdown. |
+| Production deployment | Not accepted | HTTPS reverse proxy, PostgreSQL, backups and restore drill, secrets, monitoring, rate limits, and recovery exercise. |
+| Security review | Incomplete | Review auth/session lifecycle, cross-gateway authorization, durable transfer ACK semantics, dependency supply chain, and terminal isolation/removal decision. |
+| Reliability under failure | Not fully verified | Exercise DB outage/restart, gateway loss, delayed event transport, duplicate delivery, and recovery without losing acknowledged edits. |
+| Support and release operations | Incomplete | Public support/security contact, documented compatibility policy, release notes, rollback procedure, and incident handling. |
+
+## Required acceptance matrix
+
+1. **Extension install:** clean VS Code Stable profile; install local VSIX; activate without errors; confirm localized UI in English and Brazilian Portuguese.
+2. **Collaboration:** two computers on separate networks; create/join/revoke invitation; editor/viewer transitions; reconnect after Wi-Fi loss.
+3. **Documents:** concurrent edits in the same file; large transfer; close/reopen; extension-host restart; machine restart; verify acknowledged edits survive.
+4. **Authorization:** queue a write while downgrading editor to viewer; cross-session document isolation; reject forged session envelopes; verify no unauthorized relay.
+5. **Gateway/transport:** two PostgreSQL-backed gateways; gateway restart; delayed or failed Pub/Sub wakeup; durable polling; outbox ordering and dead-letter behavior.
+6. **Self-hosting:** clean Docker Compose deployment with HTTPS; health check; persistent data after restart; backup and restore; verify no secret appears in logs or repository.
+7. **Package:** inspect VSIX contents, size, dependencies, manifest, icon, license, localization, and clean install/upgrade.
+8. **Release:** all automated checks green on the exact release commit; manual acceptance signed off; security findings resolved or explicitly accepted; then create a signed-off release candidate before stable publication.
+
+## CI freeze procedure
+
+Until GitHub Actions resources return:
+- Do not open or update PRs in a way that dispatches workflows.
+- Do not run GitHub Actions, remote package builds, or deployments.
+- Continue static code review, source-level fixes, documentation, and test authoring.
+- Do not mark new tests as passed unless they were actually executed.
+- After resources are confirmed available, run focused tests first, then the complete CI and Windows matrix, then package and inspect the VSIX.
+
+## Release policy
+
+- Keep current work on Draft PRs and isolated preparation branches; do not merge, tag, publish, or deploy as part of this readiness audit.
+- Treat 0.1.0 as a development preview, not a stable version.
+- A Marketplace upload is allowed only after the package, install/upgrade, security, and two-machine acceptance gates pass.
