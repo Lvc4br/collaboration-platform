@@ -122,7 +122,7 @@ export function attachRealtime(server, {
   maxTotalConnections = 500,
   allowedOrigins = [],
   maxPendingUpgrades = 64,
-  terminalEnabled = true,
+  terminalEnabled = false,
   eventTransport,
   dispatchOutbox
 }) {
