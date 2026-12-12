@@ -15,6 +15,7 @@ test("Postgres outbox claims with SKIP LOCKED and returns normalized events", as
   });
   const events = await repository.claim({ workerId: "gateway-a", limit: 10, leaseMs: 5_000 });
   assert.match(call.sql, /FOR UPDATE SKIP LOCKED/);
+  assert.match(call.sql, /NOT EXISTS\s*\([\s\S]*earlier\.aggregate_sequence < collaboration_event_outbox\.aggregate_sequence[\s\S]*earlier\.published_at IS NULL/);
   assert.match(call.sql, /locked_by = \$2/);
   assert.deepEqual(call.values, [10, "gateway-a", 5_000]);
   assert.deepEqual(events, [{

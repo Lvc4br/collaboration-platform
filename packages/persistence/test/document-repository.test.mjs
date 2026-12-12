@@ -53,6 +53,7 @@ test("Postgres journal uses a transaction and stores binary updates idempotently
       calls.push({ sql, values });
       if (sql.includes("SELECT snapshot_sequence")) return { rows: [{ document_id: "doc", snapshot_sequence: "0", latest_sequence: "0" }] };
       if (sql.includes("SELECT update_data, sequence FROM collaboration_document_updates")) return { rows: [] };
+      if (sql.includes("INSERT INTO collaboration_event_aggregate_sequences")) return { rows: [{ last_sequence: "1" }] };
       if (sql.includes("COUNT(*)")) return { rows: [{ update_count: 0, total_bytes: "0" }] };
       if (sql.includes("RETURNING sequence")) return { rows: [{ sequence: "1" }] };
       return { rows: [], rowCount: 1 };
@@ -73,7 +74,7 @@ test("Postgres journal uses a transaction and stores binary updates idempotently
   assert.match(outboxInsert.values[1], /^document:[a-f0-9]{64}$/);
   assert.equal(outboxInsert.values[2], 1);
   assert.deepEqual(JSON.parse(outboxInsert.values[3]), {
-    sessionId: "session-a", documentId: "doc", updateId: "message-1", sequence: 1
+    sessionId: "session-a", documentId: "doc", updateId: "message-1", sequence: 1, aggregateSequence: 1
   });
   assert.equal(calls.at(-2).sql, "COMMIT");
   assert.equal(calls.at(-1).sql, "RELEASE");
@@ -275,6 +276,7 @@ test("Postgres compaction writes an outbox event in the same transaction", async
         return { rows: [{ snapshot_sequence: "0", latest_sequence: "1" }] };
       }
       if (sql.includes("SELECT MAX(sequence)")) return { rows: [{ sequence: "1" }] };
+      if (sql.includes("INSERT INTO collaboration_event_aggregate_sequences")) return { rows: [{ last_sequence: "2" }] };
       if (sql.includes("DELETE FROM collaboration_document_updates")) return { rows: [], rowCount: 1 };
       return { rows: [], rowCount: 1 };
     },
@@ -288,7 +290,7 @@ test("Postgres compaction writes an outbox event in the same transaction", async
   assert.ok(event);
   assert.equal(event.values[1], "document:" + createHash("sha256").update(JSON.stringify(["session-a", "doc"])).digest("hex"));
   assert.equal(event.values[2], 2);
-  assert.deepEqual(JSON.parse(event.values[3]), { sessionId: "session-a", documentId: "doc", sequence: 1 });
+  assert.deepEqual(JSON.parse(event.values[3]), { sessionId: "session-a", documentId: "doc", sequence: 1, aggregateSequence: 2 });
   assert.equal(calls.at(-2).sql, "COMMIT");
 });
 
@@ -299,6 +301,7 @@ test("Postgres transferred snapshot writes an outbox event atomically", async ()
       calls.push({ sql, values });
       if (sql.includes("SELECT GREATEST(snapshot_sequence")) return { rows: [{ latest_sequence: "0" }] };
       if (sql.includes("SELECT payload_hash, hash_algorithm, sequence")) return { rows: [] };
+      if (sql.includes("INSERT INTO collaboration_event_aggregate_sequences")) return { rows: [{ last_sequence: "1" }] };
       return { rows: [], rowCount: 1 };
     },
     release() { calls.push({ sql: "RELEASE" }); }
@@ -314,7 +317,7 @@ test("Postgres transferred snapshot writes an outbox event atomically", async ()
   assert.ok(event);
   assert.equal(event.values[1], "document:" + createHash("sha256").update(JSON.stringify(["session-a", "doc"])).digest("hex"));
   assert.equal(event.values[2], 1);
-  assert.deepEqual(JSON.parse(event.values[3]), { sessionId: "session-a", documentId: "doc", sequence: 0 });
+  assert.deepEqual(JSON.parse(event.values[3]), { sessionId: "session-a", documentId: "doc", sequence: 0, aggregateSequence: 1 });
   assert.equal(calls.at(-2).sql, "COMMIT");
 });
 

@@ -86,3 +86,5 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [ ] P2P and authenticated relay fallback.
 - [ ] Public SDK, plugin API, and additional editor adapters.
 - [ ] Organizations, SSO, retention, audit export, and operational hardening.
+
+- [ ] P0 — Outbox: sequência monotônica própria por agregado de documento e claim serializado por predecessor não publicado; implementação em `fix/outbox-per-aggregate-ordering`, aguardando CI e PostgreSQL real.

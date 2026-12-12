@@ -81,9 +81,9 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     assert.match(stored.rows[0].event_id, /^document\.updated:[a-f0-9]{64}$/);
     assert.match(stored.rows[0].aggregate_id, /^document:[a-f0-9]{64}$/);
     assert.equal(stored.rows[0].event_type, "document.updated");
-    assert.equal(Number(stored.rows[0].aggregate_sequence), 2);
+    assert.equal(Number(stored.rows[0].aggregate_sequence), 1);
     assert.deepEqual(stored.rows[0].payload, {
-      sessionId, documentId: "outbox-document", updateId: "committed-update", sequence: 2
+      sessionId, documentId: "outbox-document", updateId: "committed-update", sequence: 2, aggregateSequence: 1
     });
 
     const outbox = new PostgresOutboxRepository(pool);
@@ -99,6 +99,29 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     assert.equal(await outbox.acknowledge({ workerId: other, eventId: claimed.eventId }), false);
     assert.equal(await outbox.acknowledge({ workerId: owner, eventId: claimed.eventId }), true);
     assert.equal(await outbox.acknowledge({ workerId: owner, eventId: claimed.eventId }), false);
+
+    await documents.appendUpdate({
+      sessionId, documentId: "outbox-document", updateId: "ordered-update-2",
+      update: Uint8Array.from([10, 11, 12])
+    });
+    await documents.appendUpdate({
+      sessionId, documentId: "outbox-document", updateId: "ordered-update-3",
+      update: Uint8Array.from([13, 14, 15])
+    });
+    const orderedFirst = await outbox.claim({ workerId: "gateway-order-a", limit: 10 });
+    assert.equal(orderedFirst.length, 1, "only the earliest unpublished event for an aggregate may be claimed");
+    assert.equal(orderedFirst[0].sequence, 2);
+    const blockedLater = await outbox.claim({ workerId: "gateway-order-b", limit: 10 });
+    assert.equal(blockedLater.length, 0, "a second worker must not overtake a leased earlier event");
+    assert.equal(await outbox.acknowledge({
+      workerId: "gateway-order-a", eventId: orderedFirst[0].eventId
+    }), true);
+    const orderedSecond = await outbox.claim({ workerId: "gateway-order-b", limit: 10 });
+    assert.equal(orderedSecond.length, 1);
+    assert.equal(orderedSecond[0].sequence, 3);
+    assert.equal(await outbox.acknowledge({
+      workerId: "gateway-order-b", eventId: orderedSecond[0].eventId
+    }), true);
 
     await documents.appendUpdate({
       sessionId, documentId: "outbox-document", updateId: "lease-expiry-update",
@@ -162,21 +185,21 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     );
     assert.equal(compactedEvent.rows.length, 1);
     assert.match(compactedEvent.rows[0].event_id, /^document\.compacted:[a-f0-9]{64}$/);
-    assert.equal(Number(compactedEvent.rows[0].aggregate_sequence), 5);
-    assert.deepEqual(compactedEvent.rows[0].payload, { sessionId, documentId: "outbox-document", sequence: 4 });
+    assert.equal(Number(compactedEvent.rows[0].aggregate_sequence), 6);
+    assert.deepEqual(compactedEvent.rows[0].payload, { sessionId, documentId: "outbox-document", sequence: 4, aggregateSequence: 6 });
 
     assert.deepEqual(await documents.storeSnapshot({
       sessionId, documentId: "outbox-document", transferId: randomUUID(),
       update: Uint8Array.from([3, 3]), snapshot: Uint8Array.from([8, 8, 8]),
-      expectedSequence: 4
-    }), { stored: true, duplicate: false, sequence: 4 });
+      expectedSequence: 6
+    }), { stored: true, duplicate: false, sequence: 6 });
     const snapshotEvent = await pool.query(
       "SELECT event_id, event_type, aggregate_sequence, payload FROM collaboration_event_outbox WHERE event_type = 'document.snapshot.stored'"
     );
     assert.equal(snapshotEvent.rows.length, 1);
     assert.match(snapshotEvent.rows[0].event_id, /^document\.snapshot\.stored:[a-f0-9]{64}$/);
-    assert.equal(Number(snapshotEvent.rows[0].aggregate_sequence), 5);
-    assert.deepEqual(snapshotEvent.rows[0].payload, { sessionId, documentId: "outbox-document", sequence: 4 });
+    assert.equal(Number(snapshotEvent.rows[0].aggregate_sequence), 7);
+    assert.deepEqual(snapshotEvent.rows[0].payload, { sessionId, documentId: "outbox-document", sequence: 6, aggregateSequence: 7 });
 
     const participantId = randomUUID();
     const gatewayId = randomUUID();

@@ -171,3 +171,24 @@ Foram adicionados testes para round-trip do journal, isolamento de sessão/docum
 **CI inicial:** lint e empacotamento VSIX passaram; a suíte da extensão encontrou uma corrida no teste de reconexão offline, pois o teste alterava a conectividade antes de aguardar a tentativa de envio terminar. O teste foi corrigido para aguardar a conclusão da tentativa offline antes de reconectar. A nova execução para o SHA `4761d3f25fd6db70c1833a81631cb274500b5dd8` estava em andamento no momento desta atualização; não declarar PR #101 verde até concluir.
 
 **Limitação importante:** o teste automatizado simula reinício do gerenciador, não substitui o encerramento real do Extension Host no VS Code nem o aceite em dois computadores. A janela entre o evento de edição e a conclusão do fsync permanece documentada.
+
+
+## 12. Correção P0 — sequência agregada e publicação ordenada do outbox
+
+**Branch:** `fix/outbox-per-aggregate-ordering` (empilhada sobre PR #101).
+
+A auditoria encontrou dois defeitos de integridade:
+- eventos `document.updated` usavam a sequência do journal, enquanto compactação e snapshot calculavam `throughSequence + 1`; esses domínios de sequência não são intercambiáveis e podem colidir;
+- `FOR UPDATE SKIP LOCKED` permitia que dois workers reivindicassem eventos diferentes do mesmo agregado, publicando o posterior antes do anterior quando o primeiro estivesse em retry ou lease ativa.
+
+A correção proposta aloca uma sequência própria por agregado de documento na mesma transação PostgreSQL, usando `collaboration_event_aggregate_sequences` e reconciliando o contador com o maior valor já registrado no outbox. O claim agora exclui qualquer evento que tenha um predecessor ainda não publicado para o mesmo agregado. Um predecessor em retry, lease ativa ou dead-letter bloqueia os posteriores deliberadamente; avançar silenciosamente quebraria a ordem causal e exige reconciliação operacional.
+
+Foram adicionados testes unitários da condição SQL e teste de integração PostgreSQL com dois workers, verificando que o segundo evento não é reivindicado até o ACK do primeiro.
+
+**Validação pendente:** alterações foram registradas na branch, mas ainda não executadas pelo CI nesta atualização. A correção não fecha o P0 até a CI e o teste PostgreSQL real passarem. Eventos antigos já publicados não são reordenados; lacunas históricas e dead-letters exigem ferramenta/rotina de reconciliação futura.
+
+
+**Primeira execução de CI da PR #102:** lint, testes da extensão no Windows, build de imagem/stack self-hosted e empacotamento VSIX passaram. A suíte de persistência encontrou quatro falhas nos testes: três mocks PostgreSQL não retornavam o novo contador agregado e uma asserção de payload não considerava `aggregateSequence`. Os testes foram atualizados para refletir a nova consulta e o contrato do evento. A nova execução para o head atual `4a4f9200f16d96bafade0f0b24c9c9a24c0375a3` ainda precisa ser observada; não declarar validação aprovada até a conclusão.
+
+
+**Segunda execução da CI:** os mocks e payload de `document.updated` foram corrigidos; a suíte passou por essa etapa e encontrou duas asserções restantes nos payloads de compactação e snapshot transferido, que também passaram a carregar `aggregateSequence`. As duas asserções foram ajustadas para as sequências 6 e 7 observadas no fluxo de integração. A próxima execução no novo head ainda precisa confirmar a aprovação completa.
