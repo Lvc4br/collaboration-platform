@@ -527,6 +527,50 @@ function sendEnvelope(socket, type, payload, sessionId, senderId = "client") {
   socket.send(JSON.stringify(createEnvelope({ type, payload, sessionId, senderId })));
 }
 
+test("identical document IDs remain isolated across separate sessions", { timeout: 20000 }, async () => {
+  const env = await setup();
+  const source = createSharedDocument();
+  const replica = createSharedDocument();
+  try {
+    const firstSession = await createSession(env.baseUrl);
+    const secondSession = await createSession(env.baseUrl);
+    const firstOwner = connect(env.wsUrl, firstSession.accessToken);
+    const firstQueue = createMessageQueue(firstOwner);
+    await once(firstOwner, "open");
+    assert.equal((await firstQueue.next("first session snapshot")).type, "session.snapshot");
+
+    sendEnvelope(firstOwner, "document.open", { documentId: "same-document-id" }, firstSession.sessionId);
+    assert.equal((await firstQueue.next("first session initial sync")).type, "document.sync.response");
+
+    source.getText().insert(0, "private to first session");
+    sendEnvelope(firstOwner, "document.update", {
+      documentId: "same-document-id",
+      operationId: randomUUID(),
+      clientSequence: 1,
+      updateBase64: Buffer.from(source.encodeState()).toString("base64")
+    }, firstSession.sessionId);
+    const accepted = await firstQueue.next("first session durable update acknowledgement");
+    assert.equal(accepted.type, "document.update.ack");
+
+    const secondOwner = connect(env.wsUrl, secondSession.accessToken);
+    const secondQueue = createMessageQueue(secondOwner);
+    await once(secondOwner, "open");
+    assert.equal((await secondQueue.next("second session snapshot")).type, "session.snapshot");
+    sendEnvelope(secondOwner, "document.open", { documentId: "same-document-id" }, secondSession.sessionId);
+    const isolatedSync = await secondQueue.next("second session isolated initial sync");
+    assert.equal(isolatedSync.type, "document.sync.response");
+    replica.applyUpdate(new Uint8Array(Buffer.from(isolatedSync.payload.updateBase64, "base64")));
+    assert.equal(replica.getText().toString(), "");
+
+    firstOwner.close();
+    secondOwner.close();
+  } finally {
+    source.destroy();
+    replica.destroy();
+    await env.close();
+  }
+});
+
 test("Yjs document sync is session-scoped and viewer writes are rejected", { timeout: 15000 }, async () => {
   const env = await setup();
   const source = createSharedDocument();
