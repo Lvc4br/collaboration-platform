@@ -804,6 +804,11 @@ export function attachRealtime(server, {
             snapshot,
             expectedSequence: entry.lastSequence
           });
+          // The assembler owns the verified bytes until the repository confirms
+          // its atomic snapshot + receipt transaction. On transient persistence
+          // failure, the queued operation rejects but the transfer remains
+          // retryable until its bounded inactivity timeout or an explicit abort.
+          socket.transferAssembler.commit(payload);
           requestOutboxDispatch();
           safeSend(socket, createEnvelope({
             type: "document.transfer.ack",
