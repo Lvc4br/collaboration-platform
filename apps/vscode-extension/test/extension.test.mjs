@@ -5,6 +5,17 @@ import { readFile } from "node:fs/promises";
 const extensionSource = await readFile(new URL("../src/extension.js", import.meta.url), "utf8");
 const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
 
+function collectLocalizationKeys(value, keys = []) {
+  if (typeof value === "string" && value.startsWith("%") && value.endsWith("%")) {
+    keys.push(value.slice(1, -1));
+  } else if (Array.isArray(value)) {
+    for (const item of value) collectLocalizationKeys(item, keys);
+  } else if (value && typeof value === "object") {
+    for (const item of Object.values(value)) collectLocalizationKeys(item, keys);
+  }
+  return keys;
+}
+
 test("extension manifest contributes an Activity Bar container", () => {
   assert.equal(manifest.contributes.viewsContainers.activitybar[0].id, "collaborationPlatform");
 });
@@ -54,22 +65,16 @@ test("VSIX packaging includes the isolated local terminal agent directory", asyn
   assert.match(packaging, /\["src", "resources", "agent"\]/);
 });
 
-test("VSIX packaging includes both localization catalogs", async () => {
+test("VSIX packaging includes both localization catalogs and all manifest keys", async () => {
   const packaging = await readFile(new URL("../../../scripts/package-vsix.mjs", import.meta.url), "utf8");
   assert.match(packaging, /"package\.nls\.json"/);
   assert.match(packaging, /"package\.nls\.pt-br\.json"/);
   const english = JSON.parse(await readFile(new URL("../package.nls.json", import.meta.url), "utf8"));
   const portuguese = JSON.parse(await readFile(new URL("../package.nls.pt-br.json", import.meta.url), "utf8"));
-  const localizedKeys = [...new Set([...Object.keys(english), ...Object.keys(portuguese)])];
-  for (const key of localizedKeys) {
-    assert.ok(Object.hasOwn(english, key), `English localization is missing "${key}".`);
-    assert.ok(Object.hasOwn(portuguese, key), `Brazilian Portuguese localization is missing "${key}".`);
-  }
-  for (const value of Object.values(manifest)) {
-    if (typeof value === "string" && value.startsWith("%") && value.endsWith("%")) {
-      assert.ok(Object.hasOwn(english, value.slice(1, -1)), `English localization is missing manifest key ${value}.`);
-      assert.ok(Object.hasOwn(portuguese, value.slice(1, -1)), `Brazilian Portuguese localization is missing manifest key ${value}.`);
-    }
+  assert.deepEqual(Object.keys(portuguese).sort(), Object.keys(english).sort());
+  for (const key of collectLocalizationKeys(manifest)) {
+    assert.ok(Object.hasOwn(english, key), `English localization is missing manifest key "${key}".`);
+    assert.ok(Object.hasOwn(portuguese, key), `Brazilian Portuguese localization is missing manifest key "${key}".`);
   }
 });
 
