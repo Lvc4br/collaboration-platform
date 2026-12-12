@@ -107,8 +107,22 @@ export class DocumentTransferAssembler {
       this.#drop(transferId);
       throw new Error("Transfer checksum mismatch.");
     }
-    this.#drop(transferId);
+    // Keep the verified payload and its memory reservation until the caller
+    // confirms durable persistence with commit(). A failed storage attempt can
+    // call complete() again before the bounded inactivity timeout.
+    clearTimeout(transfer.timer);
+    transfer.timer = setTimeout(() => this.#drop(transferId), this.limits.timeoutMs);
+    transfer.timer.unref?.();
     return new Uint8Array(payload);
+  }
+
+  commit({ transferId, documentId }) {
+    const transfer = this.#get(transferId, documentId);
+    if (transfer.chunks.size !== transfer.totalChunks || transfer.receivedBytes !== transfer.totalBytes) {
+      throw new Error("Transfer is incomplete.");
+    }
+    this.#drop(transferId);
+    return transfer.totalBytes;
   }
 
   abort({ transferId, documentId }) {
