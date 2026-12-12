@@ -115,3 +115,5 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] Adicionado teste de isolamento entre sessões com o mesmo `documentId`: a segunda sessão deve receber estado vazio mesmo após a primeira persistir conteúdo nesse identificador. Código no head `4e44b355ec70260bb714538ceaddc8b4b5ea65fc` (a branch pode avançar com commits posteriores).
 - [ ] Validar localmente a suíte de realtime quando houver ambiente de desenvolvimento disponível; até lá, testes adicionados permanecem não executados.
 - [ ] Após a renovação dos recursos de CI: executar a matriz completa, corrigir falhas, repetir testes de persistência PostgreSQL, Windows/VSIX e validar o fluxo integrado da cadeia de PRs.
+
+- [x] Acrescentado teste de envelope realtime com `sessionId` adulterado: socket autenticado na sessão A deve fechar com código 1008 ao receber mensagem que declara sessão B. Commit atual da branch: `1ba573b6932714c43356a45a5565c4010a4784c7`. Não executado (CI suspensa).
