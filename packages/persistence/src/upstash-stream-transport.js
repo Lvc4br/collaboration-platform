@@ -348,7 +348,9 @@ export function createUpstashStreamsTransport({
         subscriber.timer.unref?.();
       };
 
-      if (pubSubEnabled) await connectWakeup();
+      // Start the optional wakeup connection in the background. A slow or
+      // stalled SSE handshake must never block the durable XREAD polling path.
+      if (pubSubEnabled) void connectWakeup();
       try {
         await pollOnce();
         subscriber.started = true;
