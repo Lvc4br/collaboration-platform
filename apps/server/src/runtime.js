@@ -205,7 +205,7 @@ export async function createRuntimeServer({
         repository: outboxRepository,
         transport: eventTransport,
         workerId,
-        limit: 50
+        limit: 10
       });
     }
 
