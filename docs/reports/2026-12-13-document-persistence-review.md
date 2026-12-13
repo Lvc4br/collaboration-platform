@@ -180,3 +180,17 @@ These tests are authored but remain unexecuted due the CI resource freeze. They 
 - Type declarations now expose `SessionOperationCoordinator` and the shared-coordinator/authorization options on both in-memory repositories, keeping the JavaScript runtime contract visible to TypeScript consumers.
 
 - Added dedicated coordinator tests for per-session FIFO ordering, independence between sessions, and recovery after a rejected queued operation. These tests are authored but not executed.
+
+## Follow-up: complete in-memory session/document queue coverage
+
+The shared coordinator now covers all in-memory session mutations that can affect membership, authorization, invitation validity, or credentials:
+
+- Participant join, role change, departure/session closure.
+- Invitation rotation and revocation.
+- Refresh-token rotation, rechecking the token family after the operation reaches its serialized position so a queued departure cannot be followed by credential recreation.
+
+All in-memory document operations now use the same per-session queue: initialization, snapshot/state/update reads, incremental append, compaction, snapshot transfer, and deletion. This gives reads and destructive maintenance operations an ordering point relative to pending writes.
+
+An additional fail-closed guard rejects append/snapshot writes without `participantId` whenever the in-memory repository has an authorization callback configured. This closes the prior optional-identity bypass in the in-memory runtime. The document repository declarations now include the participant identity option and the snapshot-transfer method.
+
+Regression tests authored for queued compaction, deletion, reads, participant joins, invitation revocation, refresh rotation after departure, and missing-identity denial. Existing role-downgrade and owner-closure races remain covered. Static source checks confirmed all eight session/document mutation groups, all in-memory read/init methods, runtime coordinator sharing, type declarations, and nine targeted regression cases. None of these tests have been executed; CI/build remains intentionally paused pending confirmation that CI resources are available.
