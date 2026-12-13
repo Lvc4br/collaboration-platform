@@ -123,7 +123,14 @@ export class LocalCapabilityBroker extends EventEmitter {
 
   async authorize(request) {
     this.#assertAvailable();
-    await this.#authority.authorize(request);
+    try {
+      await this.#authority.authorize(request);
+    } catch (error) {
+      if (["ROLE_NOT_ALLOWED", "GRANT_EXPIRED", "GRANT_INACTIVE"].includes(error?.code)) {
+        await this.revokeGrant(request.grantId).catch(() => this.#forceStop());
+      }
+      throw error;
+    }
     try {
       return await this.#agent.authorize(request);
     } catch (error) {
