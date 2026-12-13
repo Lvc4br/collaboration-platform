@@ -570,6 +570,16 @@ export function attachRealtime(server, {
     }));
   }
 
+  function correlatedOperationDetails(message) {
+    if (message.type === "document.update" && typeof message.payload?.operationId === "string") {
+      return { operationId: message.payload.operationId };
+    }
+    if (message.type.startsWith("document.transfer.") && typeof message.payload?.transferId === "string") {
+      return { transferId: message.payload.transferId };
+    }
+    return {};
+  }
+
   async function handleDocumentMessage(socket, message, participant) {
     const { type, payload } = message;
     const { documentId } = payload;
@@ -649,7 +659,8 @@ export function attachRealtime(server, {
 
     if (type === "document.update") {
       if (participant.role === "viewer") {
-        sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.", { transferId: payload.transferId });
+        sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.",
+          payload.operationId ? { operationId: payload.operationId } : {});
         return;
       }
       const update = decode(payload.updateBase64);
@@ -1115,7 +1126,8 @@ export function attachRealtime(server, {
       }
 
       if (!message.type.startsWith("document.transfer.") && !allowEventOperation(socket, message.type)) {
-        sendProtocolError(socket, identity.sessionId, "RATE_LIMITED", "Realtime event rate limit exceeded.");
+        sendProtocolError(socket, identity.sessionId, "RATE_LIMITED", "Realtime event rate limit exceeded.",
+          correlatedOperationDetails(message));
         return;
       }
       if (socket.pendingMessages >= MAX_PENDING_MESSAGES_PER_SOCKET) {
@@ -1155,8 +1167,7 @@ export function attachRealtime(server, {
           if (!allowed) {
             sendProtocolError(socket, identity.sessionId, "RATE_LIMITED",
               "Realtime participant rate limit exceeded across gateways.",
-              message.type.startsWith("document.transfer.") && typeof message.payload?.transferId === "string"
-                ? { transferId: message.payload.transferId } : {});
+              correlatedOperationDetails(message));
             return;
           }
         }
@@ -1196,15 +1207,12 @@ export function attachRealtime(server, {
         if (socket.readyState !== WebSocket.OPEN) return;
         const staleReplica = error instanceof Error &&
           error.message.startsWith("Document replica is stale;");
-        const transferDetails = message.type.startsWith("document.transfer.") &&
-          typeof message.payload?.transferId === "string"
-          ? { transferId: message.payload.transferId } : {};
         sendProtocolError(socket, identity.sessionId,
           staleReplica ? "DOCUMENT_STALE" : "DOCUMENT_OPERATION_FAILED",
           staleReplica
             ? "A newer document version was committed by another gateway instance. Reopen the collaboration document and synchronize before retrying."
             : error instanceof RangeError ? error.message : "Document operation rejected.",
-          transferDetails);
+          correlatedOperationDetails(message));
       }).finally(() => {
         socket.pendingMessages = Math.max(0, socket.pendingMessages - 1);
       });
