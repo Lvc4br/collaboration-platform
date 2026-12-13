@@ -24,6 +24,7 @@
 - In-memory test verifies snapshot commit advances sequence, retry returns the original receipt, old concurrent snapshot is rejected, and a subsequent append uses the next sequence.
 - PostgreSQL repository test simulates row-lock serialization and verifies a competing stale snapshot cannot overwrite the first committed revision.
 - PostgreSQL integration test now verifies that a subsequent incremental update receives a sequence greater than the committed snapshot revision.
+- Repository regression test simulates a globally advanced BIGSERIAL allocator and verifies a new document accepts a non-contiguous first snapshot revision and publishes that exact revision in `pg_notify`.
 - Existing outbox test now expects the snapshot event and notification to carry the incremented document sequence.
 
 ## Files changed
