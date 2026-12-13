@@ -34,7 +34,7 @@ try {
     "install", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"
   ], stagingRoot);
   run("npx", [
-    "--yes", "@vscode/vsce", "package", "--out", outputPath
+    "--yes", "@vscode/vsce@4.1.1", "package", "--out", outputPath
   ], stagingRoot);
 } finally {
   await rm(stagingRoot, { recursive: true, force: true });
