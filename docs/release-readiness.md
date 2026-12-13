@@ -1,6 +1,6 @@
 # Release readiness — Collaboration Platform
 
-**Assessment date:** 2026-12-12  
+**Assessment date:** 2026-12-13  
 **Current release line:** 0.1.0 development preview  
 **Repository status:** pre-alpha; no stable release or Marketplace publication  
 **CI constraint:** GitHub Actions credits/tokens are exhausted. Do not dispatch workflows, builds, deployments, or package jobs until the user confirms resources have returned (estimated January 2027).
@@ -13,10 +13,11 @@ The project has a substantial VS Code collaboration foundation, but it is **not 
 
 - VS Code extension manifest, English and Brazilian Portuguese localization catalogs, Activity Bar views, commands, settings, README, Apache-2.0 license, and changelog.
 - Invitation-based session creation/joining, rotation/revocation, participant roles, presence, Yjs text synchronization, awareness, reconnect reconciliation, and local durable document recovery.
-- Server persistence and realtime gateway with PostgreSQL-backed session/document/presence state, outbox transport options, and self-hosting assets.
+- Server persistence and realtime gateway with PostgreSQL-backed session/document/presence state, outbox transport options, idempotent large-transfer replay, socket-scoped ACKs, connection-aware client retry/backoff, and self-hosting assets.
 - Remote extension server URLs require HTTPS; plain HTTP is accepted only for loopback development.
 - Shared terminal is disabled by default. Enabling it executes commands with the host OS user's permissions; it is not an OS sandbox and remains a controlled-pilot feature.
 - VSIX staging explicitly includes both localization catalogs, source/resources/agent, README and license.
+- Local recovery export/import, leave-session pending-operation checks, and offline journal preservation are implemented on the preparation branch; current-head automated execution remains pending.
 
 ## Release blockers
 
@@ -29,7 +30,7 @@ The project has a substantial VS Code collaboration foundation, but it is **not 
 | Two-machine acceptance | Not tested | Two independent machines, real network, session join, role downgrade, simultaneous edits, reconnect, and host shutdown. |
 | Production deployment | Not accepted | HTTPS reverse proxy, PostgreSQL, backups and restore drill, secrets, monitoring, rate limits, and recovery exercise. |
 | Security review | Incomplete | Review auth/session lifecycle, cross-gateway authorization, durable transfer ACK semantics, dependency supply chain, and terminal isolation/removal decision. |
-| Reliability under failure | Not fully verified | Exercise DB outage/restart, partial and full transfer replay with the same transfer ID, disconnect during durable snapshot persistence, gateway loss, delayed event transport, duplicate delivery, and recovery without losing acknowledged edits. Confirm correlated transfer errors settle the correct pending ACK. |
+| Reliability under failure | Not fully verified | Exercise DB outage/restart, partial and full transfer replay with the same transfer ID, disconnect during durable snapshot persistence, gateway loss, delayed event transport, duplicate delivery, automatic retry/backoff, stale-operation blocking/resync, leave with unacknowledged edits (including closed documents), and recovery without losing acknowledged edits. Confirm correlated operation errors settle only the correct socket-owned ACK. |
 | Support and release operations | Incomplete | Public support/security contact, documented compatibility policy, release notes, rollback procedure, and incident handling. |
 
 ## Required acceptance matrix
