@@ -143,3 +143,11 @@ test("local recovery import command is contributed and restricted to the current
   assert.match(extensionSource, /Existing local recovery data will never be overwritten/);
   assert.match(extensionSource, /workbench\.action\.reloadWindow/);
 });
+
+
+test("recovery import checks archive size before parsing file contents", () => {
+  const statCheck = extensionSource.indexOf("archiveStat.size > 90 * 1024 * 1024");
+  const readArchive = extensionSource.indexOf("vscode.workspace.fs.readFile(files[0])");
+  assert.ok(statCheck >= 0);
+  assert.ok(readArchive > statCheck);
+});
