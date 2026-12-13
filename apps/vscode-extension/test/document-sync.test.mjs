@@ -135,7 +135,7 @@ function fixture({ text = "", role = "owner", path = "src/app.js", recoveryStore
   };
 }
 
-test("does not share a workspace symlink that resolves outside the workspace", async () => {
+test("does not share a workspace symlink that resolves outside the workspace", { skip: process.platform === "win32" }, async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "collaboration-workspace-symlink-"));
   const workspaceRoot = path.join(root, "workspace");
   const outsideRoot = path.join(root, "outside");
