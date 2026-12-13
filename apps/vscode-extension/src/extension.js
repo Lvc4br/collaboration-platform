@@ -652,7 +652,7 @@ function activate(context) {
           realtime.session = session;
           realtime.updateToken(current.accessToken);
         }
-        if (documentSync) documentSync.session = session;
+        if (documentSync) documentSync.setSession(session);
         scheduleCredentialRefresh(session);
         return current;
       }
@@ -727,6 +727,7 @@ function activate(context) {
   function stopRealtime({ preserveDocumentSync = false } = {}) {
     if (credentialRefreshTimer) clearTimeout(credentialRefreshTimer);
     credentialRefreshTimer = null;
+    if (preserveDocumentSync) documentSync?.setConnectionAvailable(false);
     if (documentSync && !preserveDocumentSync) documentSync.stop();
     if (!preserveDocumentSync) documentSync = null;
     if (presenceActivityTimer) clearTimeout(presenceActivityTimer);
