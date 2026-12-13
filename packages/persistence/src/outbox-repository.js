@@ -76,7 +76,7 @@ export class PostgresOutboxRepository {
     const boundedLimit = Math.min(limit, 100);
     const result = await this.pool.query(
       `SELECT event_id, event_type, aggregate_id, aggregate_sequence,
-              attempts, dead_lettered_at, last_error, created_at
+              attempts, dead_lettered_at, created_at
        FROM collaboration_event_outbox
        WHERE published_at IS NULL AND dead_lettered_at IS NOT NULL
        ORDER BY dead_lettered_at, outbox_id
@@ -90,7 +90,6 @@ export class PostgresOutboxRepository {
       sequence: Number(row.aggregate_sequence),
       attempts: Number(row.attempts),
       deadLetteredAt: row.dead_lettered_at,
-      lastError: row.last_error,
       createdAt: row.created_at
     }));
   }
