@@ -51,13 +51,15 @@ function setupBroker(workspaceDirectory, { authorizeGate, requestGrantGate } = {
     async emergencyStop() {},
     async startTerminal(value) { calls.push(["startTerminal", value]); return value; },
     async sendTerminalInput(value) { calls.push(["sendTerminalInput", value]); return value; },
+    async sendHostTerminalInput(value) { calls.push(["sendHostTerminalInput", value]); return value; },
     async closeTerminal(value) { calls.push(["closeTerminal", value]); return value; },
     forceTerminate() {}
   });
   return {
     broker: new LocalCapabilityBroker({ authority, agent, hostParticipantId: grant.hostParticipantId }),
     grant, calls, agent,
-    setParticipantRole(role) { participantRole = role; }
+    setParticipantRole(role) { participantRole = role; },
+    deactivateGrant() { grantActive = false; }
   };
 }
 
@@ -209,6 +211,32 @@ test("agent exit while local grant approval is pending prevents agent registrati
       "a grant approved after agent shutdown must never be registered");
   } finally {
     releaseApproval();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("host terminal input revalidates authority after external grant revocation", async () => {
+  const root = mkdtempSync(join(tmpdir(), "collaboration-terminal-host-input-revoke-"));
+  const workspace = join(root, "workspace");
+  mkdirSync(workspace);
+  const { broker, grant, calls, deactivateGrant } = setupBroker(workspace);
+
+  try {
+    await broker.requestGrant({});
+    deactivateGrant();
+    await assert.rejects(
+      broker.sendHostTerminalInput({
+        grantId: grant.id,
+        terminalId: "terminal-host-revoked",
+        dataBase64: Buffer.from("must not be sent").toString("base64")
+      }),
+      /outside an active terminal grant/
+    );
+    assert.equal(calls.some(([name]) => name === "sendHostTerminalInput"), false,
+      "host input must not reach the local shell after authority revocation");
+    assert.ok(calls.some(([name]) => name === "revokeGrant"),
+      "the stale agent-side grant must be revoked");
+  } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
