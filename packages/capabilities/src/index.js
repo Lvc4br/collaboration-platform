@@ -349,8 +349,15 @@ export class LocalCapabilityAuthority {
       throw new CapabilityAuthorizationError("EMERGENCY_STOP", "Local capability authority is emergency-stopped.");
     }
     const role = await this.#resolveParticipantRole(participantId);
+    if (this.#emergencyStopped) {
+      throw new CapabilityAuthorizationError("EMERGENCY_STOP", "Local capability authority is emergency-stopped.");
+    }
+    const currentGrant = this.#grants.get(grantId);
+    if (!currentGrant || currentGrant.status !== "active") {
+      throw new CapabilityAuthorizationError("GRANT_INACTIVE", "Capability grant was revoked during authorization.");
+    }
     if (role !== "editor") {
-      const revoked = revokeCapabilityGrant(grant, {
+      const revoked = revokeCapabilityGrant(currentGrant, {
         hostParticipantId: this.#hostParticipantId,
         revokedByParticipantId: this.#hostParticipantId,
         reasonCode: "role-changed"
@@ -360,7 +367,7 @@ export class LocalCapabilityAuthority {
       throw new CapabilityAuthorizationError("ROLE_NOT_ALLOWED", "The participant is no longer an active editor.");
     }
     try {
-      authorizeCapabilityAction(grant, {
+      authorizeCapabilityAction(currentGrant, {
         sessionId: this.#sessionId,
         participantId,
         capability,
@@ -368,10 +375,10 @@ export class LocalCapabilityAuthority {
         action
       }, this.#now());
     } catch (error) {
-      this.#record("denied", grant, participantId,
+      this.#record("denied", currentGrant, participantId,
         error.code === "GRANT_EXPIRED" ? "expired" : "authorization-failed");
-      if (error.code === "GRANT_EXPIRED" && grant.status === "active") {
-        this.#grants.set(grantId, revokeCapabilityGrant(grant, {
+      if (error.code === "GRANT_EXPIRED" && currentGrant.status === "active") {
+        this.#grants.set(grantId, revokeCapabilityGrant(currentGrant, {
           hostParticipantId: this.#hostParticipantId,
           revokedByParticipantId: this.#hostParticipantId,
           reasonCode: "expired"
@@ -379,7 +386,7 @@ export class LocalCapabilityAuthority {
       }
       throw error;
     }
-    this.#record("used", grant, participantId);
+    this.#record("used", currentGrant, participantId);
     return true;
   }
 
