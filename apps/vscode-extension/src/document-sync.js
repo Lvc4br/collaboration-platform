@@ -562,6 +562,16 @@ class DocumentSyncManager {
     }
   }
 
+  async flushRecovery() {
+    const entries = [...this.entries.values()];
+    await Promise.all(entries.map(async (entry) => {
+      await entry.recoveryReady;
+      await entry.persistenceQueue;
+      if (entry.recoveryError) throw entry.recoveryError;
+      if (entry.persistenceError) throw entry.persistenceError;
+    }));
+  }
+
   stop() {
     for (const entry of this.entries.values()) {
       if (entry.openSent) this.sendMessage("document.close", { documentId: entry.documentId });
