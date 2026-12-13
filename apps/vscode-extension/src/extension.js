@@ -214,11 +214,12 @@ class RealtimeConnection {
           result?.catch?.((error) => this.onTransferError?.(error));
         } catch (error) { this.onTransferError?.(error); }
       } else if (event.type.startsWith("document.") || event.type === "protocol.error") {
-        if (event.type === "protocol.error" && typeof event.payload?.transferId === "string") {
-          const pending = this.pendingDocumentAcks.get(event.payload.transferId);
+        if (event.type === "protocol.error") {
+          const operationId = event.payload?.transferId ?? event.payload?.operationId;
+          const pending = typeof operationId === "string" ? this.pendingDocumentAcks.get(operationId) : null;
           if (pending?.socket === socket) {
             clearTimeout(pending.timer);
-            this.pendingDocumentAcks.delete(event.payload.transferId);
+            this.pendingDocumentAcks.delete(operationId);
             pending.resolve(false);
           }
         }
