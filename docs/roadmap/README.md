@@ -162,3 +162,5 @@ O `README.md` da branch `main` ainda descreve principalmente a fundação M1 e p
 - [ ] Consultar passivamente o resultado de execuções que já estavam em andamento, sem disparar novas tentativas.
 
 A renovação em janeiro é uma previsão informada pelo responsável, não uma confirmação automática. Esta restrição é operacional e não deve ser classificada como falha técnica do produto.
+
+- [x] Realtime authorization regression for an established WebSocket after owner-driven session closure (test authored; execution remains pending).
