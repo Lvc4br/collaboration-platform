@@ -163,8 +163,7 @@ export class PostgresDocumentRepository {
   }
 
 
-  async appendUpdate({
-    return this.#operationCoordinator.run(sessionId, async () => { sessionId, documentId, updateId, update, expectedSequence, participantId }) {
+  async appendUpdate({ sessionId, documentId, updateId, update, expectedSequence, participantId }) {
     validateDocumentKey(sessionId, documentId);
     validateUpdate(updateId, update);
     if (participantId !== undefined && (typeof participantId !== "string" || !SAFE_ID.test(participantId))) {
@@ -282,8 +281,6 @@ export class PostgresDocumentRepository {
         return listener(event);
       }
     });
-
-    });
   }
 
   async getUpdates({ sessionId, documentId }) {
@@ -368,8 +365,7 @@ export class PostgresDocumentRepository {
     });
   }
 
-  async storeSnapshot({
-    return this.#operationCoordinator.run(sessionId, async () => { sessionId, documentId, transferId, update, snapshot, expectedSequence, participantId }) {
+  async storeSnapshot({ sessionId, documentId, transferId, update, snapshot, expectedSequence, participantId }) {
     validateDocumentKey(sessionId, documentId);
     validateUpdate(transferId, new Uint8Array([1]));
     validateTransferUpdate(update);
@@ -455,8 +451,6 @@ export class PostgresDocumentRepository {
       );
       return { stored: true, duplicate: false, sequence: committedSequence };
     });
-
-    });
   }
 
   async deleteDocument({ sessionId, documentId }) {
@@ -523,6 +517,7 @@ export class InMemoryDocumentRepository {
   }
 
   async appendUpdate({ sessionId, documentId, updateId, update, expectedSequence, participantId }) {
+    return this.#operationCoordinator.run(sessionId, async () => {
     const key = this.#key(sessionId, documentId);
     validateUpdate(updateId, update);
     if (participantId !== undefined) {
@@ -551,6 +546,8 @@ export class InMemoryDocumentRepository {
     document.journal.set(updateId, { update: new Uint8Array(update), sequence });
     document.receipts.set(updateId, { payloadHash: hashUpdate(update), sequence });
     return { stored: true, duplicate: false, sequence };
+
+    });
   }
 
   async getUpdates({ sessionId, documentId }) {
@@ -587,6 +584,7 @@ export class InMemoryDocumentRepository {
   }
 
   async storeSnapshot({ sessionId, documentId, transferId, update, snapshot, expectedSequence, participantId }) {
+    return this.#operationCoordinator.run(sessionId, async () => {
     const key = this.#key(sessionId, documentId);
     validateUpdate(transferId, new Uint8Array([1]));
     validateTransferUpdate(update);
@@ -615,6 +613,8 @@ export class InMemoryDocumentRepository {
     document.journal.clear();
     document.receipts.set(transferId, { payloadHash: hashUpdate(update), sequence: committedSequence });
     return { stored: true, duplicate: false, sequence: committedSequence };
+
+    });
   }
   async deleteDocument({ sessionId, documentId }) {
     return this.#documents.delete(this.#key(sessionId, documentId));
