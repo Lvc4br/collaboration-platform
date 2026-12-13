@@ -178,3 +178,5 @@ The in-memory persistence test suite now builds the real `InMemorySessionReposit
 
 These tests are authored but remain unexecuted due the CI resource freeze. They complement, rather than replace, runtime and PostgreSQL multi-process acceptance.
 - Type declarations now expose `SessionOperationCoordinator` and the shared-coordinator/authorization options on both in-memory repositories, keeping the JavaScript runtime contract visible to TypeScript consumers.
+
+- Added dedicated coordinator tests for per-session FIFO ordering, independence between sessions, and recovery after a rejected queued operation. These tests are authored but not executed.
