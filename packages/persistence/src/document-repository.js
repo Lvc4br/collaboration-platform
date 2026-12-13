@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { SessionOperationCoordinator } from "./session-operation-coordinator.js";
 import { subscribePostgresNotifications } from "./postgres-notification-listener.js";
 
 const MAX_UPDATE_BYTES = 64 * 1024;
@@ -162,7 +163,8 @@ export class PostgresDocumentRepository {
   }
 
 
-  async appendUpdate({ sessionId, documentId, updateId, update, expectedSequence, participantId }) {
+  async appendUpdate({
+    return this.#operationCoordinator.run(sessionId, async () => { sessionId, documentId, updateId, update, expectedSequence, participantId }) {
     validateDocumentKey(sessionId, documentId);
     validateUpdate(updateId, update);
     if (participantId !== undefined && (typeof participantId !== "string" || !SAFE_ID.test(participantId))) {
@@ -280,6 +282,8 @@ export class PostgresDocumentRepository {
         return listener(event);
       }
     });
+
+    });
   }
 
   async getUpdates({ sessionId, documentId }) {
@@ -364,7 +368,8 @@ export class PostgresDocumentRepository {
     });
   }
 
-  async storeSnapshot({ sessionId, documentId, transferId, update, snapshot, expectedSequence, participantId }) {
+  async storeSnapshot({
+    return this.#operationCoordinator.run(sessionId, async () => { sessionId, documentId, transferId, update, snapshot, expectedSequence, participantId }) {
     validateDocumentKey(sessionId, documentId);
     validateUpdate(transferId, new Uint8Array([1]));
     validateTransferUpdate(update);
@@ -450,6 +455,8 @@ export class PostgresDocumentRepository {
       );
       return { stored: true, duplicate: false, sequence: committedSequence };
     });
+
+    });
   }
 
   async deleteDocument({ sessionId, documentId }) {
@@ -466,12 +473,17 @@ export class PostgresDocumentRepository {
 export class InMemoryDocumentRepository {
   #documents = new Map();
   #authorizeWrite;
+  #operationCoordinator;
 
-  constructor({ authorizeWrite } = {}) {
+  constructor({ authorizeWrite, operationCoordinator = new SessionOperationCoordinator() } = {}) {
     if (authorizeWrite !== undefined && typeof authorizeWrite !== "function") {
       throw new TypeError("authorizeWrite must be a function.");
     }
+    if (!operationCoordinator || typeof operationCoordinator.run !== "function") {
+      throw new TypeError("operationCoordinator must provide run(sessionId, operation).");
+    }
     this.#authorizeWrite = authorizeWrite;
+    this.#operationCoordinator = operationCoordinator;
   }
 
   #key(sessionId, documentId) {
