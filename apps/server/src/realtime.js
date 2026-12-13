@@ -346,6 +346,17 @@ export function attachRealtime(server, {
         await syncDocumentAwareness(event.sessionId, event.documentId);
       } else {
         await syncPresence(event.sessionId);
+        // A presence lease can disappear through expiry or gateway cleanup,
+        // which also removes its awareness rows via the database foreign key.
+        // Reconcile every document currently cached by this gateway so those
+        // implicit cascades cannot leave remote cursors visible indefinitely.
+        const prefix = `[${JSON.stringify(event.sessionId)},`;
+        const documentIds = [...documents.keys()]
+          .filter((key) => key.startsWith(prefix))
+          .map((key) => JSON.parse(key)[1]);
+        await Promise.all(documentIds.map((documentId) =>
+          syncDocumentAwareness(event.sessionId, documentId)
+        ));
       }
     } catch {
       // A failed authoritative read means the gateway cannot safely publish
