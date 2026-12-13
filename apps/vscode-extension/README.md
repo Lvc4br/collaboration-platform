@@ -35,14 +35,14 @@ The first VS Code extension for the Collaboration Platform.
 
 ## Build a VSIX package
 
-From the repository root, install workspace dependencies and run:
+From the repository root, install workspace dependencies and run the complete verification-plus-package gate:
 
 ```bash
 npm install
-npm run package:vsix --workspace collaboration-platform-vscode
+npm run prepare:vsix
 ```
 
-The generated `collaboration-platform.vsix` is written to this directory. Pull requests that change the extension or shared packages also build and upload a 14-day VSIX artifact in GitHub Actions; this is a validation artifact, not a Marketplace publication.
+This executes foundation validation, all server/persistence and extension tests, extension syntax lint, and then creates the VSIX. For packaging only after separately completing verification, run `npm run package:vsix --workspace collaboration-platform-vscode`. The generated `collaboration-platform.vsix` is written to this directory. Pull requests that change the extension or shared packages also build and upload a 14-day VSIX artifact in GitHub Actions; this is a validation artifact, not a Marketplace publication.
 
 ## Start the local server
 
