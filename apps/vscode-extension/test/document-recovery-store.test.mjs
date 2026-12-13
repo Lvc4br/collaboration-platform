@@ -123,6 +123,18 @@ test("recovery export fails closed when any journal is corrupted", async () => {
 });
 
 
+test("recovery export rejects oversized source journals before reading them", async () => {
+  await withStore(async (store, root) => {
+    const sessionId = randomUUID();
+    const documentId = "src/oversized-export.js";
+    const filePath = store.filePath(sessionId, documentId);
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    await fs.writeFile(filePath, "");
+    await fs.truncate(filePath, 90 * 1024 * 1024 + 1);
+    await assert.rejects(store.exportAll(), /90 MiB safety limit/);
+  });
+});
+
 test("recovery export has an aggregate memory safety bound", async () => {
   const source = await fs.readFile(new URL("../src/document-recovery-store.js", import.meta.url), "utf8");
   assert.match(source, /MAX_EXPORT_BYTES = 64 \* 1024 \* 1024/);
