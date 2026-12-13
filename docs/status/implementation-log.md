@@ -111,3 +111,5 @@ This file records the current feature-line state. The current collaborative edit
 - Packaging drift reduction: VSCE CLI and the extension's direct runtime dependencies (ws, yjs) are pinned to exact versions. A committed lockfile is still required to lock transitive dependencies and produce a reproducible clean package.
 
 - Follow-up integration fix: realtime lifecycle now calls `setConnectionAvailable(false)` on every non-connected state and `true` before reopening documents after connect; permission changes use `DocumentSyncManager.setSession()` so role transitions execute retry-resume logic.
+
+- All extension session refresh/replacement/role-change paths now call `DocumentSyncManager.setSession()`; no direct writes to `documentSync.session` remain.
