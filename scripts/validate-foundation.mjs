@@ -33,4 +33,39 @@ for (const name of ["protocol", "capabilities", "sessions", "persistence"]) {
 const serverPackage = JSON.parse(await readFile(new URL("../apps/server/package.json", import.meta.url), "utf8"));
 if (serverPackage.name !== "@collaboration-platform/server") throw new Error("Server workspace metadata is invalid");
 
-console.log(`Foundation validation passed (${required.length} required files and 5 core package/server workspaces; VS Code extension is validated separately).`);
+
+const extensionRoot = new URL("../apps/vscode-extension/", import.meta.url);
+const extensionPackage = JSON.parse(await readFile(new URL("package.json", extensionRoot), "utf8"));
+if (extensionPackage.publisher !== "lvc4br") throw new Error("VS Code extension publisher metadata is missing or unexpected");
+if (!/^\\d+\\.\\d+\\.\\d+$/.test(extensionPackage.version)) throw new Error("VS Code extension version must be a valid semver version");
+if (!extensionPackage.engines?.vscode) throw new Error("VS Code extension engine compatibility is not declared");
+if (extensionPackage.main !== "./src/extension.js") throw new Error("VS Code extension entry point is unexpected");
+if (!extensionPackage.scripts?.["package:vsix"]) throw new Error("VSIX packaging script is missing");
+for (const dependency of ["ws", "yjs"]) {
+  const version = extensionPackage.dependencies?.[dependency];
+  if (typeof version !== "string" || !/^\\d+\\.\\d+\\.\\d+$/.test(version)) {
+    throw new Error(`VS Code extension runtime dependency ${dependency} must be pinned to an exact version`);
+  }
+}
+for (const file of [
+  "src/extension.js",
+  "src/document-sync.js",
+  "src/document-recovery-store.js",
+  "resources/collaboration.svg",
+  "agent/agent.mjs",
+  "README.md",
+  "LICENSE",
+  "package.nls.json",
+  "package.nls.pt-br.json",
+  ".vscodeignore"
+]) await access(new URL(file, extensionRoot));
+
+const baseLocalization = JSON.parse(await readFile(new URL("package.nls.json", extensionRoot), "utf8"));
+const ptBrLocalization = JSON.parse(await readFile(new URL("package.nls.pt-br.json", extensionRoot), "utf8"));
+const missingPtBrKeys = Object.keys(baseLocalization).filter((key) => !(key in ptBrLocalization));
+const extraPtBrKeys = Object.keys(ptBrLocalization).filter((key) => !(key in baseLocalization));
+if (missingPtBrKeys.length || extraPtBrKeys.length) {
+  throw new Error(`VS Code localization catalogs differ (missing pt-BR: ${missingPtBrKeys.join(", ") || "none"}; extra pt-BR: ${extraPtBrKeys.join(", ") || "none"})`);
+}
+
+console.log(`Foundation validation passed (${required.length} required files, 5 core package/server workspaces, and VS Code extension package/localization metadata).`);
