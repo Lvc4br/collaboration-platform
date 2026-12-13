@@ -208,8 +208,9 @@ test("Upstash uses independent XREAD cursors so every gateway receives every eve
   await transport.close();
 });
 
-test("Upstash treats an empty-stream capture as a valid cursor for newly published events", async () => {
+test("Upstash reconciles an empty-stream capture before advancing past newly published entries", async () => {
   const commands = [];
+  let reconciled = false;
   const transport = createUpstashStreamsTransport({
     url: "https://example.upstash.io",
     token: "secret",
@@ -217,15 +218,24 @@ test("Upstash treats an empty-stream capture as a valid cursor for newly publish
       const command = JSON.parse(init.body);
       commands.push(command);
       if (command[0] === "XRANGE") return response([["1733500000000-1", []]]);
+      if (command[0] === "XREVRANGE") return response([["1733500000000-2", []]]);
       if (command[0] === "XREAD") return response(null);
       throw new Error("Unexpected Redis command.");
     }
   });
   const unsubscribe = await transport.subscribe({
     consumerId: "gateway-empty", cursor: "0-0", onEvent() {},
-    onGap: async () => { throw new Error("A fresh empty-stream cursor is not a gap."); }
+    onGap: async ({ cursor, oldestId, captureCursor }) => {
+      assert.equal(cursor, "0-0");
+      assert.equal(oldestId, "1733500000000-1");
+      const recoveredCursor = await captureCursor();
+      reconciled = true;
+      return recoveredCursor;
+    }
   });
-  assert.deepEqual(commands.map((item) => item[0]), ["XRANGE", "XREAD"]);
+  assert.equal(reconciled, true);
+  assert.deepEqual(commands.map((item) => item[0]), ["XRANGE", "XREVRANGE", "XREAD"]);
+  assert.equal(commands[2].at(-1), "1733500000000-2");
   await unsubscribe();
   await transport.close();
 });
