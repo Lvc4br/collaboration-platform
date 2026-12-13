@@ -209,6 +209,24 @@ test("does not share a workspace hard link to an external file", { skip: process
   }
 });
 
+test("does not share multi-root documents when workspace folder names collide", () => {
+  const env = fixture({ path: "src/app.js" });
+  const firstFolder = env.workspace.workspaceFolders[0];
+  const secondFolder = { name: firstFolder.name, uri: { fsPath: "/workspace-two" } };
+  env.workspace.workspaceFolders.push(secondFolder);
+  env.workspace.getWorkspaceFolder = (uri) =>
+    uri.fsPath.startsWith("/workspace-two/") ? secondFolder : firstFolder;
+  env.document.uri.fsPath = "/workspace-two/src/app.js";
+  env.workspace.asRelativePath = (uri) => uri.fsPath.replace("/workspace-two/", "");
+
+  try {
+    env.manager.start();
+    assert.equal(env.manager.entries.size, 0);
+  } finally {
+    env.manager.stop();
+  }
+});
+
 test("opens workspace documents, applies remote Yjs sync, and sends local edits without echo", async () => {
   const env = fixture();
   env.manager.start();
