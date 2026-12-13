@@ -11,7 +11,7 @@ npm install
 npm run start --workspace @collaboration-platform/server
 ```
 
-The server binds to 127.0.0.1:4317 by default. Set PORT to change the port.
+The server binds to `127.0.0.1:4317` by default in development. Set `PORT` to change the port and `HOST` to change the bind address. In production, the default host is `0.0.0.0`; keep the service behind a trusted HTTPS reverse proxy and do not expose an unreviewed deployment directly to the public internet.
 
 ## HTTP endpoints
 
