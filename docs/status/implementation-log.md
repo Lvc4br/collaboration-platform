@@ -96,3 +96,6 @@ This file records the current feature-line state. The current collaborative edit
 
 - Transfer commit lifecycle: if the sender disconnects after durable snapshot persistence begins, the gateway now continues the committed replica/outbox/peer-update path even though the per-socket assembler has already released its reservation. A delayed-persistence realtime regression was authored; execution remains pending.
 - Transfer failure feedback now includes a validated transfer ID, allowing the VS Code client to settle only the matching socket-owned ACK wait immediately rather than waiting for the 15-second timeout.
+
+- Public protocol TypeScript declarations now match the runtime v1 message families, including document sync/awareness, durable update ACK/rejection, chunked transfer ACK, correlated protocol errors, and the host-approved terminal pilot. The bootstrap `session.snapshot` shape is separately typed because it is not a standard validated envelope.
+- Historical architecture/ADR documents were corrected or explicitly marked historical where their original "not implemented" status no longer matched the current feature branch.
