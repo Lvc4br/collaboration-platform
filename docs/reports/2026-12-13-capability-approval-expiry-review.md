@@ -7,11 +7,13 @@ The host approval prompt can remain open while a grant's requested TTL elapses. 
 ## Change
 
 - Re-checks the authority clock after the local consent prompt and after re-resolving the participant's role.
+- Re-checks emergency-stop state after the final asynchronous role lookup, closing a race where an emergency stop could occur during that lookup and a grant could otherwise still be created.
 - Rejects approval with `GRANT_EXPIRED` when the requested expiry has passed.
 - Records an expired denial in the audit log.
 - Uses the post-consent timestamp as the grant creation time, preserving the originally requested expiry rather than silently extending the requested TTL.
 - Updated the VS Code-bundled authority from the shared capability package source.
 - Added a regression test with a deferred approval prompt and a controllable clock that advances beyond the requested TTL.
+- Added a regression test that triggers emergency stop while the final role lookup is pending and verifies no grant is created.
 
 ## Verification
 
