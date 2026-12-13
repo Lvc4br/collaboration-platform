@@ -162,13 +162,34 @@ export class PostgresDocumentRepository {
   }
 
 
-  async appendUpdate({ sessionId, documentId, updateId, update, expectedSequence }) {
+  async appendUpdate({ sessionId, documentId, updateId, update, expectedSequence, participantId }) {
     validateDocumentKey(sessionId, documentId);
     validateUpdate(updateId, update);
+    if (participantId !== undefined && (typeof participantId !== "string" || !SAFE_ID.test(participantId))) {
+      throw new TypeError("participantId must be a safe identifier.");
+    }
     if (expectedSequence !== undefined && (!Number.isSafeInteger(expectedSequence) || expectedSequence < 0)) {
       throw new TypeError("expectedSequence must be a non-negative safe integer.");
     }
     return this.#transaction(async (client) => {
+      if (participantId !== undefined) {
+        // Serialize this authorization decision with role changes and session
+        // closure. Whichever transaction locks the session row first wins:
+        // a write already authorized may commit before demotion, while a
+        // demotion committed first prevents the write from being appended.
+        const authorization = await client.query(
+          `SELECT s.status, p.role
+           FROM collaboration_sessions s
+           JOIN session_participants p ON p.session_id = s.id
+           WHERE s.id = $1 AND p.id = $2
+           FOR SHARE OF s, p`,
+          [sessionId, participantId]
+        );
+        const access = authorization.rows[0];
+        if (access?.status !== "active" || !["owner", "editor"].includes(access.role)) {
+          throw new Error("Participant is not authorized to modify this document.");
+        }
+      }
       const document = await client.query(
         `SELECT snapshot_sequence,
           GREATEST(snapshot_sequence, COALESCE((
@@ -427,6 +448,14 @@ export class PostgresDocumentRepository {
 
 export class InMemoryDocumentRepository {
   #documents = new Map();
+  #authorizeWrite;
+
+  constructor({ authorizeWrite } = {}) {
+    if (authorizeWrite !== undefined && typeof authorizeWrite !== "function") {
+      throw new TypeError("authorizeWrite must be a function.");
+    }
+    this.#authorizeWrite = authorizeWrite;
+  }
 
   #key(sessionId, documentId) {
     validateDocumentKey(sessionId, documentId);
@@ -464,9 +493,17 @@ export class InMemoryDocumentRepository {
     };
   }
 
-  async appendUpdate({ sessionId, documentId, updateId, update, expectedSequence }) {
+  async appendUpdate({ sessionId, documentId, updateId, update, expectedSequence, participantId }) {
     const key = this.#key(sessionId, documentId);
     validateUpdate(updateId, update);
+    if (participantId !== undefined) {
+      if (typeof participantId !== "string" || !SAFE_ID.test(participantId)) {
+        throw new TypeError("participantId must be a safe identifier.");
+      }
+      if (this.#authorizeWrite && !(await this.#authorizeWrite({ sessionId, participantId }))) {
+        throw new Error("Participant is not authorized to modify this document.");
+      }
+    }
     const document = this.#documents.get(key);
     if (!document) throw new Error("Document has not been initialized for this session.");
     if (document.receipts.has(updateId)) {
