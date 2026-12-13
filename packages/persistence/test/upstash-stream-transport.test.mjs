@@ -128,6 +128,42 @@ test("Upstash starts durable polling without waiting for a stalled Pub/Sub SSE h
   await transport.close();
 });
 
+test("Upstash rejects malformed or non-increasing stream IDs before advancing its cursor", async () => {
+  const invalidBatches = [
+    [["not-a-stream-id", [
+      "eventId", event.eventId, "type", event.type, "aggregateId", event.aggregateId,
+      "sequence", "7", "payload", JSON.stringify(event.payload)
+    ]]],
+    [["1733500000000-4", [
+      "eventId", event.eventId, "type", event.type, "aggregateId", event.aggregateId,
+      "sequence", "7", "payload", JSON.stringify(event.payload)
+    ]]]
+  ];
+
+  for (const batch of invalidBatches) {
+    const transport = createUpstashStreamsTransport({
+      url: "https://example.upstash.io",
+      token: "secret",
+      fetchImpl: async (_url, init) => {
+        const command = JSON.parse(init.body);
+        if (command[0] === "XRANGE") return response([]);
+        if (command[0] === "XREAD") return response([["collaboration:events", batch]]);
+        throw new Error("Unexpected Redis command.");
+      }
+    });
+    await assert.rejects(
+      transport.subscribe({
+        consumerId: "gateway-invalid-stream-id",
+        cursor: "1733500000000-5",
+        onEvent() {}
+      }),
+      /invalid stream ID|non-increasing stream ID/
+    );
+    await transport.close();
+  }
+});
+
+
 test("Upstash subscribers independently XREAD after their cursor and advance only after handling", async () => {
   const commands = [];
   const delivered = [];
