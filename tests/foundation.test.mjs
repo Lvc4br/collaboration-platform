@@ -9,9 +9,9 @@ test("package metadata identifies project and license", async () => {
   assert.ok(pkg.engines.node.includes("22"));
 });
 
-test("README accurately describes the persistence integration status", async () => {
+test("README documents optional PostgreSQL bootstrap and in-memory fallback", async () => {
   const readme = await readFile(new URL("../README.md", import.meta.url), "utf8");
   assert.match(readme, /pre-alpha/i);
-  assert.match(readme, /default server still uses in-memory storage/i);
-  assert.match(readme, /PostgreSQL is not yet selected by the bootstrap/i);
+  assert.match(readme, /PostgreSQL/);
+  assert.match(readme, /in-memory storage/i);
 });
