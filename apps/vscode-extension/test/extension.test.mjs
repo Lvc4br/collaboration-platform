@@ -274,3 +274,9 @@ test("extension manifest declares an existing 128 by 128 PNG package icon", asyn
   assert.equal(icon.readUInt32BE(20), 128);
   assert.deepEqual([...icon.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
 });
+
+test("VSIX packaging includes changelog and repository NOTICE", async () => {
+  const packaging = await readFile(new URL("../../../scripts/package-vsix.mjs", import.meta.url), "utf8");
+  assert.match(packaging, /"CHANGELOG\.md"/);
+  assert.match(packaging, /join\(repositoryRoot, "NOTICE"\)/);
+});
