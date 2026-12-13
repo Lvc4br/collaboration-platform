@@ -103,6 +103,47 @@ test("local agent terminates a shared shell when its grant expires", {
 });
 
 
+test("a shell exiting does not leave background descendants running", {
+  timeout: 10_000,
+  skip: process.platform === "win32"
+}, async () => {
+  const root = mkdtempSync(join(tmpdir(), "collaboration-agent-orphan-"));
+  const workspace = join(root, "workspace");
+  const marker = join(root, "orphan-descendant-marker");
+  mkdirSync(workspace);
+  const sessionId = randomUUID();
+  const hostParticipantId = randomUUID();
+  const granteeParticipantId = randomUUID();
+  const grantId = randomUUID();
+  const resourceId = createHash("sha256").update(realpathSync(workspace)).digest("hex");
+  const client = new LocalAgentClient({
+    agentPath: fileURLToPath(new URL("../agent/agent.mjs", import.meta.url))
+  });
+
+  try {
+    await client.start({ sessionId, hostParticipantId });
+    await client.registerGrant({
+      id: grantId, sessionId, hostParticipantId, granteeParticipantId,
+      capability: "terminal.session", resourceId,
+      actions: ["start", "input", "readOutput"],
+      status: "active", expiresAt: new Date(Date.now() + 60_000).toISOString()
+    });
+    const exited = new Promise((resolve) => client.once("terminalExit", resolve));
+    await client.startTerminal({ terminalId: "terminal-background", grantId, cwd: workspace });
+    const command = `(sleep 2; printf orphan > "${marker}") & exit\\n`;
+    await client.sendTerminalInput({
+      terminalId: "terminal-background", grantId, participantId: granteeParticipantId,
+      dataBase64: Buffer.from(command).toString("base64")
+    });
+    await exited;
+    await new Promise((resolve) => setTimeout(resolve, 2_200));
+    assert.equal(existsSync(marker), false, "background descendants must be terminated with their shell");
+  } finally {
+    await client.shutdown().catch(() => client.forceTerminate());
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("agent shutdown waits for shared shell termination", {
   timeout: 10_000,
   skip: process.platform === "win32"
