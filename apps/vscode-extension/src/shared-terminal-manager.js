@@ -437,6 +437,8 @@ class SharedTerminalManager {
       this.session = { ...this.session, role: self.role };
     }
     if (this.session.role !== "editor") {
+      for (const timeout of this.outstandingRequests.values()) clearTimeout(timeout);
+      this.outstandingRequests.clear();
       for (const terminal of this.remoteTerminals.values()) {
         terminal.closed = true;
         terminal.closeEmitter.fire();
