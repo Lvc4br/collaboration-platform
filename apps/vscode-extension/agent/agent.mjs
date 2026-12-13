@@ -285,7 +285,6 @@ function startTerminal(payload, requestId) {
   child.on("exit", (exitCode, signal) => {
     if (terminal.expiryTimer) clearTimeout(terminal.expiryTimer);
     const processGroupCleanup = terminateRemainingProcessGroup(terminal);
-    terminals.delete(terminal.terminalId);
     if (process.connected) {
       sendEvent("terminal.exit", {
         terminalId: terminal.terminalId,
@@ -295,7 +294,13 @@ function startTerminal(payload, requestId) {
         ...(signal ? { signal } : {})
       });
     }
-    processGroupCleanup.finally(() => maybeFinishShutdown());
+    // Keep the terminal in the lifecycle registry until descendants are gone.
+    // Otherwise requestShutdown() could observe an empty map and exit while
+    // this asynchronous process-group cleanup is still running.
+    processGroupCleanup.finally(() => {
+      terminals.delete(terminal.terminalId);
+      maybeFinishShutdown();
+    });
   });
   send(requestId, "agent.ack", {
     acknowledgedType: "terminal.start",
