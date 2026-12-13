@@ -21,7 +21,7 @@ The VS Code transfer receiver verifies the complete payload before the document-
 
 ## Persistence
 
-The repository `storeSnapshot` operation uses a row lock and expected sequence in PostgreSQL. Each accepted full-snapshot transfer advances the document's durable sequence by one, even though it replaces the journal with a snapshot; this makes two concurrent snapshots based on the same prior revision mutually exclusive and gives gateways a monotonic revision for fan-out. It stores the full merged snapshot and removes represented journal rows in the same transaction. A transfer UUID is recorded as an idempotency receipt; retrying the same UUID with different update bytes is rejected. The in-memory implementation mirrors these semantics for tests and development.
+The repository `storeSnapshot` operation uses a row lock and expected sequence in PostgreSQL. Each accepted full-snapshot transfer allocates its durable revision from the same PostgreSQL sequence generator used by incremental journal updates, even though it replaces the journal with a snapshot. This makes competing snapshots based on the same prior revision mutually exclusive and guarantees that later incremental updates cannot receive a sequence lower than the snapshot revision. It stores the full merged snapshot and removes represented journal rows in the same transaction. A transfer UUID is recorded as an idempotency receipt; retrying the same UUID with different update bytes is rejected. The in-memory implementation mirrors these semantics for tests and development.
 
 ## Limits and backpressure
 
