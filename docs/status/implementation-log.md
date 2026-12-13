@@ -101,3 +101,5 @@ This file records the current feature-line state. The current collaborative edit
 - Historical architecture/ADR documents were corrected or explicitly marked historical where their original "not implemented" status no longer matched the current feature branch.
 
 - Client retry behavior: pending document operations now retry automatically with bounded exponential backoff (1–30 seconds), preserving operation IDs. Stale operations pause until fresh sync; read-only operations pause until editor permission returns. Protocol errors correlate normal updates by `operationId` and large transfers by `transferId`, and only the matching socket-owned ACK wait is settled.
+
+- Leave-session safety: the extension now attempts active pending sends and counts current-session journals (including closed documents) before revoking membership. It warns and offers recovery export; if new edits remain after server revocation, it preserves the offline recovery marker and requires an explicit export/cleanup decision. Recovery journals are never silently deleted.
