@@ -2539,6 +2539,90 @@ test("event-stream gap recovery disconnects stale replicas and restores compacte
   }
 });
 
+test("failed committed-event fan-out evicts stale cached replicas before reconnect", { timeout: 20000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const baseDocuments = new InMemoryDocumentRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  let failNextStateRead = false;
+  let subscription;
+  const documentRepository = {
+    ensureDocument: (input) => baseDocuments.ensureDocument(input),
+    getDocumentSnapshot: (input) => baseDocuments.getDocumentSnapshot(input),
+    getDocumentState: async (input) => {
+      if (failNextStateRead) {
+        failNextStateRead = false;
+        throw new Error("simulated transient durable-state read failure");
+      }
+      return baseDocuments.getDocumentState(input);
+    },
+    appendUpdate: (input) => baseDocuments.appendUpdate(input),
+    getUpdates: (input) => baseDocuments.getUpdates(input),
+    compactDocument: (input) => baseDocuments.compactDocument(input),
+    storeSnapshot: (input) => baseDocuments.storeSnapshot(input)
+  };
+  const eventTransport = {
+    async captureCursor() { return "1733500000000-5"; },
+    async subscribe(input) {
+      subscription = input;
+      await input.onReady?.();
+      return async () => {};
+    },
+    async close() {}
+  };
+  const env = await setup({ repository, documentRepository, presenceRepository, eventTransport });
+  const source = createSharedDocument();
+  let replica;
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const ownerQueue = createMessageQueue(owner);
+    await once(owner, "open");
+    assert.equal((await ownerQueue.next("fan-out failure initial session snapshot")).type, "session.snapshot");
+    sendEnvelope(owner, "document.open", { documentId: "fan-out-failure-document" }, host.sessionId);
+    assert.equal((await ownerQueue.next("fan-out failure initial document sync")).type, "document.sync.response");
+
+    source.getText().insert(0, "durable state after failed fan-out");
+    const committed = await baseDocuments.appendUpdate({
+      sessionId: host.sessionId,
+      documentId: "fan-out-failure-document",
+      updateId: "fan-out-failure-update",
+      update: source.encodeState()
+    });
+    assert.equal(committed.sequence, 1);
+
+    const oldSocketClosed = once(owner, "close");
+    failNextStateRead = true;
+    await subscription.onEvent({
+      eventId: "document.updated:fan-out-failure",
+      type: "document.updated",
+      aggregateId: "document:fan-out-failure",
+      sequence: 1,
+      payload: {
+        sessionId: host.sessionId,
+        documentId: "fan-out-failure-document",
+        sequence: committed.sequence
+      }
+    });
+    await oldSocketClosed;
+
+    const reconnected = connect(env.wsUrl, host.accessToken);
+    const reconnectQueue = createMessageQueue(reconnected);
+    await once(reconnected, "open");
+    assert.equal((await reconnectQueue.next("fan-out failure reconnected session snapshot")).type, "session.snapshot");
+    sendEnvelope(reconnected, "document.open", { documentId: "fan-out-failure-document" }, host.sessionId);
+    const restored = await reconnectQueue.next("fan-out failure rebuilt document state");
+    assert.equal(restored.type, "document.sync.response");
+    replica = createSharedDocument();
+    replica.applyUpdate(new Uint8Array(Buffer.from(restored.payload.updateBase64, "base64")));
+    assert.equal(replica.getText().toString(), "durable state after failed fan-out");
+    reconnected.close();
+  } finally {
+    source.destroy();
+    replica?.destroy();
+    await env.close();
+  }
+});
+
 test("durable transfer commit still updates the gateway and peers when the sender disconnects during persistence", { timeout: 20000 }, async () => {
   const documentRepository = new InMemoryDocumentRepository();
   const originalStoreSnapshot = documentRepository.storeSnapshot.bind(documentRepository);
