@@ -229,11 +229,15 @@ test("Postgres presence repository writes lease changes and publishes transactio
   const awarenessNotifications = calls.filter((call) =>
     call.sql.includes("pg_notify('collaboration_awareness_events'")
   );
-  assert.equal(awarenessNotifications.length, 2,
-    "both awareness publication and removal must notify every subscribed gateway");
-  assert.deepEqual(JSON.parse(awarenessNotifications[1].values[0]), {
+  assert.equal(awarenessNotifications.length, 1,
+    "the repository publishes awareness creation; migration 006's DELETE trigger publishes removals");
+  assert.deepEqual(JSON.parse(awarenessNotifications[0].values[0]), {
     sessionId, documentId: "src-main.ts", participantId, gatewayId: gatewayA
   });
+  assert.ok(calls.some((call) =>
+    call.sql.includes("DELETE FROM collaboration_document_awareness_leases") &&
+    call.sql.includes("RETURNING session_id, participant_id")
+  ));
   assert.ok(calls.some((call) => call.sql === "COMMIT"));
   assert.ok(calls.some((call) => call.sql === "RELEASE"));
 });
