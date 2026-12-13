@@ -77,6 +77,45 @@ class DocumentRecoveryStore {
     return decodeOperations(parsed, sessionId, documentId);
   }
 
+  async exportAll() {
+    const directory = this.path.join(this.storagePath, "document-recovery");
+    let entries;
+    try {
+      entries = await this.fs.readdir(directory, { withFileTypes: true });
+    } catch (error) {
+      if (error.code === "ENOENT") return { schemaVersion: 1, exportedAt: new Date().toISOString(), journals: [] };
+      throw error;
+    }
+
+    const journals = [];
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+      const filePath = this.path.join(directory, entry.name);
+      const raw = await this.fs.readFile(filePath, "utf8");
+      let parsed;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        throw new Error(`Cannot export corrupted recovery journal: ${entry.name}. No journal was changed.`);
+      }
+      if (!parsed || typeof parsed.sessionId !== "string" || typeof parsed.documentId !== "string" ||
+          entry.name !== encodeIdentity(parsed.sessionId, parsed.documentId) + ".json") {
+        throw new Error(`Cannot export mismatched recovery journal: ${entry.name}. No journal was changed.`);
+      }
+      const operations = decodeOperations(parsed, parsed.sessionId, parsed.documentId);
+      journals.push({
+        sessionId: parsed.sessionId,
+        documentId: parsed.documentId,
+        updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : null,
+        operations: operations.map((operation) => ({
+          operationId: operation.operationId,
+          updateBase64: Buffer.from(operation.bytes).toString("base64")
+        }))
+      });
+    }
+    return { schemaVersion: 1, exportedAt: new Date().toISOString(), journals };
+  }
+
   async save(sessionId, documentId, operations) {
     const filePath = this.filePath(sessionId, documentId);
     if (!Array.isArray(operations)) throw new TypeError("Pending document operations must be an array.");
