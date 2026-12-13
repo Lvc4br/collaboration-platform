@@ -168,9 +168,13 @@ export function validateEnvelope(value: unknown): {
   errors: string[];
 };
 
-export function createEnvelope<T extends CollaborationMessage>(
-  input: Omit<T, "protocolVersion"> & {
-    messageId?: string;
-    sentAt?: string;
-  }
-): T;
+type EnvelopeInput<T> = T extends ProtocolEnvelope<infer TType, infer TPayload>
+  ? Omit<ProtocolEnvelope<TType, TPayload>, "protocolVersion" | "messageId" | "sentAt"> & {
+      messageId?: string;
+      sentAt?: string;
+    }
+  : never;
+
+export type CreateEnvelopeInput = EnvelopeInput<CollaborationMessage>;
+
+export function createEnvelope(input: CreateEnvelopeInput): CollaborationMessage;
