@@ -559,28 +559,31 @@ export class InMemoryDocumentRepository {
   }
 
   async compactDocument({ sessionId, documentId, snapshot, throughSequence }) {
-    validateSnapshot(snapshot, throughSequence);
-    const document = this.#documents.get(this.#key(sessionId, documentId));
-    if (!document) throw new Error("Document has not been initialized for this session.");
-    if (throughSequence < document.snapshotSequence || throughSequence > document.sequence) {
-      throw new RangeError("Snapshot sequence is outside the document journal range.");
-    }
-    const represented = [...document.journal.values()]
-      .filter((item) => item.sequence <= throughSequence)
-      .reduce((latest, item) => Math.max(latest, item.sequence), document.snapshotSequence);
-    if (throughSequence !== represented) {
-      throw new RangeError("Snapshot sequence must match a committed update boundary.");
-    }
-    document.snapshot = new Uint8Array(snapshot);
-    document.snapshotSequence = throughSequence;
-    let removedUpdates = 0;
-    for (const [updateId, item] of document.journal) {
-      if (item.sequence <= throughSequence) {
-        document.journal.delete(updateId);
-        removedUpdates += 1;
+
+    return this.#operationCoordinator.run(sessionId, async () => {
+      validateSnapshot(snapshot, throughSequence);
+      const document = this.#documents.get(this.#key(sessionId, documentId));
+      if (!document) throw new Error("Document has not been initialized for this session.");
+      if (throughSequence < document.snapshotSequence || throughSequence > document.sequence) {
+        throw new RangeError("Snapshot sequence is outside the document journal range.");
       }
-    }
-    return { compacted: true, removedUpdates, sequence: throughSequence };
+      const represented = [...document.journal.values()]
+        .filter((item) => item.sequence <= throughSequence)
+        .reduce((latest, item) => Math.max(latest, item.sequence), document.snapshotSequence);
+      if (throughSequence !== represented) {
+        throw new RangeError("Snapshot sequence must match a committed update boundary.");
+      }
+      document.snapshot = new Uint8Array(snapshot);
+      document.snapshotSequence = throughSequence;
+      let removedUpdates = 0;
+      for (const [updateId, item] of document.journal) {
+        if (item.sequence <= throughSequence) {
+          document.journal.delete(updateId);
+          removedUpdates += 1;
+        }
+      }
+      return { compacted: true, removedUpdates, sequence: throughSequence };
+    });
   }
 
   async storeSnapshot({ sessionId, documentId, transferId, update, snapshot, expectedSequence, participantId }) {
@@ -617,6 +620,9 @@ export class InMemoryDocumentRepository {
     });
   }
   async deleteDocument({ sessionId, documentId }) {
-    return this.#documents.delete(this.#key(sessionId, documentId));
+
+    return this.#operationCoordinator.run(sessionId, async () => {
+      return this.#documents.delete(this.#key(sessionId, documentId));
+    });
   }
 }
