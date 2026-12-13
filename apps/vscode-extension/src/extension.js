@@ -472,6 +472,14 @@ function activate(context) {
   let credentialRefreshInFlight = null;
   let credentialFailureHandled = false;
 
+  async function countSessionRecoveryOperations(sessionId) {
+    const recoveryStore = new DocumentRecoveryStore({ storagePath: context.globalStorageUri.fsPath });
+    const archive = await recoveryStore.exportAll();
+    return archive.journals
+      .filter((journal) => journal.sessionId === sessionId)
+      .reduce((total, journal) => total + journal.operations.length, 0);
+  }
+
   function publishPresenceActivity() {
     if (presenceActivityTimer) clearTimeout(presenceActivityTimer);
     presenceActivityTimer = setTimeout(() => {
@@ -1181,7 +1189,7 @@ function activate(context) {
           // The server already revoked membership in a previous attempt. Keep
           // unacknowledged edits available for export before local cleanup.
           await documentSync?.flushRecovery();
-          const pendingOperations = await documentSync?.getPendingOperationCount() ?? 0;
+          const pendingOperations = await countSessionRecoveryOperations(session.sessionId);
           if (pendingOperations > 0) {
             const exportLabel = vscode.l10n.t("Export Recovery");
             const finishLabel = vscode.l10n.t("Finish Cleanup");
@@ -1208,7 +1216,9 @@ function activate(context) {
         }
 
         // Try to commit every active pending operation before revoking access.
-        const pendingOperations = await documentSync?.flushPendingAndVerify() ?? 0;
+        const pendingOperations = documentSync
+          ? await documentSync.flushPendingAndVerify()
+          : await countSessionRecoveryOperations(session.sessionId);
         if (pendingOperations > 0) {
           const exportLabel = vscode.l10n.t("Export Recovery");
           const leaveLabel = vscode.l10n.t("Leave Anyway");
@@ -1228,7 +1238,7 @@ function activate(context) {
         // Capture edits made while the leave request was in flight.
         try {
           await documentSync?.flushRecovery();
-          const remainingOperations = await documentSync?.getPendingOperationCount() ?? 0;
+          const remainingOperations = await countSessionRecoveryOperations(session.sessionId);
           if (remainingOperations > 0) {
             throw new Error(vscode.l10n.t("{0} operations were edited while leaving and remain unacknowledged in local recovery.", remainingOperations));
           }
