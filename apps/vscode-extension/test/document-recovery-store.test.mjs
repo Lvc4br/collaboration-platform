@@ -256,3 +256,47 @@ test("directory fsync unsupported by the platform does not break journal persist
     assert.equal((await store.load(sessionId, documentId)).length, 1);
   });
 });
+
+
+test("removes only abandoned recovery temp files older than the safety window", async () => {
+  await withStore(async (store, root) => {
+    const directory = path.join(root, "document-recovery");
+    await fs.mkdir(directory, { recursive: true });
+    const sessionId = randomUUID();
+    const documentId = "src/temp-cleanup.js";
+    const journalBase = path.basename(store.filePath(sessionId, documentId), ".json");
+    const staleName = journalBase + "." + randomUUID() + ".tmp";
+    const freshName = journalBase + "." + randomUUID() + ".tmp";
+    const unrelatedName = "notes.tmp";
+    await fs.writeFile(path.join(directory, staleName), "abandoned");
+    await fs.writeFile(path.join(directory, freshName), "active-ish");
+    await fs.writeFile(path.join(directory, unrelatedName), "keep");
+    const now = Date.now();
+    await fs.utimes(path.join(directory, staleName), new Date(now - 48 * 60 * 60 * 1000), new Date(now - 48 * 60 * 60 * 1000));
+
+    const removed = await store.cleanupStaleTemporaryFiles({ now, olderThanMs: 24 * 60 * 60 * 1000 });
+    assert.equal(removed, 1);
+    await assert.rejects(fs.access(path.join(directory, staleName)), { code: "ENOENT" });
+    assert.equal(await fs.readFile(path.join(directory, freshName), "utf8"), "active-ish");
+    assert.equal(await fs.readFile(path.join(directory, unrelatedName), "utf8"), "keep");
+  });
+});
+
+test("loading a recovery journal cleans stale temp files without changing the committed journal", async () => {
+  await withStore(async (store, root) => {
+    const sessionId = randomUUID();
+    const documentId = "src/committed.js";
+    const operation = { operationId: randomUUID(), bytes: new Uint8Array([3, 2, 1]) };
+    await store.save(sessionId, documentId, [operation]);
+    const directory = path.join(root, "document-recovery");
+    const staleName = path.basename(store.filePath(sessionId, documentId), ".json") + "." + randomUUID() + ".tmp";
+    await fs.writeFile(path.join(directory, staleName), "partial");
+    const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
+    await fs.utimes(path.join(directory, staleName), old, old);
+
+    const restored = await store.load(sessionId, documentId);
+    assert.equal(restored[0].operationId, operation.operationId);
+    assert.deepEqual([...restored[0].bytes], [3, 2, 1]);
+    await assert.rejects(fs.access(path.join(directory, staleName)), { code: "ENOENT" });
+  });
+});
