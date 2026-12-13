@@ -543,7 +543,7 @@ test("realtime sockets reject envelopes that claim another session", { timeout: 
     const socket = connect(env.wsUrl, ownSession.accessToken);
     const queue = createMessageQueue(socket);
     await once(socket, "open");
-    assert.equal((await queue.next("own session snapshot")).type, "session.snapshot");
+    assert.equal((await queue.next("session.snapshot")).type, "session.snapshot");
 
     const closed = once(socket, "close");
     sendEnvelope(socket, "presence.update", { state: "active" }, otherSession.sessionId);
@@ -564,10 +564,10 @@ test("identical document IDs remain isolated across separate sessions", { timeou
     const firstOwner = connect(env.wsUrl, firstSession.accessToken);
     const firstQueue = createMessageQueue(firstOwner);
     await once(firstOwner, "open");
-    assert.equal((await firstQueue.next("first session snapshot")).type, "session.snapshot");
+    assert.equal((await firstQueue.next("session.snapshot")).type, "session.snapshot");
 
     sendEnvelope(firstOwner, "document.open", { documentId: "same-document-id" }, firstSession.sessionId);
-    assert.equal((await firstQueue.next("first session initial sync")).type, "document.sync.response");
+    assert.equal((await firstQueue.next("document.sync.response")).type, "document.sync.response");
 
     source.getText().insert(0, "private to first session");
     sendEnvelope(firstOwner, "document.update", {
@@ -576,15 +576,15 @@ test("identical document IDs remain isolated across separate sessions", { timeou
       clientSequence: 1,
       updateBase64: Buffer.from(source.encodeState()).toString("base64")
     }, firstSession.sessionId);
-    const accepted = await firstQueue.next("first session durable update acknowledgement");
+    const accepted = await firstQueue.next("document.update.ack");
     assert.equal(accepted.type, "document.update.ack");
 
     const secondOwner = connect(env.wsUrl, secondSession.accessToken);
     const secondQueue = createMessageQueue(secondOwner);
     await once(secondOwner, "open");
-    assert.equal((await secondQueue.next("second session snapshot")).type, "session.snapshot");
+    assert.equal((await secondQueue.next("session.snapshot")).type, "session.snapshot");
     sendEnvelope(secondOwner, "document.open", { documentId: "same-document-id" }, secondSession.sessionId);
-    const isolatedSync = await secondQueue.next("second session isolated initial sync");
+    const isolatedSync = await secondQueue.next("document.sync.response");
     assert.equal(isolatedSync.type, "document.sync.response");
     replica.applyUpdate(new Uint8Array(Buffer.from(isolatedSync.payload.updateBase64, "base64")));
     assert.equal(replica.getText().toString(), "");
@@ -721,15 +721,15 @@ test("duplicate update retry reconciles missing cross-gateway commits before fan
     owner = connect(env.wsUrl, host.accessToken);
     const ownerQueue = createMessageQueue(owner);
     await once(owner, "open");
-    await ownerQueue.next("duplicate reconciliation owner snapshot");
+    await ownerQueue.next("session.snapshot");
     observer = connect(env.wsUrl, host.accessToken);
     const observerQueue = createMessageQueue(observer);
     await once(observer, "open");
-    await observerQueue.next("duplicate reconciliation observer snapshot");
+    await observerQueue.next("session.snapshot");
 
     for (const [socket, queue] of [[owner, ownerQueue], [observer, observerQueue]]) {
       sendEnvelope(socket, "document.open", { documentId: "duplicate-reconcile" }, host.sessionId);
-      assert.equal((await queue.next("duplicate reconciliation document sync")).type, "document.sync.response");
+      assert.equal((await queue.next("document.sync.response")).type, "document.sync.response");
     }
 
     remoteSource.getText().insert(0, "committed on another gateway ");
@@ -756,11 +756,11 @@ test("duplicate update retry reconciles missing cross-gateway commits before fan
       updateBase64: retryUpdate.toString("base64"), clientSequence: 1
     }, host.sessionId);
 
-    const ack = await ownerQueue.next("duplicate reconciliation operation ACK");
+    const ack = await ownerQueue.next("document.update.ack");
     assert.equal(ack.type, "document.update.ack");
     assert.equal(ack.payload.serverSequence, 2);
 
-    const fanout = await observerQueue.next("duplicate reconciliation durable fan-out");
+    const fanout = await observerQueue.next("document.update");
     assert.equal(fanout.type, "document.update");
     observerReplica.applyUpdate(new Uint8Array(Buffer.from(fanout.payload.updateBase64, "base64")));
     assert.match(observerReplica.getText().toString(), /committed on another gateway/);
@@ -2613,10 +2613,10 @@ test("event-stream gap recovery disconnects stale replicas and restores compacte
     const owner = connect(env.wsUrl, host.accessToken);
     const ownerQueue = createMessageQueue(owner);
     await once(owner, "open");
-    assert.equal((await ownerQueue.next("gap recovery initial session snapshot")).type, "session.snapshot");
+    assert.equal((await ownerQueue.next("session.snapshot")).type, "session.snapshot");
 
     sendEnvelope(owner, "document.open", { documentId: "event-gap-document" }, host.sessionId);
-    assert.equal((await ownerQueue.next("gap recovery initial document sync")).type, "document.sync.response");
+    assert.equal((await ownerQueue.next("document.sync.response")).type, "document.sync.response");
 
     source.getText().insert(0, "state preserved in snapshot");
     const first = await documentRepository.appendUpdate({
@@ -2658,9 +2658,9 @@ test("event-stream gap recovery disconnects stale replicas and restores compacte
     const reconnected = connect(env.wsUrl, host.accessToken);
     const reconnectQueue = createMessageQueue(reconnected);
     await once(reconnected, "open");
-    assert.equal((await reconnectQueue.next("gap recovery reconnected session snapshot")).type, "session.snapshot");
+    assert.equal((await reconnectQueue.next("session.snapshot")).type, "session.snapshot");
     sendEnvelope(reconnected, "document.open", { documentId: "event-gap-document" }, host.sessionId);
-    const restored = await reconnectQueue.next("gap recovery restored document state");
+    const restored = await reconnectQueue.next("document.sync.response");
     assert.equal(restored.type, "document.sync.response");
     replica = createSharedDocument();
     replica.applyUpdate(new Uint8Array(Buffer.from(restored.payload.updateBase64, "base64")));
@@ -2712,9 +2712,9 @@ test("failed committed-event fan-out evicts stale cached replicas before reconne
     const owner = connect(env.wsUrl, host.accessToken);
     const ownerQueue = createMessageQueue(owner);
     await once(owner, "open");
-    assert.equal((await ownerQueue.next("fan-out failure initial session snapshot")).type, "session.snapshot");
+    assert.equal((await ownerQueue.next("session.snapshot")).type, "session.snapshot");
     sendEnvelope(owner, "document.open", { documentId: "fan-out-failure-document" }, host.sessionId);
-    assert.equal((await ownerQueue.next("fan-out failure initial document sync")).type, "document.sync.response");
+    assert.equal((await ownerQueue.next("document.sync.response")).type, "document.sync.response");
 
     source.getText().insert(0, "durable state after failed fan-out");
     const committed = await baseDocuments.appendUpdate({
@@ -2743,9 +2743,9 @@ test("failed committed-event fan-out evicts stale cached replicas before reconne
     const reconnected = connect(env.wsUrl, host.accessToken);
     const reconnectQueue = createMessageQueue(reconnected);
     await once(reconnected, "open");
-    assert.equal((await reconnectQueue.next("fan-out failure reconnected session snapshot")).type, "session.snapshot");
+    assert.equal((await reconnectQueue.next("session.snapshot")).type, "session.snapshot");
     sendEnvelope(reconnected, "document.open", { documentId: "fan-out-failure-document" }, host.sessionId);
-    const restored = await reconnectQueue.next("fan-out failure rebuilt document state");
+    const restored = await reconnectQueue.next("document.sync.response");
     assert.equal(restored.type, "document.sync.response");
     replica = createSharedDocument();
     replica.applyUpdate(new Uint8Array(Buffer.from(restored.payload.updateBase64, "base64")));
@@ -2810,9 +2810,9 @@ test("gateway lease cleanup completes before a reconnect can register new presen
     const owner = connect(env.wsUrl, host.accessToken);
     const ownerQueue = createMessageQueue(owner);
     await once(owner, "open");
-    await ownerQueue.next("lease cleanup initial session snapshot");
+    await ownerQueue.next("session.snapshot");
     sendEnvelope(owner, "document.open", { documentId: "lease-cleanup-document" }, host.sessionId);
-    await ownerQueue.next("lease cleanup initial document sync");
+    await ownerQueue.next("document.sync.response");
     assert.equal(joinCalls, 1);
 
     const oldSocketClosed = once(owner, "close");
@@ -2838,7 +2838,7 @@ test("gateway lease cleanup completes before a reconnect can register new presen
     assert.equal(joinCalls, 1, "new presence must wait for old gateway lease cleanup");
 
     releaseCleanup();
-    const snapshot = await reconnectQueue.next("lease cleanup reconnect session snapshot");
+    const snapshot = await reconnectQueue.next("session.snapshot");
     assert.equal(snapshot.type, "session.snapshot");
     assert.equal(joinCalls, 2, "reconnect registers presence after cleanup completes");
     reconnected.close();
@@ -2883,7 +2883,7 @@ test("gateway shutdown waits for in-flight presence registration before removing
     owner = connect(env.wsUrl, host.accessToken);
     const ownerQueue = createMessageQueue(owner);
     await once(owner, "open");
-    await ownerQueue.next("shutdown lease owner snapshot");
+    await ownerQueue.next("session.snapshot");
 
     joining = connect(env.wsUrl, host.accessToken);
     await once(joining, "open");
@@ -2977,9 +2977,9 @@ test("gateway lease cleanup waits for an in-flight presence registration", { tim
     owner = connect(env.wsUrl, host.accessToken);
     const ownerQueue = createMessageQueue(owner);
     await once(owner, "open");
-    await ownerQueue.next("in-flight registration owner snapshot");
+    await ownerQueue.next("session.snapshot");
     sendEnvelope(owner, "document.open", { documentId: "registration-cleanup-race" }, host.sessionId);
-    await ownerQueue.next("in-flight registration document sync");
+    await ownerQueue.next("document.sync.response");
 
     joining = connect(env.wsUrl, host.accessToken);
     await once(joining, "open");
@@ -3044,12 +3044,12 @@ test("durable transfer commit still updates the gateway and peers when the sende
     owner = connect(env.wsUrl, host.accessToken);
     const ownerQueue = createMessageQueue(owner);
     await once(owner, "open");
-    await ownerQueue.next("disconnect-during-commit owner snapshot");
+    await ownerQueue.next("session.snapshot");
 
     observer = connect(env.wsUrl, host.accessToken);
     const observerQueue = createMessageQueue(observer);
     await once(observer, "open");
-    await observerQueue.next("disconnect-during-commit observer snapshot");
+    await observerQueue.next("session.snapshot");
 
     for (const [socket, queue] of [[owner, ownerQueue], [observer, observerQueue]]) {
       sendEnvelope(socket, "document.open", { documentId: "disconnect-during-commit" }, host.sessionId);
@@ -3199,9 +3199,9 @@ test("socket close removes document awareness before releasing its presence leas
     socket = connect(env.wsUrl, host.accessToken);
     const queue = createMessageQueue(socket);
     await once(socket, "open");
-    await queue.next("socket-close cleanup session snapshot");
+    await queue.next("session.snapshot");
     sendEnvelope(socket, "document.open", { documentId: "socket-close-awareness" }, host.sessionId);
-    await queue.next("socket-close cleanup document sync");
+    await queue.next("document.sync.response");
 
     const closed = once(socket, "close");
     socket.close();
