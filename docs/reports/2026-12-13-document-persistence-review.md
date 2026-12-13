@@ -55,3 +55,12 @@ A failure while loading authoritative document state during committed-event fan-
 The failure path now invokes the gateway-wide fail-closed cleanup: connected clients are terminated, cached document replicas are destroyed and removed, and the next document open must load the persisted snapshot and journal again. A regression test injects a transient durable-state read failure after an external update has committed, then reconnects and verifies that the committed content is restored from storage rather than the stale cache.
 
 The source change and test are committed; execution remains pending while CI/database runs are paused.
+
+
+## Follow-up: serialize gateway lease cleanup with reconnect registration
+
+A recovery race was identified in the fail-closed cleanup path. It removed all presence leases for a gateway asynchronously, while new WebSocket connections could register fresh leases immediately. If the cleanup completed after a reconnect registered, it could erase the new connection's lease and make a live participant appear offline.
+
+Gateway cleanup is now serialized through a promise chain. New connections wait for the pending gateway cleanup before registering presence. A regression test holds the cleanup operation open, attempts a reconnect, verifies that no new lease is registered early, then releases cleanup and confirms registration proceeds afterward.
+
+The implementation and regression test are committed but have not been executed.
