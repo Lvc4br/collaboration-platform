@@ -176,6 +176,31 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     );
     assert.ok(deadLetter.rows[0].dead_lettered_at);
     assert.equal(deadLetter.rows[0].last_error, "permanent failure");
+    await pool.query(`
+      CREATE FUNCTION reject_outbox_audit_insert() RETURNS trigger
+      LANGUAGE plpgsql AS $
+      BEGIN
+        RAISE EXCEPTION 'audit insert intentionally rejected';
+      END;
+      $;
+      CREATE TRIGGER reject_outbox_audit_insert
+      BEFORE INSERT ON collaboration_event_outbox_audit
+      FOR EACH ROW EXECUTE FUNCTION reject_outbox_audit_insert();
+    `);
+    await assert.rejects(outbox.replayDeadLetter({
+      eventId: deadLetterBatch[0].eventId,
+      operatorLabel: "integration-test",
+      reason: "Verify replay rolls back if its audit record cannot be written."
+    }), /audit insert intentionally rejected/);
+    const stillDeadLettered = await pool.query(
+      "SELECT dead_lettered_at FROM collaboration_event_outbox WHERE event_id = $1",
+      [deadLetterBatch[0].eventId]
+    );
+    assert.ok(stillDeadLettered.rows[0].dead_lettered_at,
+      "failed audit insertion must leave the event dead-lettered");
+    await pool.query("DROP TRIGGER reject_outbox_audit_insert ON collaboration_event_outbox_audit");
+    await pool.query("DROP FUNCTION reject_outbox_audit_insert()");
+
     const replayAudit = await outbox.replayDeadLetter({
       eventId: deadLetterBatch[0].eventId,
       operatorLabel: "integration-test",
