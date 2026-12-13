@@ -1079,6 +1079,65 @@ function activate(context) {
         void vscode.window.showErrorMessage(vscode.l10n.t("Could not export local recovery journals: {0}", error.message));
       }
     }),
+    vscode.commands.registerCommand("collaborationPlatform.importRecovery", async () => {
+      try {
+        const session = context.globalState.get(SESSION_KEY);
+        if (!session?.sessionId) {
+          void vscode.window.showWarningMessage(vscode.l10n.t("Join the original collaboration session before importing its recovery journal."));
+          return;
+        }
+        const files = await vscode.window.showOpenDialog({
+          canSelectMany: false,
+          openLabel: vscode.l10n.t("Select Recovery Archive"),
+          filters: { JSON: ["json"] }
+        });
+        if (!files?.length) return;
+        let archive;
+        try {
+          archive = JSON.parse(Buffer.from(await vscode.workspace.fs.readFile(files[0])).toString("utf8"));
+        } catch {
+          throw new Error(vscode.l10n.t("The selected recovery archive is not valid JSON."));
+        }
+        if (!archive || archive.schemaVersion !== 1 || !Array.isArray(archive.journals)) {
+          throw new Error(vscode.l10n.t("The selected recovery archive has an unsupported format."));
+        }
+        const candidates = archive.journals.filter((journal) =>
+          journal?.sessionId === session.sessionId && typeof journal.documentId === "string"
+        );
+        if (candidates.length === 0) {
+          throw new Error(vscode.l10n.t("The archive does not contain recovery data for the current session."));
+        }
+        const selected = await vscode.window.showQuickPick(
+          candidates.map((journal) => ({
+            label: journal.documentId,
+            description: vscode.l10n.t("{0} pending operations", Array.isArray(journal.operations) ? journal.operations.length : 0),
+            detail: journal.updatedAt ?? ""
+          })),
+          { placeHolder: vscode.l10n.t("Choose the document journal to import") }
+        );
+        if (!selected) return;
+        if (documentSync?.entries?.has(selected.label)) {
+          throw new Error(vscode.l10n.t("Close the selected shared document before importing its recovery journal."));
+        }
+        const confirm = await vscode.window.showWarningMessage(
+          vscode.l10n.t("Import pending edits for document {0} into the current session? Existing local recovery data will never be overwritten.", selected.label),
+          { modal: true },
+          vscode.l10n.t("Import Recovery")
+        );
+        if (confirm !== vscode.l10n.t("Import Recovery")) return;
+        const recoveryStore = new DocumentRecoveryStore({ storagePath: context.globalStorageUri.fsPath });
+        const result = await recoveryStore.importJournal(archive, session.sessionId, selected.label);
+        const reload = await vscode.window.showInformationMessage(
+          vscode.l10n.t("Imported {0} pending operations. Reload the VS Code window to apply the recovered edits.", result.importedOperations),
+          vscode.l10n.t("Reload Window")
+        );
+        if (reload === vscode.l10n.t("Reload Window")) {
+          await vscode.commands.executeCommand("workbench.action.reloadWindow");
+        }
+      } catch (error) {
+        void vscode.window.showErrorMessage(vscode.l10n.t("Could not import local recovery journal: {0}", error.message));
+      }
+    }),
     vscode.commands.registerCommand("collaborationPlatform.leaveSession", async () => {
       const session = context.globalState.get(SESSION_KEY);
       const pendingLeave = context.globalState.get(LEAVE_RECOVERY_KEY);
