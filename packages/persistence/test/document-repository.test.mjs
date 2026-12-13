@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { InMemoryDocumentRepository, PostgresDocumentRepository } from "../src/document-repository.js";
+import { SessionOperationCoordinator } from "../src/session-operation-coordinator.js";
 
 test("in-memory document journal isolates sessions and deduplicates updates", async () => {
   const repository = new InMemoryDocumentRepository();
@@ -598,4 +599,46 @@ test("Postgres journal can disable outbox inserts for LISTEN/NOTIFY-only deploym
   assert.ok(calls.some((call) => call.sql.includes("INSERT INTO collaboration_document_updates")));
   assert.ok(calls.some((call) => call.sql.includes("pg_notify('collaboration_document_events'")));
   assert.equal(calls.some((call) => call.sql.includes("INSERT INTO collaboration_event_outbox")), false);
+});
+
+
+test("shared session coordinator orders in-memory writes before role revocation", async () => {
+  const coordinator = new SessionOperationCoordinator();
+  let role = "editor";
+  let releaseAuthorization;
+  let authorizationStarted;
+  const started = new Promise((resolve) => { authorizationStarted = resolve; });
+  const blocked = new Promise((resolve) => { releaseAuthorization = resolve; });
+  const repository = new InMemoryDocumentRepository({
+    operationCoordinator: coordinator,
+    authorizeWrite: async () => {
+      authorizationStarted();
+      await blocked;
+      return role === "editor";
+    }
+  });
+  await repository.ensureDocument({ sessionId: "session-race", documentId: "doc" });
+
+  const write = repository.appendUpdate({
+    sessionId: "session-race", documentId: "doc", updateId: "before-revoke",
+    update: new Uint8Array([1]), participantId: "participant-a"
+  });
+  await started;
+
+  let revocationFinished = false;
+  const revocation = coordinator.run("session-race", async () => {
+    role = "viewer";
+    revocationFinished = true;
+  });
+  await Promise.resolve();
+  assert.equal(revocationFinished, false, "revocation must wait for the in-flight authorized write");
+
+  releaseAuthorization();
+  assert.deepEqual(await write, { stored: true, duplicate: false, sequence: 1 });
+  await revocation;
+  assert.equal(role, "viewer");
+  await assert.rejects(repository.appendUpdate({
+    sessionId: "session-race", documentId: "doc", updateId: "after-revoke",
+    update: new Uint8Array([2]), participantId: "participant-a"
+  }), /not authorized/);
 });
