@@ -2455,6 +2455,90 @@ test("document open reconciles a commit racing with cross-gateway replica regist
 
 
 
+test("event-stream gap recovery disconnects stale replicas and restores compacted state plus later updates", { timeout: 20000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const documentRepository = new InMemoryDocumentRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  let subscription;
+  let transportClosed = false;
+  const eventTransport = {
+    async captureCursor() { return "1733500000000-5"; },
+    async subscribe(input) {
+      subscription = input;
+      await input.onReady?.();
+      return async () => {};
+    },
+    async close() { transportClosed = true; }
+  };
+  const env = await setup({ repository, documentRepository, presenceRepository, eventTransport });
+  const source = createSharedDocument();
+  let replica;
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const ownerQueue = createMessageQueue(owner);
+    await once(owner, "open");
+    assert.equal((await ownerQueue.next("gap recovery initial session snapshot")).type, "session.snapshot");
+
+    sendEnvelope(owner, "document.open", { documentId: "event-gap-document" }, host.sessionId);
+    assert.equal((await ownerQueue.next("gap recovery initial document sync")).type, "document.sync.response");
+
+    source.getText().insert(0, "state preserved in snapshot");
+    const first = await documentRepository.appendUpdate({
+      sessionId: host.sessionId,
+      documentId: "event-gap-document",
+      updateId: "gap-recovery-snapshot",
+      update: source.encodeState()
+    });
+    assert.equal(first.sequence, 1);
+    assert.deepEqual(await documentRepository.compactDocument({
+      sessionId: host.sessionId,
+      documentId: "event-gap-document",
+      snapshot: source.encodeState(),
+      throughSequence: first.sequence
+    }), { compacted: true, removedUpdates: 1, sequence: 1 });
+
+    source.getText().insert(source.getText().length, " + journal tail");
+    const tail = await documentRepository.appendUpdate({
+      sessionId: host.sessionId,
+      documentId: "event-gap-document",
+      updateId: "gap-recovery-tail",
+      update: source.encodeState()
+    });
+    assert.equal(tail.sequence, 2);
+    assert.deepEqual(await documentRepository.getUpdates({
+      sessionId: host.sessionId, documentId: "event-gap-document"
+    }).then((updates) => updates.map((item) => item.sequence)), [2]);
+
+    const oldSocketClosed = once(owner, "close");
+    const recoveredCursor = await subscription.onGap({
+      cursor: "1733500000000-5",
+      oldestId: "1733500000000-9",
+      captureCursor: async () => "1733500000000-10"
+    });
+    assert.equal(recoveredCursor, "1733500000000-10");
+    await subscription.onReady?.();
+    await oldSocketClosed;
+
+    const reconnected = connect(env.wsUrl, host.accessToken);
+    const reconnectQueue = createMessageQueue(reconnected);
+    await once(reconnected, "open");
+    assert.equal((await reconnectQueue.next("gap recovery reconnected session snapshot")).type, "session.snapshot");
+    sendEnvelope(reconnected, "document.open", { documentId: "event-gap-document" }, host.sessionId);
+    const restored = await reconnectQueue.next("gap recovery restored document state");
+    assert.equal(restored.type, "document.sync.response");
+    replica = createSharedDocument();
+    replica.applyUpdate(new Uint8Array(Buffer.from(restored.payload.updateBase64, "base64")));
+    assert.equal(replica.getText().toString(), "state preserved in snapshot + journal tail");
+
+    reconnected.close();
+  } finally {
+    source.destroy();
+    replica?.destroy();
+    await env.close();
+  }
+});
+
 test("durable transfer commit still updates the gateway and peers when the sender disconnects during persistence", { timeout: 20000 }, async () => {
   const documentRepository = new InMemoryDocumentRepository();
   const originalStoreSnapshot = documentRepository.storeSnapshot.bind(documentRepository);
