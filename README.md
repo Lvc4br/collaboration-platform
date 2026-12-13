@@ -78,13 +78,13 @@ npm run start --workspace @collaboration-platform/server
 
 The development server binds to `127.0.0.1:4317`; the default server still uses in-memory storage. For a PostgreSQL-backed deployment, set `COLLABORATION_STORAGE=postgres` and provide `DATABASE_URL` (or `DATABASE_URL_FILE`). Read [the server guide](apps/server/README.md) for the full configuration and [the VS Code guide](apps/vscode-extension/README.md) to launch two Extension Development Hosts and try a collaboration session.
 
-To build the VS Code package:
+To run every local verification gate and then build the VS Code package in one command:
 
 ```bash
-npm run package:vsix --workspace collaboration-platform-vscode
+npm run prepare:vsix
 ```
 
-The resulting VSIX is a local build artifact. CI artifacts are temporary validation outputs, not Marketplace releases.
+This runs foundation validation, server/persistence tests, extension tests, extension syntax lint, and only then creates the VSIX. To package without rerunning the verification gates, use `npm run package:vsix --workspace collaboration-platform-vscode`. The resulting VSIX is a local build artifact. CI artifacts are temporary validation outputs, not Marketplace releases.
 
 For a small team pilot using PostgreSQL and HTTPS, follow the [TCC pilot deployment and two-computer acceptance guide](docs/deployment/tcc-pilot.md). A Vercel Functions deployment is under evaluation; see the [Vercel Functions pilot architecture gate](docs/deployment/vercel-functions-pilot.md). It is not yet deployable and does not replace the validated self-host baseline.
 
