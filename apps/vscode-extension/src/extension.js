@@ -117,6 +117,7 @@ class RealtimeConnection {
     this.socket = socket;
 
     socket.on("open", () => {
+      if (this.socket !== socket) return;
       this.retry = 0;
       this.onState("connected");
     });
