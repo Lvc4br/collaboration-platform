@@ -364,12 +364,29 @@ export class PostgresDocumentRepository {
     });
   }
 
-  async storeSnapshot({ sessionId, documentId, transferId, update, snapshot, expectedSequence }) {
+  async storeSnapshot({ sessionId, documentId, transferId, update, snapshot, expectedSequence, participantId }) {
     validateDocumentKey(sessionId, documentId);
     validateUpdate(transferId, new Uint8Array([1]));
     validateTransferUpdate(update);
     validateSnapshot(snapshot, expectedSequence);
+    if (participantId !== undefined && (typeof participantId !== "string" || !SAFE_ID.test(participantId))) {
+      throw new TypeError("participantId must be a safe identifier.");
+    }
     return this.#transaction(async (client) => {
+      if (participantId !== undefined) {
+        const authorization = await client.query(
+          `SELECT s.status, p.role
+           FROM collaboration_sessions s
+           JOIN session_participants p ON p.session_id = s.id
+           WHERE s.id = $1 AND p.id = $2
+           FOR SHARE OF s, p`,
+          [sessionId, participantId]
+        );
+        const access = authorization.rows[0];
+        if (access?.status !== "active" || !["owner", "editor"].includes(access.role)) {
+          throw new Error("Participant is not authorized to modify this document.");
+        }
+      }
       const locked = await client.query(
         `SELECT GREATEST(snapshot_sequence, COALESCE((SELECT MAX(sequence)
           FROM collaboration_document_updates WHERE session_id = $1 AND document_id = $2), 0)) AS latest_sequence
@@ -557,11 +574,19 @@ export class InMemoryDocumentRepository {
     return { compacted: true, removedUpdates, sequence: throughSequence };
   }
 
-  async storeSnapshot({ sessionId, documentId, transferId, update, snapshot, expectedSequence }) {
+  async storeSnapshot({ sessionId, documentId, transferId, update, snapshot, expectedSequence, participantId }) {
     const key = this.#key(sessionId, documentId);
     validateUpdate(transferId, new Uint8Array([1]));
     validateTransferUpdate(update);
     validateSnapshot(snapshot, expectedSequence);
+    if (participantId !== undefined) {
+      if (typeof participantId !== "string" || !SAFE_ID.test(participantId)) {
+        throw new TypeError("participantId must be a safe identifier.");
+      }
+      if (this.#authorizeWrite && !(await this.#authorizeWrite({ sessionId, participantId }))) {
+        throw new Error("Participant is not authorized to modify this document.");
+      }
+    }
     const document = this.#documents.get(key);
     if (!document) throw new Error("Document has not been initialized for this session.");
     if (document.receipts.has(transferId)) {
