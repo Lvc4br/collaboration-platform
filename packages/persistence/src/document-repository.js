@@ -367,9 +367,16 @@ export class PostgresDocumentRepository {
       }
       const latest = Number(locked.rows[0].latest_sequence);
       if (latest !== expectedSequence) throw new Error("Document replica is stale; reopen and synchronize before writing.");
-      const committedSequence = expectedSequence + 1;
-      if (!Number.isSafeInteger(committedSequence)) {
-        throw new RangeError("Document sequence limit reached.");
+      // Share the journal's BIGSERIAL allocator with snapshot revisions.
+      // Advancing snapshot_sequence arithmetically would leave the sequence
+      // generator behind, allowing a later incremental update to receive a
+      // lower sequence than the snapshot it follows.
+      const allocated = await client.query(
+        "SELECT nextval(pg_get_serial_sequence('collaboration_document_updates', 'sequence')) AS sequence"
+      );
+      const committedSequence = Number(allocated.rows[0]?.sequence);
+      if (!Number.isSafeInteger(committedSequence) || committedSequence <= expectedSequence) {
+        throw new RangeError("Document sequence allocator returned an invalid revision.");
       }
       await client.query(
         `UPDATE collaboration_documents SET snapshot_data = $3, snapshot_sequence = $4
