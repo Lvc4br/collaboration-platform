@@ -191,7 +191,7 @@ class DocumentRecoveryStore {
       handle = null;
       if (exclusive) {
         await this.fs.link(temporaryPath, filePath);
-        await this.fs.rm(temporaryPath, { force: true });
+        await this.fs.rm(temporaryPath, { force: true }).catch(() => {});
       } else {
         await this.fs.rename(temporaryPath, filePath);
       }
