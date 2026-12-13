@@ -8,6 +8,7 @@ This project is pre-alpha. Versions and features may change before the first sta
 
 - Bind pending document acknowledgements to their originating WebSocket and ignore stale connection events after reconnect.
 - Make large document transfer replay idempotent after uncertain sends and transient persistence failures.
+- Correlate transfer protocol errors with pending operations so failed transfers settle immediately instead of waiting for the ACK timeout.
 - Pin the VSIX packaging CLI; complete dependency lockfile and clean-package verification.
 - Continue hardening session authorization, durable document synchronization, reconnect recovery, and multi-gateway behavior.
 - Improve VSIX packaging validation and localization coverage.
