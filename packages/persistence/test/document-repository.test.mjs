@@ -708,3 +708,105 @@ test("snapshot writes serialize with owner session closure", async () => {
     expectedSequence: 1, participantId: "participant-a"
   }), /not authorized/);
 });
+
+
+test("in-memory compaction waits for a queued authorized document append", async () => {
+  let releaseAuthorization;
+  let authorizationStarted;
+  const started = new Promise((resolve) => { authorizationStarted = resolve; });
+  const blocked = new Promise((resolve) => { releaseAuthorization = resolve; });
+  const { documents } = await createAuthorizedMemoryRepositories({
+    beforeAuthorization: async () => {
+      authorizationStarted();
+      await blocked;
+    }
+  });
+
+  const append = documents.appendUpdate({
+    sessionId: "session-race", documentId: "doc", updateId: "before-compaction",
+    update: new Uint8Array([1]), participantId: "participant-a"
+  });
+  await started;
+
+  let compactionFinished = false;
+  const compaction = documents.compactDocument({
+    sessionId: "session-race", documentId: "doc",
+    snapshot: new Uint8Array([9]), throughSequence: 1
+  }).then((result) => { compactionFinished = true; return result; });
+  await Promise.resolve();
+  assert.equal(compactionFinished, false, "compaction must wait for the pending append");
+
+  releaseAuthorization();
+  assert.deepEqual(await append, { stored: true, duplicate: false, sequence: 1 });
+  assert.deepEqual(await compaction, { compacted: true, removedUpdates: 1, sequence: 1 });
+  assert.equal(compactionFinished, true);
+  const state = await documents.getDocumentState({ sessionId: "session-race", documentId: "doc" });
+  assert.deepEqual(state.updates, []);
+  assert.deepEqual([...state.snapshot], [9]);
+});
+
+test("in-memory document deletion waits for a queued authorized append", async () => {
+  let releaseAuthorization;
+  let authorizationStarted;
+  const started = new Promise((resolve) => { authorizationStarted = resolve; });
+  const blocked = new Promise((resolve) => { releaseAuthorization = resolve; });
+  const { documents } = await createAuthorizedMemoryRepositories({
+    beforeAuthorization: async () => {
+      authorizationStarted();
+      await blocked;
+    }
+  });
+
+  const append = documents.appendUpdate({
+    sessionId: "session-race", documentId: "doc", updateId: "before-delete",
+    update: new Uint8Array([1]), participantId: "participant-a"
+  });
+  await started;
+
+  let deletionFinished = false;
+  const deletion = documents.deleteDocument({
+    sessionId: "session-race", documentId: "doc"
+  }).then((result) => { deletionFinished = true; return result; });
+  await Promise.resolve();
+  assert.equal(deletionFinished, false, "deletion must wait for the pending append");
+
+  releaseAuthorization();
+  assert.deepEqual(await append, { stored: true, duplicate: false, sequence: 1 });
+  assert.equal(await deletion, true);
+  assert.equal(deletionFinished, true);
+  assert.equal(await documents.getDocumentState({ sessionId: "session-race", documentId: "doc" }), null);
+});
+
+test("participant joins wait for in-flight authorized document writes", async () => {
+  let releaseAuthorization;
+  let authorizationStarted;
+  const started = new Promise((resolve) => { authorizationStarted = resolve; });
+  const blocked = new Promise((resolve) => { releaseAuthorization = resolve; });
+  const { sessions, documents } = await createAuthorizedMemoryRepositories({
+    beforeAuthorization: async () => {
+      authorizationStarted();
+      await blocked;
+    }
+  });
+
+  const append = documents.appendUpdate({
+    sessionId: "session-race", documentId: "doc", updateId: "before-join",
+    update: new Uint8Array([1]), participantId: "participant-a"
+  });
+  await started;
+
+  let joinFinished = false;
+  const joining = sessions.joinSession({
+    sessionId: "session-race", inviteTokenHash: "invite-token",
+    participant: { id: "participant-b", displayName: "Second participant", joinedAt: new Date().toISOString() },
+    accessTokenHash: "participant-b-access", refreshTokenHash: "participant-b-refresh"
+  }).then((result) => { joinFinished = true; return result; });
+  await Promise.resolve();
+  assert.equal(joinFinished, false, "join must wait for the pending document write");
+
+  releaseAuthorization();
+  await append;
+  const joined = await joining;
+  assert.equal(joinFinished, true);
+  assert.ok(joined.session.participants.some((participant) => participant.id === "participant-b"));
+});
