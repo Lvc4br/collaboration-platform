@@ -2623,6 +2623,96 @@ test("failed committed-event fan-out evicts stale cached replicas before reconne
   }
 });
 
+test("gateway lease cleanup completes before a reconnect can register new presence", { timeout: 20000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const baseDocuments = new InMemoryDocumentRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  let failNextStateRead = false;
+  let joinCalls = 0;
+  let signalCleanupStarted;
+  const cleanupStarted = new Promise((resolve) => { signalCleanupStarted = resolve; });
+  let releaseCleanup;
+  const cleanupGate = new Promise((resolve) => { releaseCleanup = resolve; });
+  const originalJoin = presenceRepository.joinPresence.bind(presenceRepository);
+  const originalRemoveGateway = presenceRepository.removeGateway.bind(presenceRepository);
+  presenceRepository.joinPresence = async (input) => {
+    joinCalls += 1;
+    return originalJoin(input);
+  };
+  presenceRepository.removeGateway = async (input) => {
+    signalCleanupStarted();
+    await cleanupGate;
+    return originalRemoveGateway(input);
+  };
+  const documentRepository = {
+    ensureDocument: (input) => baseDocuments.ensureDocument(input),
+    getDocumentSnapshot: (input) => baseDocuments.getDocumentSnapshot(input),
+    getDocumentState: async (input) => {
+      if (failNextStateRead) {
+        failNextStateRead = false;
+        throw new Error("simulated durable read failure before reconnect");
+      }
+      return baseDocuments.getDocumentState(input);
+    },
+    appendUpdate: (input) => baseDocuments.appendUpdate(input),
+    getUpdates: (input) => baseDocuments.getUpdates(input),
+    compactDocument: (input) => baseDocuments.compactDocument(input),
+    storeSnapshot: (input) => baseDocuments.storeSnapshot(input)
+  };
+  let subscription;
+  const eventTransport = {
+    async captureCursor() { return "1733500000000-5"; },
+    async subscribe(input) {
+      subscription = input;
+      await input.onReady?.();
+      return async () => {};
+    },
+    async close() {}
+  };
+  const env = await setup({ repository, documentRepository, presenceRepository, eventTransport });
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const ownerQueue = createMessageQueue(owner);
+    await once(owner, "open");
+    await ownerQueue.next("lease cleanup initial session snapshot");
+    sendEnvelope(owner, "document.open", { documentId: "lease-cleanup-document" }, host.sessionId);
+    await ownerQueue.next("lease cleanup initial document sync");
+    assert.equal(joinCalls, 1);
+
+    const oldSocketClosed = once(owner, "close");
+    failNextStateRead = true;
+    await subscription.onEvent({
+      eventId: "document.updated:lease-cleanup",
+      type: "document.updated",
+      aggregateId: "document:lease-cleanup",
+      sequence: 1,
+      payload: {
+        sessionId: host.sessionId,
+        documentId: "lease-cleanup-document",
+        sequence: 1
+      }
+    });
+    await oldSocketClosed;
+    await cleanupStarted;
+
+    const reconnected = connect(env.wsUrl, host.accessToken);
+    const reconnectQueue = createMessageQueue(reconnected);
+    await once(reconnected, "open");
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(joinCalls, 1, "new presence must wait for old gateway lease cleanup");
+
+    releaseCleanup();
+    const snapshot = await reconnectQueue.next("lease cleanup reconnect session snapshot");
+    assert.equal(snapshot.type, "session.snapshot");
+    assert.equal(joinCalls, 2, "reconnect registers presence after cleanup completes");
+    reconnected.close();
+  } finally {
+    releaseCleanup();
+    await env.close();
+  }
+});
+
 test("durable transfer commit still updates the gateway and peers when the sender disconnects during persistence", { timeout: 20000 }, async () => {
   const documentRepository = new InMemoryDocumentRepository();
   const originalStoreSnapshot = documentRepository.storeSnapshot.bind(documentRepository);
