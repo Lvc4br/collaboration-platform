@@ -1,4 +1,5 @@
 import { access, readFile } from "node:fs/promises";
+import { MESSAGE_TYPES } from "../packages/protocol/src/index.js";
 
 const required = [
   "README.md", "LICENSE", "NOTICE", "CONTRIBUTING.md", "SECURITY.md",
@@ -24,6 +25,13 @@ for (const file of required) await access(new URL(`../${file}`, import.meta.url)
 const root = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
 if (root.license !== "Apache-2.0") throw new Error("Expected Apache-2.0 license");
 if (!root.workspaces?.includes("packages/*")) throw new Error("npm workspaces are not configured");
+
+const realtimeTests = await readFile(new URL("../apps/server/test/realtime.test.mjs", import.meta.url), "utf8");
+const realtimeQueueTypes = [...realtimeTests.matchAll(/\\.next\\("([^"]+)"\\)/g)].map((match) => match[1]);
+const invalidRealtimeQueueTypes = [...new Set(realtimeQueueTypes.filter((type) => !MESSAGE_TYPES.includes(type)))];
+if (invalidRealtimeQueueTypes.length) {
+  throw new Error(`Realtime test message queue uses unknown protocol types: ${invalidRealtimeQueueTypes.join(", ")}`);
+}
 
 for (const name of ["protocol", "capabilities", "sessions", "persistence"]) {
   const pkg = JSON.parse(await readFile(new URL(`../packages/${name}/package.json`, import.meta.url), "utf8"));
