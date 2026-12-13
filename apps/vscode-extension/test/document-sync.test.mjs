@@ -135,6 +135,28 @@ function fixture({ text = "", role = "owner", path = "src/app.js", recoveryStore
   };
 }
 
+test("keeps a regular file inside the canonical workspace shareable", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "collaboration-workspace-contained-"));
+  const workspaceRoot = path.join(root, "workspace");
+  const filePath = path.join(workspaceRoot, "src", "app.js");
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  await fs.writeFile(filePath, "workspace content");
+
+  const env = fixture({ path: "src/app.js" });
+  env.workspace.workspaceFolders[0].uri.fsPath = workspaceRoot;
+  env.document.uri.fsPath = filePath;
+  env.workspace.asRelativePath = (uri) => path.relative(workspaceRoot, uri.fsPath);
+
+  try {
+    env.manager.start();
+    assert.equal(env.manager.entries.size, 1);
+    assert.equal([...env.manager.entries.values()][0].path, "src/app.js");
+  } finally {
+    env.manager.stop();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
 test("does not share a workspace symlink that resolves outside the workspace", { skip: process.platform === "win32" }, async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "collaboration-workspace-symlink-"));
   const workspaceRoot = path.join(root, "workspace");
