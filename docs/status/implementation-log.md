@@ -90,3 +90,6 @@ This file records the current feature-line state. The current collaborative edit
 - Regression tests cover transfer replay after transient storage failure, stale ACK ownership, and recovery barriers. These tests are authored but not executed in this session.
 - VSIX packaging CLI is pinned to `@vscode/vsce@4.1.1`. A committed dependency lockfile, clean package generation, package inspection, and Marketplace icon/publisher checks remain open.
 - GitHub Actions, remote builds, deployments, PR creation, merge, and publication remain frozen until the user confirms CI/CD resources have returned.
+
+- Repository hygiene: corrected a malformed literal-escaped newline in the root `.gitignore` so the self-hosted `/secrets/` directory is actually ignored; added a foundation regression test. Visual identity documentation now reflects the implemented realtime connection states.
+- Packaging CLI pinned to `@vscode/vsce@4.1.1`; full dependency lockfile and clean package inspection remain release gates.
