@@ -121,3 +121,10 @@ test("recovery export fails closed when any journal is corrupted", async () => {
     assert.equal(await fs.readFile(store.filePath(sessionId, documentId), "utf8"), "{broken");
   });
 });
+
+
+test("recovery export has an aggregate memory safety bound", async () => {
+  const source = await fs.readFile(new URL("../src/document-recovery-store.js", import.meta.url), "utf8");
+  assert.match(source, /MAX_EXPORT_BYTES = 64 \* 1024 \* 1024/);
+  assert.match(source, /totalExportBytes > MAX_EXPORT_BYTES/);
+});
