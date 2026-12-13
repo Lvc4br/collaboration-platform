@@ -54,3 +54,11 @@ On Windows and some virtual/network filesystems, directory handles may be unavai
 Regression tests verify that file sync precedes directory sync, that deletion also syncs the directory, and that a platform returning `EPERM` for directory handles still persists the journal.
 
 This reduces (but cannot eliminate) loss risk during sudden power failure. Hardware write caches, filesystem semantics, forced process termination, and storage-device failure remain outside the extension's guarantees.
+
+## Abandoned temporary-file cleanup
+
+Atomic journal replacement writes a uniquely named temporary file before publishing the committed journal. A process crash can leave that temporary file behind. The store now removes only temporary files matching its recovery-journal naming convention and older than 24 hours, during journal loading. Recent temporary files are preserved, as are unrelated files. The cleanup syncs the directory after removing abandoned entries.
+
+The cleanup tolerates a file disappearing between directory enumeration and metadata inspection, which can happen when multiple documents restore concurrently. It does not treat temporary files as committed recovery data: if a crash occurred before the atomic rename/link, the previous committed journal remains authoritative. A temp file alone cannot be safely promoted because the store cannot prove that its contents represent a completed operation sequence.
+
+Tests were added for stale-vs-recent temporary files, preservation of unrelated files, cleanup during load, and preservation of the committed journal. These tests have not been executed.
