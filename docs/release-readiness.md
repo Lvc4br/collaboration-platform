@@ -73,4 +73,7 @@ Until GitHub Actions resources return:
 - Added root command `npm run prepare:vsix`, which runs `npm run verify` before packaging, and documented it in both repository and extension READMEs. A foundation test asserts the command order; it has not been executed.
 
 
-- **Outbox dead-letter ordering:** a dead-lettered event remains unpublished and therefore blocks later events for the same aggregate. This deliberately preserves aggregate order rather than silently skipping a failed mutation. Production acceptance requires an operator-visible inspection and audited replay/repair procedure; that operational tooling is not yet implemented.
+- **Outbox dead-letter ordering:** a dead-lettered event remains unpublished and therefore blocks later events for the same aggregate. This deliberately preserves aggregate order rather than silently skipping a failed mutation. Production acceptance requires an operator-visible inspection and audited replay/repair procedure. The protected internal inspection/replay endpoints and transactional audit trail are now implemented on this branch; they still require PostgreSQL integration and security acceptance.
+
+- Added protected internal outbox dead-letter inspection and replay endpoints. Both require the existing high-entropy outbox operator bearer secret; replay requires an operator label and reason, locks the event row, writes an audit record, and only then clears dead-letter state/reset attempts. The endpoint does not expose event payloads. Unit/integration and HTTP authorization regressions are authored but not executed.
+- Reduced opportunistic gateway outbox claims from 50 to 10 to match default dispatch concurrency and avoid leasing multiple waves of events that have not started publishing yet.
