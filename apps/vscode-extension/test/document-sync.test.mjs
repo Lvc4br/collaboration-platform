@@ -879,7 +879,11 @@ test("automatically retries a transient send failure with the same operation ID"
   };
   env.document.text = "retry without another edit";
   env.workspace.fireChange(env.document);
-  await Promise.race([secondAttempt, new Promise((_, reject) => setTimeout(() => reject(new Error("automatic retry timed out")), 1000))]);
+  let retryTimeout;
+  await Promise.race([secondAttempt, new Promise((_, reject) => {
+    retryTimeout = setTimeout(() => reject(new Error("automatic retry timed out")), 1000);
+  })]);
+  clearTimeout(retryTimeout);
   await entry.flushPromise;
   assert.equal(attempts.length, 2, "a transient failure should retry automatically");
   assert.equal(attempts[0].operationId, attempts[1].operationId, "the retry must keep the idempotency key");
