@@ -119,7 +119,8 @@ export async function dispatchOutboxBatch({
   leaseMs = 30_000,
   maxAttempts = 12,
   baseRetryMs = 1_000,
-  maxRetryMs = 60_000
+  maxRetryMs = 60_000,
+  concurrency = 10
 } = {}) {
   if (!repository || typeof repository.claim !== "function" ||
       typeof repository.acknowledge !== "function" || typeof repository.retry !== "function") {
@@ -133,30 +134,38 @@ export async function dispatchOutboxBatch({
   validateDuration(leaseMs, "leaseMs");
   validateDuration(baseRetryMs, "baseRetryMs", 3_600_000);
   validateDuration(maxRetryMs, "maxRetryMs", 3_600_000);
+  validateLimit(concurrency);
   if (maxRetryMs < baseRetryMs) throw new RangeError("maxRetryMs must be >= baseRetryMs.");
   const events = await repository.claim({ workerId, limit, leaseMs });
   const summary = { claimed: events.length, published: 0, retried: 0, deadLettered: 0, leaseLost: 0 };
-  for (const event of events) {
-    try {
-      await transport.publish({
-        eventId: event.eventId,
-        type: event.type,
-        aggregateId: event.aggregateId,
-        sequence: event.sequence,
-        payload: event.payload
-      });
-      if (await repository.acknowledge({ workerId, eventId: event.eventId })) summary.published += 1;
-      else summary.leaseLost += 1;
-    } catch (error) {
-      const exponential = Math.min(maxRetryMs, baseRetryMs * (2 ** Math.min(event.attempts - 1, 20)));
-      const jittered = Math.max(1, Math.floor(exponential * (0.5 + Math.random() * 0.5)));
-      const result = await repository.retry({
-        workerId, eventId: event.eventId, delayMs: jittered, error, maxAttempts
-      });
-      if (result?.deadLettered) summary.deadLettered += 1;
-      else if (result?.scheduled) summary.retried += 1;
-      else summary.leaseLost += 1;
-    }
+
+  // The claim query exposes at most the earliest unpublished event per
+  // aggregate. Process different aggregates concurrently, but in bounded
+  // batches so a large claim does not consume its lease in serial network I/O.
+  for (let offset = 0; offset < events.length; offset += concurrency) {
+    const batch = events.slice(offset, offset + concurrency);
+    await Promise.all(batch.map(async (event) => {
+      try {
+        await transport.publish({
+          eventId: event.eventId,
+          type: event.type,
+          aggregateId: event.aggregateId,
+          sequence: event.sequence,
+          payload: event.payload
+        });
+        if (await repository.acknowledge({ workerId, eventId: event.eventId })) summary.published += 1;
+        else summary.leaseLost += 1;
+      } catch (error) {
+        const exponential = Math.min(maxRetryMs, baseRetryMs * (2 ** Math.min(event.attempts - 1, 20)));
+        const jittered = Math.max(1, Math.floor(exponential * (0.5 + Math.random() * 0.5)));
+        const result = await repository.retry({
+          workerId, eventId: event.eventId, delayMs: jittered, error, maxAttempts
+        });
+        if (result?.deadLettered) summary.deadLettered += 1;
+        else if (result?.scheduled) summary.retried += 1;
+        else summary.leaseLost += 1;
+      }
+    }));
   }
   return summary;
 }
