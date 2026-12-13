@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-12  
 **Branch:** `prep/marketplace-package-fixes`  
-**Audited head:** `075489fb3ec8a6a2303c901df6980a4a9d1c3924`  
+**Audited head:** `4f228136c0a6d42cd1948855e7d6a5ad54691cd0`  
 **Execution status:** source and regression tests committed; tests not executed. GitHub Actions remains frozen pending resource renewal, and no local checkout was available for an independent run.
 
 ## Finding: snapshot commits did not advance the document sequence
@@ -11,8 +11,8 @@
 
 ## Correction
 
-- Every newly accepted full-snapshot transfer now advances the durable document sequence by exactly one.
-- PostgreSQL stores that new sequence in `collaboration_documents.snapshot_sequence`, the transfer idempotency receipt, the transactional outbox payload, and `pg_notify` event.
+- Every newly accepted full-snapshot transfer now allocates a revision from the same PostgreSQL `BIGSERIAL` sequence generator used by incremental journal updates. This avoids the generator falling behind after repeated snapshot-only commits.
+- PostgreSQL stores that allocated sequence in `collaboration_documents.snapshot_sequence`, the transfer idempotency receipt, the transactional outbox payload, and `pg_notify` event.
 - The in-memory repository mirrors the same monotonic sequence behavior.
 - A second snapshot based on the old sequence is rejected as stale after the first commits.
 - The realtime gateway updates `entry.lastSequence` from the committed/duplicate receipt and merges the verified transfer into its local Yjs replica before accepting later writes.
@@ -22,6 +22,7 @@
 
 - In-memory test verifies snapshot commit advances sequence, retry returns the original receipt, old concurrent snapshot is rejected, and a subsequent append uses the next sequence.
 - PostgreSQL repository test simulates row-lock serialization and verifies a competing stale snapshot cannot overwrite the first committed revision.
+- PostgreSQL integration test now verifies that a subsequent incremental update receives a sequence greater than the committed snapshot revision.
 - Existing outbox test now expects the snapshot event and notification to carry the incremented document sequence.
 
 ## Files changed
