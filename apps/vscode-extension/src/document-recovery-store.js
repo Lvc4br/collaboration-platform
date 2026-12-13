@@ -75,7 +75,33 @@ class DocumentRecoveryStore {
     return this.path.join(this.storagePath, "document-recovery", encodeIdentity(sessionId, documentId) + ".json");
   }
 
+  async cleanupStaleTemporaryFiles({ olderThanMs = 24 * 60 * 60 * 1000, now = Date.now() } = {}) {
+    if (!Number.isFinite(olderThanMs) || olderThanMs < 0 || !Number.isFinite(now)) {
+      throw new TypeError("Temporary-file cleanup age and clock must be valid numbers.");
+    }
+    const directory = this.path.join(this.storagePath, "document-recovery");
+    let entries;
+    try {
+      entries = await this.fs.readdir(directory, { withFileTypes: true });
+    } catch (error) {
+      if (error.code === "ENOENT") return 0;
+      throw error;
+    }
+    let removed = 0;
+    for (const entry of entries) {
+      if (!entry.isFile() || !/^[0-9a-f-]{36}\\.json\\.[0-9a-f-]{36}\\.tmp$/i.test(entry.name)) continue;
+      const temporaryPath = this.path.join(directory, entry.name);
+      const stat = await this.fs.stat(temporaryPath);
+      if (now - stat.mtimeMs < olderThanMs) continue;
+      await this.fs.rm(temporaryPath, { force: true });
+      removed += 1;
+    }
+    if (removed > 0) await syncDirectory(this.fs, directory);
+    return removed;
+  }
+
   async load(sessionId, documentId) {
+    await this.cleanupStaleTemporaryFiles();
     const filePath = this.filePath(sessionId, documentId);
     let raw;
     try {
