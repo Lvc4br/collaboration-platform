@@ -147,3 +147,32 @@ test("outbox validates worker IDs, limits, and lease durations", async () => {
   await assert.rejects(repository.claim({ workerId: "worker", limit: 0 }), /limit/);
   await assert.rejects(repository.claim({ workerId: "worker", leaseMs: 0 }), /leaseMs/);
 });
+
+test("dispatcher waits for sibling events before propagating a retry persistence failure", async () => {
+  let siblingAcknowledged = false;
+  const repository = {
+    async claim() {
+      return [
+        { eventId: "event-fails", type: "document.updated", aggregateId: "a", sequence: 1, payload: {}, attempts: 1 },
+        { eventId: "event-sibling", type: "document.updated", aggregateId: "b", sequence: 1, payload: {}, attempts: 1 }
+      ];
+    },
+    async acknowledge({ eventId }) {
+      if (eventId === "event-sibling") siblingAcknowledged = true;
+      return true;
+    },
+    async retry() { throw new Error("database unavailable during retry"); }
+  };
+  await assert.rejects(dispatchOutboxBatch({
+    repository,
+    transport: {
+      async publish({ eventId }) {
+        if (eventId === "event-fails") throw new Error("transport unavailable");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    },
+    workerId: "gateway-settle",
+    concurrency: 2
+  }), /could not be finalized/);
+  assert.equal(siblingAcknowledged, true, "the sibling must finish before dispatch rejects");
+});
