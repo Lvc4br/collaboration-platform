@@ -128,3 +128,53 @@ test("recovery export has an aggregate memory safety bound", async () => {
   assert.match(source, /MAX_EXPORT_BYTES = 64 \* 1024 \* 1024/);
   assert.match(source, /totalExportBytes > MAX_EXPORT_BYTES/);
 });
+
+
+test("imports a matching recovery journal without overwriting existing local data", async () => {
+  await withStore(async (store) => {
+    const sessionId = randomUUID();
+    const documentId = "src/imported.js";
+    const operation = { operationId: randomUUID(), bytes: new Uint8Array([7, 8, 9]) };
+    const archive = {
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      journals: [{
+        sessionId,
+        documentId,
+        updatedAt: new Date().toISOString(),
+        operations: [{
+          operationId: operation.operationId,
+          updateBase64: Buffer.from(operation.bytes).toString("base64")
+        }]
+      }]
+    };
+
+    const result = await store.importJournal(archive, sessionId, documentId);
+    assert.equal(result.importedOperations, 1);
+    assert.equal(result.importedBytes, 3);
+    const restored = await store.load(sessionId, documentId);
+    assert.equal(restored[0].operationId, operation.operationId);
+    assert.deepEqual([...restored[0].bytes], [7, 8, 9]);
+
+    await assert.rejects(store.importJournal(archive, sessionId, documentId), /already exists/);
+    assert.deepEqual([...(await store.load(sessionId, documentId))[0].bytes], [7, 8, 9]);
+  });
+});
+
+test("rejects recovery archive journals belonging to another session", async () => {
+  await withStore(async (store) => {
+    const archiveSession = randomUUID();
+    const targetSession = randomUUID();
+    const documentId = "src/wrong-session.js";
+    const archive = {
+      schemaVersion: 1,
+      journals: [{
+        sessionId: archiveSession,
+        documentId,
+        operations: [{ operationId: randomUUID(), updateBase64: Buffer.from([1]).toString("base64") }]
+      }]
+    };
+    await assert.rejects(store.importJournal(archive, targetSession, documentId), /exactly one journal matching/);
+    assert.deepEqual(await store.load(targetSession, documentId), []);
+  });
+});
