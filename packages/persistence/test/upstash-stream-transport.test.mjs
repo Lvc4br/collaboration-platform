@@ -485,12 +485,16 @@ test("Upstash Pub/Sub reconnect backoff grows when SSE handshakes repeatedly end
     await new Promise((resolve) => setTimeout(resolve, 2_500));
     assert.equal(subscriptionCount, 2,
       "repeated empty SSE handshakes must not reset exponential reconnect backoff");
+    let reconnectTimeout;
     await Promise.race([
       thirdSubscription,
-      new Promise((_, reject) => setTimeout(
-        () => reject(new Error("The third reconnect attempt was not scheduled.")), 2_000
-      ))
+      new Promise((_, reject) => {
+        reconnectTimeout = setTimeout(
+          () => reject(new Error("The third reconnect attempt was not scheduled.")), 2_000
+        );
+      })
     ]);
+    clearTimeout(reconnectTimeout);
     assert.equal(subscriptionCount, 3);
   } finally {
     await unsubscribe();
