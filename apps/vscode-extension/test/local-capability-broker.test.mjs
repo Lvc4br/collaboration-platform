@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { EventEmitter } from "node:events";
 import { LocalCapabilityBroker } from "../src/local-capability-broker.mjs";
 
-function setupBroker(workspaceDirectory, { authorizeGate } = {}) {
+function setupBroker(workspaceDirectory, { authorizeGate, requestGrantGate } = {}) {
   const resourceId = createHash("sha256").update(realpathSync(workspaceDirectory)).digest("hex");
   const grant = {
     id: randomUUID(),
@@ -24,7 +24,7 @@ function setupBroker(workspaceDirectory, { authorizeGate } = {}) {
   let grantActive = true;
   let participantRole = "editor";
   const authority = {
-    async requestGrant() { return grant; },
+    async requestGrant() { if (requestGrantGate) await requestGrantGate; return grant; },
     async authorize(request) {
       calls.push(["authorize", request]);
       if (authorizeGate) await authorizeGate;
@@ -38,7 +38,7 @@ function setupBroker(workspaceDirectory, { authorizeGate } = {}) {
     getActiveGrants() { return grantActive ? [grant] : []; },
     revoke() { grantActive = false; return true; },
     revokeParticipant() { return 0; },
-    revokeSession() { return 0; },
+    revokeSession() { grantActive = false; return 1; },
     emergencyStop() {},
     resetEmergencyStop() {}
   };
@@ -185,6 +185,33 @@ test("emergency stop during agent authorization prevents terminal startup", asyn
     assert.ok(calls.some(([name]) => name === "revokeGrant"));
   } finally {
     releaseAuthorization();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("agent exit while local grant approval is pending prevents agent registration", async () => {
+  const root = mkdtempSync(join(tmpdir(), "collaboration-terminal-grant-approval-race-"));
+  const workspace = join(root, "workspace");
+  mkdirSync(workspace);
+  let releaseApproval;
+  let signalApproval;
+  const approvalStarted = new Promise((resolve) => { signalApproval = resolve; });
+  const approvalGate = new Promise((resolve) => { releaseApproval = resolve; });
+  const { broker, calls, agent } = setupBroker(workspace, { requestGrantGate: approvalGate });
+
+  try {
+    const pendingGrant = broker.requestGrant({});
+    // The authority request is asynchronous; allow it to enter its consent wait.
+    await Promise.resolve();
+    signalApproval();
+    agent.emit("exit");
+    releaseApproval();
+
+    await assert.rejects(pendingGrant, /broker is stopped/i);
+    assert.equal(calls.some(([name]) => name === "registerGrant"), false,
+      "a grant approved after agent shutdown must never be registered");
+  } finally {
+    releaseApproval();
     rmSync(root, { recursive: true, force: true });
   }
 });
