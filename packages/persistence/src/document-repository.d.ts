@@ -30,7 +30,14 @@ export interface DocumentRepository {
   deleteDocument(input: { sessionId: string; documentId: string }): Promise<boolean>;
 }
 
-export class InMemoryDocumentRepository implements DocumentRepository {}
+export class InMemoryDocumentRepository implements DocumentRepository {
+  constructor(options?: {
+    authorizeWrite?: (input: { sessionId: string; participantId: string }) => boolean | Promise<boolean>;
+    operationCoordinator?: {
+      run<T>(sessionId: string, operation: () => T | Promise<T>): Promise<T>;
+    };
+  });
+}
 export class PostgresDocumentRepository implements DocumentRepository {
   constructor(pool: { connect(): Promise<unknown>; query(text: string, values?: unknown[]): Promise<unknown> }, options?: { outboxEnabled?: boolean });
 }
