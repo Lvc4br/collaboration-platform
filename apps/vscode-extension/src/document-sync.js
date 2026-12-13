@@ -77,8 +77,15 @@ function documentIdentity(vscode, document) {
   if (!relativePath || relativePath.startsWith("../") || relativePath === ".." || relativePath.startsWith("/")) {
     return null;
   }
-  if ((vscode.workspace.workspaceFolders ?? []).length > 1) {
-    relativePath = `${folder.name}/${relativePath}`;
+  const workspaceFolders = vscode.workspace.workspaceFolders ?? [];
+  if (workspaceFolders.length > 1) {
+    const folderName = folder.name;
+    if (typeof folderName !== "string" || !folderName || folderName === "." ||
+        folderName === ".." || folderName.length > 128 || /[\\/]/.test(folderName) ||
+        workspaceFolders.some((item) => item !== folder && item.name === folderName)) {
+      return null;
+    }
+    relativePath = `${folderName}/${relativePath}`;
   }
   if (relativePath.length > 2048 || isExcludedPath(relativePath)) return null;
   const documentId = createHash("sha256").update(relativePath).digest("hex").slice(0, 32);
