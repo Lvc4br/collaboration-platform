@@ -27,11 +27,14 @@ try {
     "package.nls.json",
     "package.nls.pt-br.json",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
     ".vscodeignore"
   ]) {
     await cp(join(extensionRoot, file), join(stagingRoot, file));
   }
+
+  await cp(join(repositoryRoot, "NOTICE"), join(stagingRoot, "NOTICE"));
 
   run("npm", [
     "install", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"
