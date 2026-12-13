@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-12  
 **Branch:** `prep/marketplace-package-fixes`  
-**Audited implementation baseline:** `4f228136c0a6d42cd1948855e7d6a5ad54691cd0`  
+**Audited implementation baseline:** `cd9056f3cbd7b5a6bbf373b58e2b1d1654506c52`  
 **Execution status:** source and regression tests committed; tests not executed. GitHub Actions remains frozen pending resource renewal, and no local checkout was available for an independent run.
 
 ## Finding: snapshot commits did not advance the document sequence
@@ -17,6 +17,7 @@
 - A second snapshot based on the old sequence is rejected as stale after the first commits.
 - The realtime gateway updates `entry.lastSequence` from the committed/duplicate receipt and merges the verified transfer into its local Yjs replica before accepting later writes.
 - Idempotent retries retain the original receipt sequence and do not create another revision.
+- The revision allocator is global to the update table, not per document. Sequence gaps are expected; clients must treat revisions as monotonic server-issued cursors and must not assume consecutive integers.
 
 ## Regression coverage authored
 
@@ -37,6 +38,7 @@
 - Run persistence repository tests and the PostgreSQL integration suite against a real database.
 - Run realtime tests for two gateways racing a large transfer against an incremental update and against another large transfer.
 - Confirm client reconnect/replay semantics when a snapshot commit increments the sequence without a normal `document.update` envelope.
+- Add/retain regression coverage where another document has advanced the shared BIGSERIAL allocator, proving a new document can safely receive a non-contiguous first snapshot revision.
 - Run the complete CI matrix and VSIX packaging after GitHub Actions resources are confirmed available.
 
 **No workflow, build, deployment, PR, merge, tag, or release was initiated.** Changes remain on the preparation branch and are not included in PR #111.
