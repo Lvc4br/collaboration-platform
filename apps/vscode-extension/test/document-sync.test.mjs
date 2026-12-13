@@ -616,3 +616,59 @@ test("restores pending Yjs updates after Extension Host restart and clears the j
     await fs.rm(storagePath, { recursive: true, force: true });
   }
 });
+
+
+test("recovery barrier waits for edits queued while an earlier disk write is pending", async () => {
+  let releaseFirstSave;
+  let markFirstSaveStarted;
+  const firstSaveStarted = new Promise((resolve) => { markFirstSaveStarted = resolve; });
+  const firstSave = new Promise((resolve) => { releaseFirstSave = resolve; });
+  const saved = [];
+  let saveCount = 0;
+  const recoveryStore = {
+    async load() { return []; },
+    async save(sessionId, documentId, operations) {
+      saveCount += 1;
+      if (saveCount === 1) {
+        markFirstSaveStarted();
+        await firstSave;
+      }
+      saved.push(operations.map((operation) => operation.operationId));
+    }
+  };
+  const env = fixture({ recoveryStore });
+  env.manager.start();
+  const entry = [...env.manager.entries.values()][0];
+  await entry.recoveryReady;
+
+  env.document.text = "first local edit";
+  env.workspace.fireChange(env.document);
+  await firstSaveStarted;
+  const barrier = env.manager.flushRecovery();
+
+  env.document.text = "second local edit";
+  env.workspace.fireChange(env.document);
+  releaseFirstSave();
+  await barrier;
+
+  assert.equal(saveCount, 2, "the second queued write must also complete");
+  assert.equal(saved.at(-1).length, 2, "the final journal must include both pending operations");
+  assert.equal(entry.persistenceError, null);
+  env.manager.stop();
+});
+
+test("recovery barrier rejects when the journal cannot be persisted", async () => {
+  const recoveryStore = {
+    async load() { return []; },
+    async save() { throw new Error("disk unavailable"); }
+  };
+  const env = fixture({ recoveryStore });
+  env.manager.start();
+  const entry = [...env.manager.entries.values()][0];
+  await entry.recoveryReady;
+  env.document.text = "must not be lost";
+  env.workspace.fireChange(env.document);
+  await assert.rejects(env.manager.flushRecovery(), /disk unavailable/);
+  assert.equal(entry.pendingUpdates.length, 1);
+  env.manager.stop();
+});
