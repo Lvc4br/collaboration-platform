@@ -217,3 +217,23 @@ test("correlated update and transfer protocol errors settle only the matching so
 test("role changes update the document sync manager and resume eligible pending work", () => {
   assert.match(extensionSource, /documentSync\.setSession\(updatedSession\)/);
 });
+
+
+test("leaving a session checks unacknowledged operations and offers recovery export", async () => {
+  assert.match(extensionSource, /flushPendingAndVerify\(\)/);
+  assert.match(extensionSource, /getPendingOperationCount\(\)/);
+  assert.match(extensionSource, /collaborationPlatform\.exportRecovery/);
+  assert.match(extensionSource, /remainingOperations > 0/);
+  const english = JSON.parse(await readFile(new URL("../package.nls.json", import.meta.url), "utf8"));
+  const portuguese = JSON.parse(await readFile(new URL("../package.nls.pt-br.json", import.meta.url), "utf8"));
+  for (const key of [
+    "Finish Cleanup", "Leave Anyway",
+    "The server session has ended. {0} unacknowledged operations remain in local recovery and cannot be sent to this session. Export them before finishing cleanup; the journal will remain on this device.",
+    "Session cleanup is complete. {0} unacknowledged operations remain in local recovery; use Export Recovery to preserve an external copy.",
+    "{0} document operations have not been acknowledged by the server. Reconnect/reopen documents and wait for synchronization, or export the local recovery journal before leaving. Leaving anyway keeps the journal on this device but the edits will not be sent to the ended session.",
+    "{0} operations were edited while leaving and remain unacknowledged in local recovery."
+  ]) {
+    assert.ok(Object.hasOwn(english, key), `English localization is missing ${key}.`);
+    assert.ok(Object.hasOwn(portuguese, key), `Brazilian Portuguese localization is missing ${key}.`);
+  }
+});
