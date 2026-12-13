@@ -723,8 +723,30 @@ export function attachRealtime(server, {
           }
           return;
         }
-        entry.shared.applyUpdate(update, socket);
-        if (stored.stored) {
+        let outboundUpdate = update;
+        let outboundSequence = stored.sequence;
+        let outboundSenderId = participant.id;
+        if (stored.duplicate) {
+          // An idempotent retry can arrive at a gateway whose replica missed
+          // other committed updates. Reconcile the complete durable state
+          // before acknowledging the original operation or notifying peers.
+          const stateVector = entry.shared.encodeStateVector();
+          const durable = await documentRepository.getDocumentState({
+            sessionId: socket.sessionId, documentId
+          });
+          if (!durable) throw new Error("Committed document state is missing.");
+          if (durable.snapshot) entry.shared.applySnapshot(durable.snapshot);
+          for (const record of durable.updates ?? []) entry.shared.applyUpdate(record.update);
+          const latestSequence = durable.updates?.at(-1)?.sequence ?? durable.sequence ?? 0;
+          if (latestSequence < stored.sequence) {
+            throw new Error("Duplicate document receipt is ahead of the durable document state.");
+          }
+          entry.lastSequence = Math.max(entry.lastSequence, latestSequence);
+          outboundSequence = latestSequence;
+          outboundSenderId = "server";
+          outboundUpdate = entry.shared.encodeUpdateSince(stateVector);
+        } else {
+          entry.shared.applyUpdate(update, socket);
           entry.lastSequence = stored.sequence;
           entry.updatesSinceSnapshot += 1;
           entry.bytesSinceSnapshot += update.byteLength;
@@ -751,12 +773,27 @@ export function attachRealtime(server, {
           }));
         }
 
-        broadcastDocument(entry, createEnvelope({
-          type: "document.update",
-          sessionId: socket.sessionId,
-          senderId: participant.id,
-          payload
-        }), socket);
+        if (outboundUpdate.byteLength > 0) {
+          if (outboundUpdate.byteLength > 64 * 1024) {
+            for (const peer of [...entry.subscribers]) {
+              if (peer !== socket && peer.readyState === WebSocket.OPEN) {
+                await sendChunkedTransfer(peer, {
+                  sessionId: socket.sessionId, senderId: outboundSenderId,
+                  documentId, bytes: outboundUpdate
+                });
+              }
+            }
+          } else {
+            broadcastDocument(entry, createEnvelope({
+              type: "document.update",
+              sessionId: socket.sessionId,
+              senderId: outboundSenderId,
+              payload: stored.duplicate
+                ? { documentId, updateBase64: encode(outboundUpdate), serverSequence: outboundSequence }
+                : payload
+            }), socket);
+          }
+        }
       });
       return;
     }
