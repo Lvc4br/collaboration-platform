@@ -33,7 +33,7 @@ The project has a substantial VS Code collaboration foundation, but it is **not 
 | Two-machine acceptance | Not tested | Two independent machines, real network, session join, role downgrade, simultaneous edits, reconnect, and host shutdown. |
 | Production deployment | Not accepted | HTTPS reverse proxy, PostgreSQL, backups and restore drill, secrets, monitoring, rate limits, and recovery exercise. |
 | Security review | Incomplete | Review auth/session lifecycle, cross-gateway authorization, durable transfer ACK semantics, dependency supply chain, and terminal isolation/removal decision. |
-| Reliability under failure | Not fully verified | Exercise DB outage/restart, partial and full transfer replay with the same transfer ID, disconnect during durable snapshot persistence, gateway loss, delayed event transport, duplicate delivery, automatic retry/backoff, stale-operation blocking/resync, leave with unacknowledged edits (including closed documents), and recovery without losing acknowledged edits. Confirm correlated operation errors settle only the correct socket-owned ACK. |
+| Reliability under failure | Not fully verified | Exercise DB outage/restart, partial and full transfer replay with the same transfer ID, disconnect during durable snapshot persistence, gateway loss, delayed event transport, duplicate delivery, automatic retry/backoff, stale-operation blocking/resync, leave with unacknowledged edits (including closed documents), and recovery without losing acknowledged edits. Confirm correlated operation errors settle only the correct socket-owned ACK. Verify dead-lettered aggregate heads visibly alert operators and have a documented, audited replay/repair procedure before later events for that aggregate are allowed to proceed. |
 | Support and release operations | Incomplete | Public support/security contact, documented compatibility policy, release notes, rollback procedure, and incident handling. |
 
 ## Required acceptance matrix
@@ -71,3 +71,6 @@ Until GitHub Actions resources return:
 - Added a 128×128 PNG extension icon, declared it in the manifest, and extended foundation/extension checks to require the asset and verify its PNG dimensions/signature. The binary asset was confirmed present in the branch; automated tests remain unexecuted.
 - Extended VSIX staging to include the extension changelog and repository `NOTICE` file alongside the license; added a regression assertion and a foundation check for the changelog. Packaging remains unexecuted.
 - Added root command `npm run prepare:vsix`, which runs `npm run verify` before packaging, and documented it in both repository and extension READMEs. A foundation test asserts the command order; it has not been executed.
+
+
+- **Outbox dead-letter ordering:** a dead-lettered event remains unpublished and therefore blocks later events for the same aggregate. This deliberately preserves aggregate order rather than silently skipping a failed mutation. Production acceptance requires an operator-visible inspection and audited replay/repair procedure; that operational tooling is not yet implemented.
