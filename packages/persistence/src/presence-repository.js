@@ -217,33 +217,6 @@ export class PostgresPresenceRepository {
     );
   }
 
-  async #removeAwarenessForConnections(client, leases) {
-    if (!leases.length) return [];
-    const gatewayIds = leases.map((lease) => lease.gateway_id ?? lease.gatewayId);
-    const connectionIds = leases.map((lease) => lease.connection_id ?? lease.connectionId);
-    const removed = await client.query(
-      `DELETE FROM collaboration_document_awareness_leases AS awareness
-       USING unnest($1::uuid[], $2::uuid[]) AS target(gateway_id, connection_id)
-       WHERE awareness.gateway_id = target.gateway_id
-         AND awareness.connection_id = target.connection_id
-       RETURNING awareness.session_id, awareness.document_id,
-                 awareness.participant_id, awareness.gateway_id`,
-      [gatewayIds, connectionIds]
-    );
-    for (const item of removed.rows) {
-      await client.query(
-        "SELECT pg_notify('collaboration_awareness_events', $1)",
-        [JSON.stringify({
-          sessionId: item.session_id,
-          documentId: item.document_id,
-          participantId: item.participant_id,
-          gatewayId: item.gateway_id
-        })]
-      );
-    }
-    return removed.rows;
-  }
-
   async joinPresence(input) {
     const leaseMs = validateParticipant(input);
     const caps = validateConnectionCaps(input);
@@ -291,7 +264,6 @@ export class PostgresPresenceRepository {
       );
       const row = deleted.rows[0];
       if (!row) return { removed: false };
-      await this.#removeAwarenessForConnections(client, [{ gatewayId, connectionId }]);
       await this.#appendLifecycleEvent(client, {
         sessionId: row.session_id, participantId: row.participant_id,
         connectionId, change: "left"
@@ -459,12 +431,11 @@ export class PostgresPresenceRepository {
            USING candidates
            WHERE leases.gateway_id = candidates.gateway_id
              AND leases.connection_id = candidates.connection_id
-           RETURNING leases.gateway_id, leases.session_id, leases.participant_id, leases.connection_id
+           RETURNING leases.session_id, leases.participant_id, leases.connection_id
          )
-         SELECT gateway_id, session_id, participant_id, connection_id FROM expired`,
+         SELECT session_id, participant_id, connection_id FROM expired`,
         [limit]
       );
-      await this.#removeAwarenessForConnections(client, result.rows);
       const changed = new Map();
       for (const row of result.rows) {
         const key = JSON.stringify([row.session_id, row.participant_id]);
@@ -527,19 +498,10 @@ export class PostgresPresenceRepository {
       const result = await client.query(
         `DELETE FROM collaboration_document_awareness_leases
          WHERE gateway_id = $1 AND connection_id = $2 AND document_id = $3
-         RETURNING session_id, participant_id, gateway_id, document_id`,
+         RETURNING session_id, participant_id`,
         [gatewayId, connectionId, documentId]
       );
-      const row = result.rows[0];
-      if (!row) return false;
-      await client.query(
-        "SELECT pg_notify('collaboration_awareness_events', $1)",
-        [JSON.stringify({
-          sessionId: row.session_id, documentId: row.document_id,
-          participantId: row.participant_id, gatewayId: row.gateway_id
-        })]
-      );
-      return true;
+      return Boolean(result.rows[0]);
     });
   }
 
@@ -619,10 +581,9 @@ export class PostgresPresenceRepository {
       const result = await client.query(
         `DELETE FROM collaboration_presence_leases
          WHERE gateway_id = $1
-         RETURNING gateway_id, session_id, participant_id, connection_id`,
+         RETURNING session_id, participant_id, connection_id`,
         [gatewayId]
       );
-      await this.#removeAwarenessForConnections(client, result.rows);
       const changed = new Map();
       for (const row of result.rows) {
         const key = JSON.stringify([row.session_id, row.participant_id]);
