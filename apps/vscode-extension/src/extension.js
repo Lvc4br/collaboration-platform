@@ -1112,14 +1112,24 @@ function activate(context) {
         try {
           await documentSync?.flushRecovery();
         } catch (error) {
-          await context.globalState.update(LEAVE_RECOVERY_KEY, {
-            sessionId: session.sessionId,
-            recordedAt: new Date().toISOString()
-          });
-          // Keep the sync manager alive in local-only mode so subsequent edits
-          // continue to be journaled. Do not attempt to reconnect to the server.
-          stopRealtime({ preserveDocumentSync: true });
-          throw new Error("The server accepted your departure, but local recovery is not yet confirmed. Your local journal was retained. Resolve the storage problem, then run Leave Session again to finish cleanup. " + error.message);
+          let markerError = null;
+          try {
+            await context.globalState.update(LEAVE_RECOVERY_KEY, {
+              sessionId: session.sessionId,
+              recordedAt: new Date().toISOString()
+            });
+          } catch (storageError) {
+            markerError = storageError;
+          } finally {
+            // Even if VS Code cannot persist the recovery marker, the server has
+            // already revoked membership. Always stop the socket and preserve
+            // the local journal manager to prevent further remote sends.
+            stopRealtime({ preserveDocumentSync: true });
+          }
+          const markerWarning = markerError
+            ? " The recovery-state marker could not be saved (" + markerError.message + "). Keep this VS Code window open and export local recovery immediately; automatic offline recovery after restart cannot be guaranteed."
+            : " The recovery-state marker was saved; keep VS Code open until local recovery is confirmed.";
+          throw new Error("The server accepted your departure, but local recovery is not yet confirmed. " + markerWarning + " Resolve the storage problem, then run Leave Session again to finish cleanup. " + error.message);
         }
         stopRealtime();
         await clearCredentials();
