@@ -31,5 +31,12 @@
   "Shared terminal · host": "Terminal compartilhado · anfitrião",
   "Shared terminal · {0}": "Terminal compartilhado · {0}",
   "The session owner did not approve the shared terminal request.": "O responsável pela sessão não aprovou a solicitação de terminal compartilhado.",
-  "{0} requests an interactive shell on this computer. It starts in {1}, but commands run with your OS account's permissions and can access other files outside that folder. Approve only if you trust this participant.": "{0} solicitou um shell interativo neste computador. Ele será iniciado em {1}, mas os comandos serão executados com as permissões da sua conta do sistema e poderão acessar outros arquivos fora dessa pasta. Aprove somente se confiar nesta pessoa."
+  "{0} requests an interactive shell on this computer. It starts in {1}, but commands run with your OS account's permissions and can access other files outside that folder. Approve only if you trust this participant.": "{0} solicitou um shell interativo neste computador. Ele será iniciado em {1}, mas os comandos serão executados com as permissões da sua conta do sistema e poderão acessar outros arquivos fora dessa pasta. Aprove somente se confiar nesta pessoa.",
+  "exportRecoveryCommand": "Colaboração: Exportar recuperação local",
+  "Recovery exports contain unsent document contents and operation metadata. Store the file securely and share it only with trusted people.": "As exportações contêm conteúdo de documentos ainda não enviado e metadados das operações. Guarde o arquivo em local seguro e compartilhe somente com pessoas de confiança.",
+  "Continue": "Continuar",
+  "No local recovery journals were found.": "Nenhum diário de recuperação local foi encontrado.",
+  "Export Recovery": "Exportar recuperação",
+  "Exported {0} recovery journals.": "Foram exportados {0} diários de recuperação.",
+  "Could not export local recovery journals: {0}": "Não foi possível exportar os diários de recuperação local: {0}"
 }
