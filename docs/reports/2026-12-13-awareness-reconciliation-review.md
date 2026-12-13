@@ -7,6 +7,7 @@ Document awareness is stored against presence connection leases. When a lease di
 ## Change
 
 - Presence-change handling now refreshes authoritative awareness snapshots for every document cached by the affected session, after synchronizing participant presence.
+- PostgreSQL `removeAwareness` now publishes a transactional awareness notification after a successful delete, matching the in-memory repository and allowing other gateways to remove cursors immediately after an explicit document close or disconnect cleanup.
 - The per-document awareness queue remains the serialization boundary, preventing older snapshots from overwriting newer awareness state.
 - Added a regression test that removes a gateway's leases, delivers the durable presence-change event, and verifies the cached remote awareness is removed from the viewer.
 
@@ -14,10 +15,10 @@ Document awareness is stored against presence connection leases. When a lease di
 
 Static inspection confirms the presence-change handler enumerates only cached documents belonging to the event session and awaits their serialized authoritative refresh. The regression test now waits for the actual protocol message types.
 
-The regression test has **not been executed**. No unit suite, build, PostgreSQL integration, multi-gateway acceptance test, or deployment was run. CI resource limitations remain in effect.
+The regression tests and PostgreSQL notification assertions have **not been executed**. Static inspection confirms the PostgreSQL delete and notification share one transaction. No unit suite, build, live PostgreSQL integration, multi-gateway acceptance test, or deployment was run. CI resource limitations remain in effect.
 
 ## Remaining risks
 
-- The test exercises durable-event handling with the in-memory presence repository; PostgreSQL cascade and notification behavior still need integration coverage.
+- The durable-event regression uses the in-memory repository; PostgreSQL notification behavior has a repository-level mocked regression assertion, but live PostgreSQL cascade and lease-expiry behavior still need integration coverage.
 - The implementation performs one awareness read per cached document on a presence lifecycle event. The per-session document cap bounds this fan-out, but load testing is still required.
 - This change does not establish production readiness or authorize a release.
