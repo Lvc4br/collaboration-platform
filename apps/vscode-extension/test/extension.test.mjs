@@ -245,3 +245,12 @@ test("leaving a session checks unacknowledged operations and offers recovery exp
     assert.ok(Object.hasOwn(portuguese, key), `Brazilian Portuguese localization is missing ${key}.`);
   }
 });
+
+
+test("VS Code extension runtime dependencies use exact versions", () => {
+  assert.equal(manifest.dependencies.ws, "8.18.3");
+  assert.equal(manifest.dependencies.yjs, "13.6.27");
+  for (const version of Object.values(manifest.dependencies)) {
+    assert.doesNotMatch(version, /^[~^*]/, "runtime dependency ranges must not float");
+  }
+});
