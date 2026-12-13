@@ -988,6 +988,13 @@ function activate(context) {
     vscode.commands.registerCommand("collaborationPlatform.disableWorkspaceSync", async () => {
       const session = context.globalState.get(SESSION_KEY);
       if (!session) return;
+      try {
+        // Keep the local recovery journal durable before tearing down active documents.
+        await documentSync?.flushRecovery();
+      } catch (error) {
+        void vscode.window.showErrorMessage(vscode.l10n.t("Could not save local recovery before disabling workspace sharing: {0}", error.message));
+        return;
+      }
       if (documentSync) documentSync.stop();
       documentSync = null;
       publishPresenceActivity();
