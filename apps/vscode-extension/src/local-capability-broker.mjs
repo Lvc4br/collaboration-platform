@@ -304,9 +304,20 @@ export class LocalCapabilityBroker extends EventEmitter {
   async sendHostTerminalInput({ grantId, terminalId, dataBase64 }) {
     this.#assertAvailable();
     const grant = this.#knownGrants.get(grantId);
+    const activeGrant = this.#authority.getActiveGrants().find((item) =>
+      item.id === grantId &&
+      item.hostParticipantId === this.#hostParticipantId &&
+      item.capability === "terminal.session" &&
+      item.resourceId === grant?.resourceId &&
+      item.actions.includes("input") &&
+      Date.parse(item.expiresAt) > Date.now()
+    );
     if (!grant || grant.hostParticipantId !== this.#hostParticipantId ||
         grant.capability !== "terminal.session" || !grant.actions.includes("input") ||
-        Date.parse(grant.expiresAt) <= Date.now()) {
+        Date.parse(grant.expiresAt) <= Date.now() || !activeGrant) {
+      if (grant && !activeGrant) {
+        await this.revokeGrant(grantId).catch(() => this.#forceStop());
+      }
       throw new Error("Local host input is outside an active terminal grant.");
     }
     return this.#agent.sendHostTerminalInput({ grantId, terminalId, dataBase64 });
