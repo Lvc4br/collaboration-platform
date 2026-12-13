@@ -89,7 +89,7 @@ class DocumentRecoveryStore {
     }
     let removed = 0;
     for (const entry of entries) {
-      if (!entry.isFile() || !/^[0-9a-f]{64}\\.json\\.[0-9a-f-]{36}\\.tmp$/i.test(entry.name)) continue;
+      if (!entry.isFile() || !/^[0-9a-f]{64}\.json\.[0-9a-f-]{36}\.tmp$/i.test(entry.name)) continue;
       const temporaryPath = this.path.join(directory, entry.name);
       let stat;
       try {
