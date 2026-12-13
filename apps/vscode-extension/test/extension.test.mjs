@@ -166,3 +166,18 @@ test("disabling workspace sharing waits for local recovery persistence before st
   assert.ok(consentUpdate > stop);
   assert.match(extensionSource, /Could not save local recovery before disabling workspace sharing/);
 });
+
+
+test("extension deactivation awaits the local recovery barrier before realtime teardown", () => {
+  assert.match(extensionSource, /let deactivateExtension = async \(\) => \{\};/);
+  assert.match(extensionSource, /function deactivate\(\) \{\s*return deactivateExtension\(\);\s*\}/);
+  const handler = extensionSource.indexOf("deactivateExtension = async () =>");
+  const barrier = extensionSource.indexOf("await documentSync?.flushRecovery();", handler);
+  const teardown = extensionSource.indexOf("stopRealtime({ preserveDocumentSync: Boolean(persistenceError) })", handler);
+  const startup = extensionSource.indexOf("void (async () => {", handler);
+  assert.ok(handler >= 0);
+  assert.ok(barrier > handler);
+  assert.ok(teardown > barrier);
+  assert.ok(startup > teardown, "shutdown handler must be installed before asynchronous startup");
+  assert.match(extensionSource, /Extension is shutting down with local recovery persistence still pending/);
+});
