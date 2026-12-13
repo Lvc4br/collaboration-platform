@@ -509,6 +509,8 @@ test("Upstash reconnects a dropped Pub/Sub SSE stream and replays missed events 
   const encoder = new TextEncoder();
   let subscriptionCount = 0;
   let xreadCount = 0;
+  let fatalErrors = 0;
+  let wakeupErrors = 0;
   const secondReaderWaiters = [];
   const readers = [
     {
@@ -558,6 +560,8 @@ test("Upstash reconnects a dropped Pub/Sub SSE stream and replays missed events 
   const unsubscribe = await transport.subscribe({
     consumerId: "gateway-reconnect",
     cursor: "1733500000000-5",
+    onError: () => { fatalErrors += 1; },
+    onWakeupError: () => { wakeupErrors += 1; },
     onEvent: (item) => { delivered.push(item); resolveReceived(item); }
   });
 
@@ -574,6 +578,8 @@ test("Upstash reconnects a dropped Pub/Sub SSE stream and replays missed events 
   assert.deepEqual(await timedReceived, event);
   clearTimeout(timeout);
   assert.equal(subscriptionCount, 2);
+  assert.equal(fatalErrors, 0, "optional wakeup stream failure must not mark durable polling unhealthy");
+  assert.equal(wakeupErrors, 1, "wakeup failure is reported through its dedicated callback");
   assert.deepEqual(delivered, [event]);
   const reads = commands.filter((command) => command[0] === "XREAD");
   assert.equal(reads.length, 2);
