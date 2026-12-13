@@ -521,7 +521,7 @@ class DocumentSyncManager {
           : null;
         if (entry) {
           entry.retryBlocked = true;
-          entry.synced = false;
+          if (payload.code === "DOCUMENT_STALE") entry.synced = false;
           this.cancelPendingRetry(entry);
         }
       }
@@ -540,7 +540,7 @@ class DocumentSyncManager {
       );
       if (payload.code === "DOCUMENT_STALE" || payload.code === "READ_ONLY") {
         entry.retryBlocked = true;
-        entry.synced = false;
+        if (payload.code === "DOCUMENT_STALE") entry.synced = false;
         this.cancelPendingRetry(entry);
       }
       return;
