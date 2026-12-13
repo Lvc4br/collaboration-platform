@@ -14,6 +14,7 @@ The project has a substantial VS Code collaboration foundation, but it is **not 
 - VS Code extension manifest, English and Brazilian Portuguese localization catalogs, Activity Bar views, commands, settings, README, Apache-2.0 license, and changelog.
 - Invitation-based session creation/joining, rotation/revocation, participant roles, presence, Yjs text synchronization, awareness, reconnect reconciliation, and local durable document recovery.
 - Server persistence and realtime gateway with PostgreSQL-backed session/document/presence state, outbox transport options, idempotent large-transfer replay, socket-scoped ACKs, connection-aware client retry/backoff, and self-hosting assets.
+- Outbox dispatch now publishes independent aggregate heads with bounded concurrency (default 10) instead of serially consuming a shared lease; the focused regression is authored but not executed.
 - Remote extension server URLs require HTTPS; plain HTTP is accepted only for loopback development.
 - Shared terminal is disabled by default. Enabling it executes commands with the host OS user's permissions; it is not an OS sandbox and remains a controlled-pilot feature.
 - On POSIX hosts, the local agent now cleans up the detached shell process group when the shell exits, including background descendants; a regression test is authored but not executed. Windows natural-exit descendant cleanup is not equivalently verified, so shared terminal remains experimental and disabled by default.
