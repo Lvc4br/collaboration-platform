@@ -57,7 +57,15 @@ export class LocalCapabilityBroker extends EventEmitter {
       resourceId: grant.resourceId,
       action: "readOutput"
     }).then(() => {
-      if (!this.#stopped) this.emit(eventName, event);
+      const stillActive = this.#authority.getActiveGrants().some((activeGrant) =>
+        activeGrant.id === event.grantId &&
+        activeGrant.granteeParticipantId === event.recipientParticipantId &&
+        activeGrant.capability === "terminal.session" &&
+        Date.parse(activeGrant.expiresAt) > Date.now()
+      );
+      if (!this.#stopped && stillActive && this.#knownGrants.get(event.grantId) === grant) {
+        this.emit(eventName, event);
+      }
     }).catch(() => {
       this.revokeGrant(event.grantId).catch(() => this.#forceStop());
     });
