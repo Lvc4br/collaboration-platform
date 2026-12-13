@@ -438,6 +438,67 @@ test("Upstash Pub/Sub wakeups drain the durable stream without waiting for the f
 });
 
 
+test("Upstash Pub/Sub reconnect backoff grows when SSE handshakes repeatedly end without messages", async () => {
+  let subscriptionCount = 0;
+  let resolveThirdSubscription;
+  const thirdSubscription = new Promise((resolve) => { resolveThirdSubscription = resolve; });
+  const thirdReaderWaiters = [];
+  const readers = [
+    { async read() { return { done: true }; }, async cancel() {} },
+    { async read() { return { done: true }; }, async cancel() {} },
+    {
+      read() { return new Promise((resolve) => thirdReaderWaiters.push(resolve)); },
+      async cancel() { thirdReaderWaiters.shift()?.({ done: true }); }
+    }
+  ];
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    pubSubEnabled: true,
+    pollIntervalMs: 60_000,
+    fetchImpl: async (url, init) => {
+      if (url.endsWith("/subscribe/collaboration%3Aevents%3Awakeup")) {
+        const index = subscriptionCount++;
+        if (index === 2) resolveThirdSubscription();
+        return {
+          ok: true,
+          statusText: "OK",
+          body: { getReader: () => readers[index] ?? readers[2] }
+        };
+      }
+      const command = JSON.parse(init.body);
+      if (command[0] === "XRANGE") return response([["1733500000000-5", []]]);
+      if (command[0] === "XREAD") return response(null);
+      throw new Error("Unexpected Redis command.");
+    }
+  });
+
+  const unsubscribe = await transport.subscribe({
+    consumerId: "gateway-reconnect-backoff",
+    cursor: "1733500000000-5",
+    onEvent() {}
+  });
+  try {
+    // First failure schedules a 1s retry; the second must schedule 2s.
+    // The previous implementation reset the counter at each HTTP 200 and
+    // would already have attempted a third connection by this point.
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    assert.equal(subscriptionCount, 2,
+      "repeated empty SSE handshakes must not reset exponential reconnect backoff");
+    await Promise.race([
+      thirdSubscription,
+      new Promise((_, reject) => setTimeout(
+        () => reject(new Error("The third reconnect attempt was not scheduled.")), 2_000
+      ))
+    ]);
+    assert.equal(subscriptionCount, 3);
+  } finally {
+    await unsubscribe();
+    await transport.close();
+  }
+});
+
+
 test("Upstash reconnects a dropped Pub/Sub SSE stream and replays missed events from its independent cursor", async () => {
   const commands = [];
   const delivered = [];
