@@ -474,10 +474,7 @@ function activate(context) {
 
   async function countSessionRecoveryOperations(sessionId) {
     const recoveryStore = new DocumentRecoveryStore({ storagePath: context.globalStorageUri.fsPath });
-    const archive = await recoveryStore.exportAll();
-    return archive.journals
-      .filter((journal) => journal.sessionId === sessionId)
-      .reduce((total, journal) => total + journal.operations.length, 0);
+    return recoveryStore.countOperations(sessionId);
   }
 
   function publishPresenceActivity() {
