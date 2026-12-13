@@ -71,6 +71,78 @@ export class PostgresOutboxRepository {
     }));
   }
 
+  async listDeadLetters({ limit = 50 } = {}) {
+    validateLimit(limit);
+    const boundedLimit = Math.min(limit, 100);
+    const result = await this.pool.query(
+      `SELECT event_id, event_type, aggregate_id, aggregate_sequence,
+              attempts, dead_lettered_at, last_error, created_at
+       FROM collaboration_event_outbox
+       WHERE published_at IS NULL AND dead_lettered_at IS NOT NULL
+       ORDER BY dead_lettered_at, outbox_id
+       LIMIT $1`,
+      [boundedLimit]
+    );
+    return result.rows.map((row) => ({
+      eventId: row.event_id,
+      type: row.event_type,
+      aggregateId: row.aggregate_id,
+      sequence: Number(row.aggregate_sequence),
+      attempts: Number(row.attempts),
+      deadLetteredAt: row.dead_lettered_at,
+      lastError: row.last_error,
+      createdAt: row.created_at
+    }));
+  }
+
+  async replayDeadLetter({ eventId, operatorLabel, reason } = {}) {
+    if (typeof eventId !== "string" || !eventId || eventId.length > 256) {
+      throw new TypeError("A valid eventId is required.");
+    }
+    if (typeof operatorLabel !== "string" || !/^[A-Za-z0-9][A-Za-z0-9 ._@:-]{0,79}$/.test(operatorLabel)) {
+      throw new TypeError("operatorLabel must be a short, safe audit label.");
+    }
+    if (typeof reason !== "string" || reason.trim().length < 8 || reason.length > 500) {
+      throw new TypeError("reason must contain between 8 and 500 characters.");
+    }
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const selected = await client.query(
+        `SELECT outbox_id, attempts
+         FROM collaboration_event_outbox
+         WHERE event_id = $1 AND published_at IS NULL AND dead_lettered_at IS NOT NULL
+         FOR UPDATE`,
+        [eventId]
+      );
+      if (selected.rowCount !== 1) {
+        await client.query("ROLLBACK");
+        return { replayed: false, reason: "not_dead_lettered" };
+      }
+      const row = selected.rows[0];
+      await client.query(
+        `INSERT INTO collaboration_event_outbox_audit
+           (outbox_id, event_id, action, operator_label, reason, previous_attempts)
+         VALUES ($1, $2, 'replay', $3, $4, $5)`,
+        [row.outbox_id, eventId, operatorLabel, reason.trim(), Number(row.attempts)]
+      );
+      await client.query(
+        `UPDATE collaboration_event_outbox
+         SET dead_lettered_at = NULL, attempts = 0, available_at = NOW(),
+             locked_by = NULL, locked_until = NULL
+         WHERE outbox_id = $1`,
+        [row.outbox_id]
+      );
+      await client.query("COMMIT");
+      return { replayed: true, eventId, previousAttempts: Number(row.attempts) };
+    } catch (error) {
+      try { await client.query("ROLLBACK"); } catch { /* preserve original error */ }
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   async acknowledge({ workerId, eventId } = {}) {
     validateWorkerId(workerId);
     if (typeof eventId !== "string" || !eventId) throw new TypeError("eventId is required.");
