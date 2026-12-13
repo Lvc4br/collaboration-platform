@@ -55,5 +55,11 @@
   "Could not import local recovery journal: {0}": "Could not import local recovery journal: {0}",
   "The recovery archive exceeds the 90 MiB import safety limit.": "The recovery archive exceeds the 90 MiB import safety limit.",
   "This session has already ended. Its imported recovery edits cannot be replayed to the server.": "This session has already ended. Its imported recovery edits cannot be replayed to the server.",
-  "disableWorkspaceSyncRecoveryError": "Could not save local recovery before disabling workspace sharing: {0}"
+  "disableWorkspaceSyncRecoveryError": "Could not save local recovery before disabling workspace sharing: {0}",
+  "Finish Cleanup": "Finish Cleanup",
+  "The server session has ended. {0} unacknowledged operations remain in local recovery and cannot be sent to this session. Export them before finishing cleanup; the journal will remain on this device.": "The server session has ended. {0} unacknowledged operations remain in local recovery and cannot be sent to this session. Export them before finishing cleanup; the journal will remain on this device.",
+  "Session cleanup is complete. {0} unacknowledged operations remain in local recovery; use Export Recovery to preserve an external copy.": "Session cleanup is complete. {0} unacknowledged operations remain in local recovery; use Export Recovery to preserve an external copy.",
+  "Leave Anyway": "Leave Anyway",
+  "{0} document operations have not been acknowledged by the server. Reconnect/reopen documents and wait for synchronization, or export the local recovery journal before leaving. Leaving anyway keeps the journal on this device but the edits will not be sent to the ended session.": "{0} document operations have not been acknowledged by the server. Reconnect/reopen documents and wait for synchronization, or export the local recovery journal before leaving. Leaving anyway keeps the journal on this device but the edits will not be sent to the ended session.",
+  "{0} operations were edited while leaving and remain unacknowledged in local recovery.": "{0} operations were edited while leaving and remain unacknowledged in local recovery."
 }
