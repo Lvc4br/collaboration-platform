@@ -129,7 +129,7 @@ test("agent shutdown waits for shared shell termination", {
       status: "active", expiresAt: new Date(Date.now() + 60_000).toISOString()
     });
     await client.startTerminal({ terminalId: "terminal-shutdown", grantId, cwd: workspace });
-    const command = `sleep 2; printf orphan > "${marker}"\\n`;
+    const command = `sleep 2; printf orphan > "${marker}"\n`;
     await client.sendTerminalInput({
       terminalId: "terminal-shutdown", grantId, participantId: granteeParticipantId,
       dataBase64: Buffer.from(command).toString("base64")
