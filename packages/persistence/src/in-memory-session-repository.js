@@ -207,7 +207,6 @@ export class InMemorySessionRepository {
   }
 
   async rotateInvitation({ sessionId, actorId, inviteTokenHash, inviteExpiresAt }) {
-
     return this.#operationCoordinator.run(sessionId, async () => {
       const session = this.#sessions.get(sessionId);
       if (!session || session.status !== "active") return false;
@@ -224,7 +223,6 @@ export class InMemorySessionRepository {
   }
 
   async revokeInvitation({ sessionId, actorId }) {
-
     return this.#operationCoordinator.run(sessionId, async () => {
       const session = this.#sessions.get(sessionId);
       if (!session || session.status !== "active") return false;
