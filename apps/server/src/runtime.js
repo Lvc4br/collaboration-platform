@@ -148,6 +148,8 @@ export async function createRuntimeServer({
   let server;
   let eventTransport;
   let dispatchOutbox;
+  let listOutboxDeadLetters;
+  let replayOutboxDeadLetter;
 
   try {
     let repository;
@@ -196,6 +198,8 @@ export async function createRuntimeServer({
 
     if (config.eventTransportMode === "upstash") {
       const outboxRepository = new PostgresOutboxRepository(pool);
+      listOutboxDeadLetters = (options) => outboxRepository.listDeadLetters(options);
+      replayOutboxDeadLetter = (input) => outboxRepository.replayDeadLetter(input);
       const workerId = randomUUID();
       dispatchOutbox = () => dispatchOutboxBatch({
         repository: outboxRepository,
@@ -213,6 +217,8 @@ export async function createRuntimeServer({
       refreshAbsoluteLifetimeMs: config.refreshAbsoluteLifetimeMs,
       onParticipantRoleChanged: (event) => presenceRepository.notifyParticipantRoleChange(event),
       onOutboxDispatch: dispatchOutbox,
+      onOutboxListDeadLetters: listOutboxDeadLetters,
+      onOutboxReplayDeadLetter: replayOutboxDeadLetter,
       outboxDispatchSecret: config.outboxDispatchSecret
     });
     realtime = attachRealtime(server, {
