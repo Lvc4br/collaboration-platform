@@ -80,3 +80,12 @@ An idempotent update receipt can be found before the repository checks the calle
 Duplicate retries now trigger a consistent `getDocumentState()` read inside the document write queue. The gateway applies the authoritative snapshot and journal, verifies that the durable sequence covers the original receipt, updates its local sequence, and fans out the Yjs delta from its pre-reconciliation state vector. The original operation ACK still returns the receipt's original sequence. Large reconciliation deltas use the existing chunked transfer path.
 
 A regression test seeds a remote commit and the retried operation directly in durable storage while leaving the gateway replica stale, then verifies that a connected peer receives both changes after the retry. The test has been authored but not executed.
+
+
+## Follow-up: serialize local and remote awareness reconciliation
+
+A concurrency review found that cross-gateway awareness notifications were serialized through a per-document queue, but a local WebSocket awareness write updated the in-memory cache directly. If an older authoritative read was already in flight, it could complete after the local write and temporarily overwrite the newer cursor/selection state.
+
+Local awareness writes now request an authoritative refresh through the same per-document queue used by remote notifications. The refresh excludes the originating socket from its fan-out, preserving the existing sender behavior. A regression test blocks an older awareness read, commits a newer local state, then checks that peers observe the snapshots in serialized order and finish on the newest state.
+
+The regression test has been authored but not executed. No CI, build, deployment, or remote workflow was run.
