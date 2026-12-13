@@ -156,3 +156,36 @@ test("terminal start revalidates the grantee role and revokes a stale grant", as
   }
 });
 
+test("emergency stop during agent authorization prevents terminal startup", async () => {
+  const root = mkdtempSync(join(tmpdir(), "collaboration-terminal-emergency-race-"));
+  const workspace = join(root, "workspace");
+  mkdirSync(workspace);
+  let releaseAuthorization;
+  let signalAuthorization;
+  const authorizationStarted = new Promise((resolve) => { signalAuthorization = resolve; });
+  const authorizationGate = new Promise((resolve) => { releaseAuthorization = resolve; });
+  const { broker, grant, calls, agent } = setupBroker(workspace);
+  agent.authorize = async (request) => {
+    calls.push(["agentAuthorize", request]);
+    signalAuthorization();
+    await authorizationGate;
+  };
+
+  try {
+    await broker.requestGrant({});
+    const pendingStart = broker.startTerminal({
+      grantId: grant.id, terminalId: "terminal-emergency-race", cwd: workspace
+    });
+    await authorizationStarted;
+    await broker.emergencyStop();
+    releaseAuthorization();
+
+    await assert.rejects(pendingStart, /broker is stopped/i);
+    assert.equal(calls.some(([name]) => name === "startTerminal"), false);
+    assert.ok(calls.some(([name]) => name === "revokeGrant"));
+  } finally {
+    releaseAuthorization();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
