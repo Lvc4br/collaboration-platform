@@ -105,3 +105,8 @@ test("server-confirmed leave with a failed local flush retains an offline recove
   assert.match(extensionSource, /const recoveryOnly = pendingLeave\?\.sessionId === session\?\.sessionId/);
   assert.match(extensionSource, /Local recovery is saved and session cleanup is complete/);
 });
+
+test("session view identifies server-ended sessions with pending local recovery", () => {
+  assert.match(extensionSource, /Server session ended · local recovery pending/);
+  assert.match(extensionSource, /Keep this VS Code window open until pending edits are saved/);
+});
