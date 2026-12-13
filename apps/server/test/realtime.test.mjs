@@ -2403,3 +2403,100 @@ test("document open reconciles a commit racing with cross-gateway replica regist
   }
 });
 
+
+
+test("durable transfer commit still updates the gateway and peers when the sender disconnects during persistence", { timeout: 20000 }, async () => {
+  const documentRepository = new InMemoryDocumentRepository();
+  const originalStoreSnapshot = documentRepository.storeSnapshot.bind(documentRepository);
+  let releasePersistence;
+  let persistenceStarted;
+  const persistenceGate = new Promise(resolve => { releasePersistence = resolve; });
+  const started = new Promise(resolve => { persistenceStarted = resolve; });
+  let gateUsed = false;
+  documentRepository.storeSnapshot = async (input) => {
+    if (!gateUsed) {
+      gateUsed = true;
+      persistenceStarted();
+      await persistenceGate;
+    }
+    return originalStoreSnapshot(input);
+  };
+
+  const env = await setup({ documentRepository });
+  const source = createSharedDocument();
+  let owner;
+  let observer;
+  try {
+    const host = await createSession(env.baseUrl);
+    owner = connect(env.wsUrl, host.accessToken);
+    const ownerQueue = createMessageQueue(owner);
+    await once(owner, "open");
+    await ownerQueue.next("disconnect-during-commit owner snapshot");
+
+    observer = connect(env.wsUrl, host.accessToken);
+    const observerQueue = createMessageQueue(observer);
+    await once(observer, "open");
+    await observerQueue.next("disconnect-during-commit observer snapshot");
+
+    for (const [socket, queue] of [[owner, ownerQueue], [observer, observerQueue]]) {
+      sendEnvelope(socket, "document.open", { documentId: "disconnect-during-commit" }, host.sessionId);
+      assert.equal((await queue.next("document.sync.response")).type, "document.sync.response");
+    }
+
+    source.getText().insert(0, "durable update ".repeat(9000));
+    const update = Buffer.from(source.encodeState());
+    assert.ok(update.byteLength > 64 * 1024);
+    const transferId = randomUUID();
+    const chunkSize = 48 * 1024;
+    sendEnvelope(owner, "document.transfer.start", {
+      documentId: "disconnect-during-commit", transferId, totalBytes: update.byteLength,
+      chunkSize, sha256: createHash("sha256").update(update).digest("hex")
+    }, host.sessionId);
+    for (let index = 0; index < Math.ceil(update.byteLength / chunkSize); index += 1) {
+      const chunk = update.subarray(index * chunkSize, (index + 1) * chunkSize);
+      sendEnvelope(owner, "document.transfer.chunk", {
+        documentId: "disconnect-during-commit", transferId, chunkIndex: index,
+        dataBase64: chunk.toString("base64")
+      }, host.sessionId);
+    }
+    sendEnvelope(owner, "document.transfer.complete", {
+      documentId: "disconnect-during-commit", transferId
+    }, host.sessionId);
+
+    await started;
+    const ownerClosed = once(owner, "close");
+    owner.close();
+    await ownerClosed;
+
+    const outboundStartPromise = observerQueue.next("document.transfer.start");
+    releasePersistence();
+    const outboundStart = await outboundStartPromise;
+    const received = Buffer.alloc(outboundStart.payload.totalBytes);
+    for (let index = 0; index < Math.ceil(received.length / outboundStart.payload.chunkSize); index += 1) {
+      const message = await observerQueue.next("document.transfer.chunk");
+      Buffer.from(message.payload.dataBase64, "base64").copy(
+        received, message.payload.chunkIndex * outboundStart.payload.chunkSize
+      );
+    }
+    const outboundComplete = await observerQueue.next("document.transfer.complete");
+    assert.equal(outboundComplete.payload.transferId, outboundStart.payload.transferId);
+    assert.equal(createHash("sha256").update(received).digest("hex"), outboundStart.payload.sha256);
+
+    const stored = await documentRepository.getDocumentSnapshot({
+      sessionId: host.sessionId, documentId: "disconnect-during-commit"
+    });
+    assert.ok(stored.snapshot);
+    const replica = createSharedDocument();
+    try {
+      replica.applySnapshot(stored.snapshot);
+      assert.equal(replica.getText().toString(), source.getText().toString());
+    } finally {
+      replica.destroy();
+    }
+    observer.close();
+  } finally {
+    releasePersistence();
+    source.destroy();
+    await env.close();
+  }
+});
