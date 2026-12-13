@@ -55,5 +55,11 @@
   "Could not import local recovery journal: {0}": "Não foi possível importar o diário de recuperação local: {0}",
   "The recovery archive exceeds the 90 MiB import safety limit.": "O arquivo de recuperação excede o limite de segurança de importação de 90 MiB.",
   "This session has already ended. Its imported recovery edits cannot be replayed to the server.": "Esta sessão já foi encerrada. As edições de recuperação importadas não podem ser reenviadas ao servidor.",
-  "disableWorkspaceSyncRecoveryError": "Não foi possível salvar a recuperação local antes de desativar o compartilhamento do espaço de trabalho: {0}"
+  "disableWorkspaceSyncRecoveryError": "Não foi possível salvar a recuperação local antes de desativar o compartilhamento do espaço de trabalho: {0}",
+  "Finish Cleanup": "Finalizar limpeza",
+  "The server session has ended. {0} unacknowledged operations remain in local recovery and cannot be sent to this session. Export them before finishing cleanup; the journal will remain on this device.": "A sessão no servidor foi encerrada. Ainda há {0} operações sem confirmação na recuperação local, e elas não podem ser enviadas para esta sessão. Exporte-as antes de finalizar a limpeza; o diário permanecerá neste dispositivo.",
+  "Session cleanup is complete. {0} unacknowledged operations remain in local recovery; use Export Recovery to preserve an external copy.": "A limpeza da sessão foi concluída. Ainda há {0} operações sem confirmação na recuperação local; use Exportar recuperação para guardar uma cópia externa.",
+  "Leave Anyway": "Sair mesmo assim",
+  "{0} document operations have not been acknowledged by the server. Reconnect/reopen documents and wait for synchronization, or export the local recovery journal before leaving. Leaving anyway keeps the journal on this device but the edits will not be sent to the ended session.": "O servidor ainda não confirmou {0} operações de documentos. Reconecte/reabra os documentos e aguarde a sincronização ou exporte o diário de recuperação local antes de sair. Se sair mesmo assim, o diário ficará neste dispositivo, mas as edições não serão enviadas à sessão encerrada.",
+  "{0} operations were edited while leaving and remain unacknowledged in local recovery.": "{0} operações foram editadas durante a saída e continuam sem confirmação na recuperação local."
 }
