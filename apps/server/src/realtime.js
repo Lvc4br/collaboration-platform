@@ -1552,7 +1552,15 @@ export function attachRealtime(server, {
         pendingUpgradeSockets.clear();
         for (const socket of wss.clients) socket.terminate();
         try {
-          await presenceRepository.removeGateway({ gatewayId });
+          // Shutdown must join the same serialized lifecycle queue as presence
+          // registration and event-loss cleanup. Otherwise removeGateway can
+          // finish before an already-started joinPresence commits, leaving a
+          // lease behind after this gateway has closed.
+          const cleanup = gatewayCleanupPromise.then(() =>
+            presenceRepository.removeGateway({ gatewayId })
+          );
+          gatewayCleanupPromise = cleanup.then(() => undefined, () => undefined);
+          await cleanup;
           requestOutboxDispatch();
         } catch { /* leases expire if storage is unavailable */ }
         try { await unsubscribeTransportEvents?.(); } catch { /* shutdown continues */ }
