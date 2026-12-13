@@ -21,7 +21,8 @@
     "selfhost:backup": "node scripts/selfhost-backup.mjs",
     "selfhost:restore": "node scripts/selfhost-restore.mjs",
     "selfhost:backup-prune": "node scripts/selfhost-backup-prune.mjs",
-    "test:all": "npm test && npm run test:extension"
+    "test:all": "npm test && npm run test:extension",
+    "verify": "npm run validate && npm run test:all && npm run lint:extension"
   },
   "dependencies": {
     "@vercel/schedules": "0.0.4"
