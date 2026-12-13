@@ -819,7 +819,16 @@ export function attachRealtime(server, {
           // its atomic snapshot + receipt transaction. On transient persistence
           // failure, the queued operation rejects but the transfer remains
           // retryable until its bounded inactivity timeout or an explicit abort.
-          socket.transferAssembler.commit(payload);
+          try {
+            socket.transferAssembler.commit(payload);
+          } catch (error) {
+            // A disconnect closes the per-socket assembler and releases its
+            // reservation, but it must not roll back a snapshot already
+            // committed by the repository. Continue updating this gateway's
+            // replica and dispatching the durable event; the sender will
+            // recover the missing ACK by replaying the same operation ID.
+            if (socket.readyState === WebSocket.OPEN) throw error;
+          }
           requestOutboxDispatch();
           safeSend(socket, createEnvelope({
             type: "document.transfer.ack",
