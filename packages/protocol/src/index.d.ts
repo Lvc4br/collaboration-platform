@@ -57,7 +57,7 @@ export interface ProtocolErrorPayload {
   code: string;
   message: string;
   transferId?: TransferId;
-  operationId?: string;
+  operationId?: TransferId;
 }
 
 export interface TerminalReference {
