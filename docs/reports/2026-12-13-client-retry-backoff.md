@@ -46,3 +46,5 @@ The leave workflow now attempts active pending operations and checks the persist
 Offline/reconnect transitions now cancel retry timers and mark active document entries unsynced. The extension does not keep retrying against a closed socket or after server-side membership revocation. A successful reconnect reopens documents, obtains a fresh sync response, and resumes the preserved operation IDs. Regression coverage was added for this pause/resume lifecycle.
 
 The recovery export command now waits for pending local journal writes before reading the archive. If the latest local persistence fails, it still exports the last durable journals but explicitly warns that recent edits may be absent.
+
+Session pending-operation counts use a dedicated bounded per-journal scan instead of building the complete export archive. This keeps the leave warning available even when the combined recovery archive exceeds the 64 MiB export cap; each journal is still size-bounded and identity/schema validated before its operation count is trusted.
