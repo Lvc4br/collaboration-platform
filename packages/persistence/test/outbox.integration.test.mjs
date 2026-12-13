@@ -175,6 +175,27 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     );
     assert.ok(deadLetter.rows[0].dead_lettered_at);
     assert.equal(deadLetter.rows[0].last_error, "permanent failure");
+    const replayAudit = await outbox.replayDeadLetter({
+      eventId: deadLetterBatch[0].eventId,
+      operatorLabel: "integration-test",
+      reason: "Verified test transport recovery; replaying the blocked aggregate head."
+    });
+    assert.deepEqual(replayAudit, {
+      replayed: true, eventId: deadLetterBatch[0].eventId, previousAttempts: 2
+    });
+    const auditRows = await pool.query(
+      "SELECT action, operator_label, reason, previous_attempts FROM collaboration_event_outbox_audit WHERE event_id = $1",
+      [deadLetterBatch[0].eventId]
+    );
+    assert.equal(auditRows.rows.length, 1);
+    assert.equal(auditRows.rows[0].action, "replay");
+    assert.equal(auditRows.rows[0].operator_label, "integration-test");
+    assert.equal(auditRows.rows[0].previous_attempts, 2);
+    const replayedHead = await outbox.claim({ workerId: "gateway-replay", limit: 10 });
+    assert.equal(replayedHead.length, 1, "replayed aggregate head becomes eligible again");
+    assert.equal(replayedHead[0].eventId, deadLetterBatch[0].eventId);
+    assert.equal(replayedHead[0].attempts, 1);
+
 
     assert.deepEqual(await documents.compactDocument({
       sessionId, documentId: "outbox-document", snapshot: Uint8Array.from([9, 9]),
