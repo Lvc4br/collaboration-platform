@@ -1,6 +1,6 @@
 # Chunked document transfer
 
-Status: bounded transfer/reassembly primitive implemented; WebSocket routing and editor SDK integration remain subsequent work.
+Status: bounded transfer/reassembly, authenticated WebSocket routing, VS Code integration, persistence-before-ACK, and retry semantics are implemented on the current feature branch. Current-head automated execution and production acceptance remain pending.
 
 ## Why
 
@@ -27,10 +27,13 @@ Chunks may arrive out of order. Identical duplicates are idempotent; conflicting
 - UUID transfer IDs and restricted document identifiers.
 - Canonical base64, exact per-index chunk lengths, and SHA-256 verification.
 - Checksum failure, abort, timeout, and socket close release reserved memory.
-- No resume across reconnects in v1; sender restarts with a new transfer ID.
+- A new WebSocket connection does not continue from the last received chunk. The client restarts the full transfer on the new socket using the same stable operation/transfer ID; the new per-socket assembler starts a fresh bounded reservation and durable idempotency receipts prevent duplicate document application.
 
-The assembler is deliberately independent of WebSocket and Yjs. The gateway must enforce document subscription and editor role on every transfer operation, reject client-originated server sync messages, rate-limit starts/chunks, apply backpressure, and cap outbound queues before transport integration.
+The assembler is deliberately independent of WebSocket and Yjs. The integrated gateway enforces document subscription and editor role on every transfer operation, rejects client-originated server sync messages, rate-limits starts/chunks, applies backpressure, and caps outbound queues. A repeated start on the same socket resumes only an identical declaration; identical chunks may be replayed, while conflicting bytes or changed declarations fail closed. Verified buffers remain reserved until durable commit or bounded cleanup.
 
-## Next integration
+## Remaining validation
 
-The next change adds validated transfer envelopes and gateway routing. It must preserve the current 96 KiB WebSocket frame cap, apply verified payload through existing Yjs validation paths, and stream responses with bounded send queues rather than emitting one large JSON envelope.
+- Execute protocol, realtime, extension, and PostgreSQL integration tests on the current release candidate.
+- Exercise partial-send retry, full replay after transient database failure, sender disconnect during persistence, and reconnect replay on real WebSockets.
+- Confirm memory reservations are released on commit, terminal rejection, abort, timeout, disconnect, and gateway shutdown.
+- Verify the same idempotency behavior against PostgreSQL across two gateways.
