@@ -969,3 +969,72 @@ test("resumes a preserved pending update when the participant regains editor rol
   env.manager.stop();
   empty.destroy();
 });
+
+
+test("flushPendingAndVerify reports operations that did not receive a durable ACK", async () => {
+  const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "collaboration-leave-pending-"));
+  const recoveryStore = new DocumentRecoveryStore({ storagePath });
+  const env = fixture({ recoveryStore });
+  try {
+    env.setConnected(true);
+    env.manager.start();
+    env.manager.openAll();
+    const entry = [...env.manager.entries.values()][0];
+    await entry.recoveryReady;
+    const empty = new Y.Doc();
+    await env.manager.handleMessage({
+      type: "document.sync.response",
+      payload: {
+        documentId: entry.documentId,
+        stateVectorBase64: Buffer.from(Y.encodeStateVector(empty)).toString("base64"),
+        updateBase64: Buffer.from(Y.encodeStateAsUpdate(empty)).toString("base64")
+      }
+    });
+    env.manager.sendDocumentUpdate = async () => false;
+    env.document.text = "must remain in local recovery";
+    env.workspace.fireChange(env.document);
+    await entry.flushPromise;
+    assert.equal(await env.manager.flushPendingAndVerify(), 1);
+    const archive = await recoveryStore.exportAll();
+    assert.equal(archive.journals[0].operations.length, 1);
+    env.manager.stop();
+    empty.destroy();
+  } finally {
+    env.manager.stop();
+    await fs.rm(storagePath, { recursive: true, force: true });
+  }
+});
+
+test("pending operation count includes journals for documents that were closed", async () => {
+  const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "collaboration-closed-pending-"));
+  const recoveryStore = new DocumentRecoveryStore({ storagePath });
+  const env = fixture({ recoveryStore });
+  try {
+    env.setConnected(true);
+    env.manager.start();
+    env.manager.openAll();
+    const entry = [...env.manager.entries.values()][0];
+    await entry.recoveryReady;
+    const empty = new Y.Doc();
+    await env.manager.handleMessage({
+      type: "document.sync.response",
+      payload: {
+        documentId: entry.documentId,
+        stateVectorBase64: Buffer.from(Y.encodeStateVector(empty)).toString("base64"),
+        updateBase64: Buffer.from(Y.encodeStateAsUpdate(empty)).toString("base64")
+      }
+    });
+    env.manager.sendDocumentUpdate = async () => false;
+    env.document.text = "closed document still has pending edits";
+    env.workspace.fireChange(env.document);
+    await entry.flushPromise;
+    env.workspace.fireClose(env.document);
+    assert.equal(env.manager.entries.size, 0);
+    assert.equal(await env.manager.getPendingOperationCount(), 1);
+    env.manager.stop();
+    empty.destroy();
+  } finally {
+    env.manager.stop();
+    await fs.rm(storagePath, { recursive: true, force: true });
+  }
+});
