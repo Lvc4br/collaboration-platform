@@ -38,5 +38,19 @@
   "No local recovery journals were found.": "Nenhum diário de recuperação local foi encontrado.",
   "Export Recovery": "Exportar recuperação",
   "Exported {0} recovery journals.": "Foram exportados {0} diários de recuperação.",
-  "Could not export local recovery journals: {0}": "Não foi possível exportar os diários de recuperação local: {0}"
+  "Could not export local recovery journals: {0}": "Não foi possível exportar os diários de recuperação local: {0}",
+  "importRecoveryCommand": "Colaboração: Importar recuperação local",
+  "Join the original collaboration session before importing its recovery journal.": "Entre na sessão de colaboração original antes de importar o diário de recuperação.",
+  "Select Recovery Archive": "Selecionar arquivo de recuperação",
+  "The selected recovery archive is not valid JSON.": "O arquivo de recuperação selecionado não contém JSON válido.",
+  "The selected recovery archive has an unsupported format.": "O arquivo de recuperação selecionado possui formato não compatível.",
+  "The archive does not contain recovery data for the current session.": "O arquivo não contém dados de recuperação para a sessão atual.",
+  "{0} pending operations": "{0} operações pendentes",
+  "Choose the document journal to import": "Escolha o diário do documento que deseja importar",
+  "Close the selected shared document before importing its recovery journal.": "Feche o documento compartilhado selecionado antes de importar seu diário de recuperação.",
+  "Import pending edits for document {0} into the current session? Existing local recovery data will never be overwritten.": "Importar as edições pendentes do documento {0} para a sessão atual? Os dados de recuperação locais existentes nunca serão sobrescritos.",
+  "Import Recovery": "Importar recuperação",
+  "Imported {0} pending operations. Reload the VS Code window to apply the recovered edits.": "Foram importadas {0} operações pendentes. Recarregue a janela do VS Code para aplicar as edições recuperadas.",
+  "Reload Window": "Recarregar janela",
+  "Could not import local recovery journal: {0}": "Não foi possível importar o diário de recuperação local: {0}"
 }
