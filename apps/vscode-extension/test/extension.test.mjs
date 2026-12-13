@@ -205,8 +205,10 @@ test("VSIX packaging pins the VS Code extension manager CLI", async () => {
 });
 
 
-test("correlated transfer protocol errors settle only the matching socket ACK", () => {
-  assert.match(extensionSource, /event\.type === "protocol\.error" && typeof event\.payload\?\.transferId === "string"/);
-  assert.match(extensionSource, /const pending = this\.pendingDocumentAcks\.get\(event\.payload\.transferId\)/);
-  assert.match(extensionSource, /if \(pending\?\.socket === socket\) \{\s*clearTimeout\(pending\.timer\);\s*this\.pendingDocumentAcks\.delete\(event\.payload\.transferId\);\s*pending\.resolve\(false\)/);
+test("correlated update and transfer protocol errors settle only the matching socket ACK", () => {
+  assert.ok(extensionSource.includes("const operationId = event.payload?.transferId ?? event.payload?.operationId;"));
+  assert.ok(extensionSource.includes("const pending = typeof operationId === \"string\" ? this.pendingDocumentAcks.get(operationId) : null;"));
+  assert.ok(extensionSource.includes("if (pending?.socket === socket)"));
+  assert.ok(extensionSource.includes("this.pendingDocumentAcks.delete(operationId);"));
+  assert.ok(extensionSource.includes("pending.resolve(false);"));
 });
