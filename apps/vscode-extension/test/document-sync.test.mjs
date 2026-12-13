@@ -921,3 +921,37 @@ test("stale transfer errors block automatic retry until a fresh document sync", 
   env.manager.stop();
   empty.destroy();
 });
+
+
+test("resumes a preserved pending update when the participant regains editor role", async () => {
+  const env = fixture();
+  env.manager.retryBaseMs = 10;
+  env.manager.retryMaxMs = 20;
+  env.manager.start();
+  env.manager.openAll();
+  const entry = [...env.manager.entries.values()][0];
+  const empty = new Y.Doc();
+  await env.manager.handleMessage({
+    type: "document.sync.response",
+    payload: {
+      documentId: entry.documentId,
+      stateVectorBase64: Buffer.from(Y.encodeStateVector(empty)).toString("base64"),
+      updateBase64: Buffer.from(Y.encodeStateAsUpdate(empty)).toString("base64")
+    }
+  });
+  let attempts = 0;
+  env.manager.sendDocumentUpdate = async () => { attempts += 1; return attempts > 1; };
+  env.document.text = "edit waits for editor permission";
+  env.workspace.fireChange(env.document);
+  await entry.flushPromise;
+  assert.equal(attempts, 1);
+  assert.ok(entry.retryTimer);
+
+  env.manager.setSession({ ...env.manager.session, role: "viewer" });
+  assert.equal(entry.retryTimer, null, "viewer role cancels background retries");
+  env.manager.setSession({ ...env.manager.session, role: "editor" });
+  assert.equal(attempts, 2, "restored editor role resumes the pending operation");
+  assert.equal(entry.pendingUpdates.length, 0);
+  env.manager.stop();
+  empty.destroy();
+});
