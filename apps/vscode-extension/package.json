@@ -35,7 +35,8 @@
     "onCommand:collaborationPlatform.revokeInvitation",
     "onCommand:collaborationPlatform.requestTerminal",
     "onCommand:collaborationPlatform.emergencyStopSharedTerminal",
-    "onCommand:collaborationPlatform.exportRecovery"
+    "onCommand:collaborationPlatform.exportRecovery",
+    "onCommand:collaborationPlatform.importRecovery"
   ],
   "contributes": {
     "viewsContainers": {
@@ -123,6 +124,11 @@
         "command": "collaborationPlatform.exportRecovery",
         "title": "%exportRecoveryCommand%",
         "icon": "$(export)"
+      },
+      {
+        "command": "collaborationPlatform.importRecovery",
+        "title": "%importRecoveryCommand%",
+        "icon": "$(cloud-download)"
       }
     ],
     "menus": {
