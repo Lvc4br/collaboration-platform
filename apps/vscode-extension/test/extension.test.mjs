@@ -181,3 +181,18 @@ test("extension deactivation awaits the local recovery barrier before realtime t
   assert.ok(startup > teardown, "shutdown handler must be installed before asynchronous startup");
   assert.match(extensionSource, /Extension is shutting down with local recovery persistence still pending/);
 });
+
+
+test("document ACKs are owned by the socket that sent the operation", () => {
+  assert.match(extensionSource, /if \(this\.socket !== socket\) return;/);
+  assert.match(extensionSource, /this\.pendingDocumentAcks\.set\(operationId, pending\)/);
+  assert.match(extensionSource, /const pending = \{ resolve, timer: null, socket \}/);
+  assert.match(extensionSource, /if \(pending\?\.socket === socket\)/);
+  assert.match(extensionSource, /if \(pending\.socket !== socket\) continue/);
+});
+
+test("late send callbacks and timeouts cannot delete a replacement ACK entry", () => {
+  assert.match(extensionSource, /this\.pendingDocumentAcks\.get\(operationId\) !== pending/);
+  assert.match(extensionSource, /const settleAsNotSent = \(\) =>/);
+  assert.match(extensionSource, /Promise\.resolve\(send\(\)\)\.then\(\(sent\) => \{\s*if \(!sent\) settleAsNotSent\(\);\s*\}\)\.catch\(settleAsNotSent\)/);
+});
