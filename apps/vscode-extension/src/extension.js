@@ -592,7 +592,7 @@ function activate(context) {
       realtime.session = updatedSession;
       realtime.updateToken(credentials.accessToken);
     }
-    if (documentSync) documentSync.session = updatedSession;
+    documentSync?.setSession(updatedSession);
     credentialFailureHandled = false;
     scheduleCredentialRefresh(updatedSession);
     return updatedSession;
@@ -759,7 +759,7 @@ function activate(context) {
   async function startRealtime(session, token) {
     const preserveDocumentSync = documentSync?.session?.sessionId === session.sessionId;
     stopRealtime({ preserveDocumentSync });
-    if (documentSync) documentSync.session = session;
+    documentSync?.setSession(session);
     let consent = context.globalState.get(WORKSPACE_SYNC_CONSENT_KEY);
     if (!consent || consent.sessionId !== session.sessionId) {
       const shareWorkspaceFilesLabel = vscode.l10n.t("Share workspace files");
@@ -804,7 +804,7 @@ function activate(context) {
         if (!current || current.role === role) return;
         const updatedSession = { ...current, role };
         await context.globalState.update(SESSION_KEY, updatedSession);
-        if (documentSync) documentSync.session = updatedSession;
+        documentSync?.setSession(updatedSession);
         refresh();
       },
       onDocumentMessage: (event) => documentSync?.handleMessage(event),
