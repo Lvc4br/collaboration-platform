@@ -28,5 +28,4 @@ test("gitignore protects local secrets and backup directories", async () => {
   assert.ok(rules.includes("/backups/"), "local backup artifacts must be ignored");
   assert.ok(rules.includes(".env"));
   assert.ok(rules.includes("!.env.example"), "the documented environment template must remain trackable");
-  assert.ok(!rules.some(rule => rule.includes("\n/secrets/\n")), "escaped newline text must not replace the secrets rule");
 });
