@@ -266,3 +266,11 @@ test("VSIX packaging cannot leave a stale artifact after a failed build", async 
   assert.match(packaging, /const packageInfo = await stat\(outputPath\)/);
   assert.match(packaging, /!packageInfo\.isFile\(\) \|\| packageInfo\.size === 0/);
 });
+
+test("extension manifest declares an existing 128 by 128 PNG package icon", async () => {
+  assert.equal(manifest.icon, "resources/icon.png");
+  const icon = await readFile(new URL("../resources/icon.png", import.meta.url));
+  assert.equal(icon.readUInt32BE(16), 128);
+  assert.equal(icon.readUInt32BE(20), 128);
+  assert.deepEqual([...icon.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+});
