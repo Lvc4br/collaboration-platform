@@ -1,26 +1,41 @@
 import { randomBytes } from "node:crypto";
-import { access, chmod, mkdir, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 const force = process.argv.includes("--force");
 const directory = resolve(process.cwd(), "secrets");
 const passwordPath = resolve(directory, "postgres_password");
 const databaseUrlPath = resolve(directory, "database_url");
+const secretPaths = [passwordPath, databaseUrlPath];
 
-async function exists(path) {
-  try { await access(path); return true; }
-  catch { return false; }
+async function inspectSecretPath(path) {
+  try {
+    const stat = await lstat(path);
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      throw new Error(`Refusing to use a non-regular secret path: ${path}`);
+    }
+    return stat;
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
 }
 
 await mkdir(directory, { recursive: true, mode: 0o700 });
+const directoryStat = await lstat(directory);
+if (directoryStat.isSymbolicLink() || !directoryStat.isDirectory()) {
+  throw new Error("The secrets path must be a real directory, not a symbolic link.");
+}
 await chmod(directory, 0o700);
-if (!force && (await exists(passwordPath) || await exists(databaseUrlPath))) {
+
+const existingSecrets = await Promise.all(secretPaths.map(inspectSecretPath));
+if (!force && existingSecrets.some(Boolean)) {
   throw new Error("Self-hosting secret files already exist. Re-run with --force only if you intend to rotate the database password.");
 }
 
 if (force) {
-  for (const path of [passwordPath, databaseUrlPath]) {
-    if (await exists(path)) await chmod(path, 0o600);
+  for (let index = 0; index < secretPaths.length; index += 1) {
+    if (existingSecrets[index]) await chmod(secretPaths[index], 0o600);
   }
 }
 
