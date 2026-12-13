@@ -1,6 +1,6 @@
 # Implementation Log
 
-Last updated: 2026-11-29
+Last updated: 2026-12-13
 
 This file records the current feature-line state. The current collaborative editing work is in draft PRs #14–#25 and is not merged into `main`. The project remains pre-alpha; passing CI does not imply production readiness.
 
@@ -80,3 +80,13 @@ This file records the current feature-line state. The current collaborative edit
 - PR #18–#19: realtime chunked transfer integration and large-document synchronization.
 - PR #20–#21: VS Code transfer receiver and Yjs workspace text synchronization.
 - PR #23–#25: cursor/selection awareness and Yjs relative cursor anchors.
+
+
+## 2026-12-13 — Recovery and release hardening on preparation branch
+
+- Document recovery barrier now waits for in-flight update ACKs and the journal write scheduled after a successful ACK, including documents closed while an ACK is pending.
+- Realtime ACK entries are socket-owned. Superseded WebSocket open/message/close events are ignored, and delayed timeout/send callbacks cannot delete a replacement retry with the same operation ID.
+- Large inbound transfer declarations can be replayed with the same transfer ID only when document, byte length, chunk size, and SHA-256 are unchanged. Identical chunks can be replayed after completion during bounded persistence retry; conflicting or new bytes remain rejected.
+- Regression tests cover transfer replay after transient storage failure, stale ACK ownership, and recovery barriers. These tests are authored but not executed in this session.
+- VSIX packaging CLI is pinned to `@vscode/vsce@4.1.1`. A committed dependency lockfile, clean package generation, package inspection, and Marketplace icon/publisher checks remain open.
+- GitHub Actions, remote builds, deployments, PR creation, merge, and publication remain frozen until the user confirms CI/CD resources have returned.
