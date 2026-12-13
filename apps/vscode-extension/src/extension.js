@@ -1178,27 +1178,60 @@ function activate(context) {
       }
       try {
         if (pendingLeave?.sessionId === session.sessionId) {
-          // The server already revoked membership in a previous attempt. Finish
-          // only after the local journal can be durably flushed.
+          // The server already revoked membership in a previous attempt. Keep
+          // unacknowledged edits available for export before local cleanup.
           await documentSync?.flushRecovery();
+          const pendingOperations = await documentSync?.getPendingOperationCount() ?? 0;
+          if (pendingOperations > 0) {
+            const exportLabel = vscode.l10n.t("Export Recovery");
+            const finishLabel = vscode.l10n.t("Finish Cleanup");
+            const choice = await vscode.window.showWarningMessage(
+              vscode.l10n.t("The server session has ended. {0} unacknowledged operations remain in local recovery and cannot be sent to this session. Export them before finishing cleanup; the journal will remain on this device.", pendingOperations),
+              { modal: true }, exportLabel, finishLabel
+            );
+            if (choice === exportLabel) {
+              await vscode.commands.executeCommand("collaborationPlatform.exportRecovery");
+              return;
+            }
+            if (choice !== finishLabel) return;
+          }
           stopRealtime();
           await clearCredentials();
           await context.globalState.update(SESSION_KEY, undefined);
           await context.globalState.update(WORKSPACE_SYNC_CONSENT_KEY, undefined);
           await context.globalState.update(LEAVE_RECOVERY_KEY, undefined);
           refresh();
-          void vscode.window.showInformationMessage(vscode.l10n.t("Local recovery is saved and session cleanup is complete."));
+          void vscode.window.showInformationMessage(pendingOperations > 0
+            ? vscode.l10n.t("Session cleanup is complete. {0} unacknowledged operations remain in local recovery; use Export Recovery to preserve an external copy.", pendingOperations)
+            : vscode.l10n.t("Local recovery is saved and session cleanup is complete."));
           return;
         }
 
-        // Persist the local recovery journal before revoking session access.
-        await documentSync?.flushRecovery();
+        // Try to commit every active pending operation before revoking access.
+        const pendingOperations = await documentSync?.flushPendingAndVerify() ?? 0;
+        if (pendingOperations > 0) {
+          const exportLabel = vscode.l10n.t("Export Recovery");
+          const leaveLabel = vscode.l10n.t("Leave Anyway");
+          const choice = await vscode.window.showWarningMessage(
+            vscode.l10n.t("{0} document operations have not been acknowledged by the server. Reconnect/reopen documents and wait for synchronization, or export the local recovery journal before leaving. Leaving anyway keeps the journal on this device but the edits will not be sent to the ended session.", pendingOperations),
+            { modal: true }, exportLabel, leaveLabel
+          );
+          if (choice === exportLabel) {
+            await vscode.commands.executeCommand("collaborationPlatform.exportRecovery");
+            return;
+          }
+          if (choice !== leaveLabel) return;
+        }
         await api(`/v1/sessions/${encodeURIComponent(session.sessionId)}/participants/me`, {
           method: "DELETE", headers: { authorization: `Bearer ${token}` }
         });
         // Capture edits made while the leave request was in flight.
         try {
           await documentSync?.flushRecovery();
+          const remainingOperations = await documentSync?.getPendingOperationCount() ?? 0;
+          if (remainingOperations > 0) {
+            throw new Error(vscode.l10n.t("{0} operations were edited while leaving and remain unacknowledged in local recovery.", remainingOperations));
+          }
         } catch (error) {
           let markerError = null;
           try {
