@@ -23,10 +23,10 @@ test("README accurately describes the persistence integration status", async () 
 
 test("gitignore protects local secrets and backup directories", async () => {
   const ignore = await readFile(new URL("../.gitignore", import.meta.url), "utf8");
-  const rules = ignore.split(/\\r?\\n/).map(rule => rule.trim());
+  const rules = ignore.split(/\r?\n/).map(rule => rule.trim());
   assert.ok(rules.includes("/secrets/"), "the local secrets directory must be ignored as its own rule");
   assert.ok(rules.includes("/backups/"), "local backup artifacts must be ignored");
   assert.ok(rules.includes(".env"));
   assert.ok(rules.includes("!.env.example"), "the documented environment template must remain trackable");
-  assert.ok(!rules.some(rule => rule.includes("\\n/secrets/\\n")), "escaped newline text must not replace the secrets rule");
+  assert.ok(!rules.some(rule => rule.includes("\n/secrets/\n")), "escaped newline text must not replace the secrets rule");
 });
