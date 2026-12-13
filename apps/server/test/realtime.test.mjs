@@ -29,7 +29,11 @@ async function setup({
   accessTokenLifetimeMs,
   refreshIdleLifetimeMs,
   refreshAbsoluteLifetimeMs,
-  now
+  now,
+  onOutboxDispatch,
+  onOutboxListDeadLetters,
+  onOutboxReplayDeadLetter,
+  outboxDispatchSecret
 } = {}) {
   const activePresenceRepository = presenceRepository ?? new InMemoryPresenceRepository();
   const server = createCollaborationServer({
@@ -39,7 +43,11 @@ async function setup({
     ...(refreshIdleLifetimeMs === undefined ? {} : { refreshIdleLifetimeMs }),
     ...(refreshAbsoluteLifetimeMs === undefined ? {} : { refreshAbsoluteLifetimeMs }),
     ...(now === undefined ? {} : { now }),
-    onParticipantRoleChanged: (event) => activePresenceRepository.notifyParticipantRoleChange(event)
+    onParticipantRoleChanged: (event) => activePresenceRepository.notifyParticipantRoleChange(event),
+    ...(onOutboxDispatch === undefined ? {} : { onOutboxDispatch }),
+    ...(onOutboxListDeadLetters === undefined ? {} : { onOutboxListDeadLetters }),
+    ...(onOutboxReplayDeadLetter === undefined ? {} : { onOutboxReplayDeadLetter }),
+    ...(outboxDispatchSecret === undefined ? {} : { outboxDispatchSecret })
   });
   const realtime = attachRealtime(server, {
     repository,
@@ -2539,6 +2547,55 @@ test("durable transfer commit still updates the gateway and peers when the sende
   } finally {
     releasePersistence();
     source.destroy();
+    await env.close();
+  }
+});
+
+
+test("outbox operator endpoints require the shared secret and audit replay requests", async () => {
+  const secret = "outbox-operator-secret-".repeat(2);
+  const calls = [];
+  const env = await setup({
+    onOutboxDispatch: async () => ({ claimed: 0 }),
+    onOutboxListDeadLetters: async ({ limit }) => {
+      calls.push({ action: "list", limit });
+      return [{ eventId: "event/dead", type: "document.updated", attempts: 12 }];
+    },
+    onOutboxReplayDeadLetter: async (input) => {
+      calls.push({ action: "replay", ...input });
+      return { replayed: true, eventId: input.eventId, previousAttempts: 12 };
+    },
+    outboxDispatchSecret: secret
+  });
+  try {
+    const base = env.baseUrl + "/internal/outbox/dead-letters";
+    const unauthorized = await fetch(base);
+    assert.equal(unauthorized.status, 401);
+
+    const listed = await fetch(base + "?limit=7", {
+      headers: { authorization: "Bearer " + secret }
+    });
+    assert.equal(listed.status, 200);
+    assert.deepEqual(calls[0], { action: "list", limit: 7 });
+
+    const replayed = await fetch(base + "/event%2Fdead/replay", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + secret,
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({
+        operatorLabel: "release-operator",
+        reason: "Reviewed upstream fix and approved replay."
+      })
+    });
+    assert.equal(replayed.status, 200);
+    assert.deepEqual(calls[1], {
+      action: "replay", eventId: "event/dead",
+      operatorLabel: "release-operator",
+      reason: "Reviewed upstream fix and approved replay."
+    });
+  } finally {
     await env.close();
   }
 });
