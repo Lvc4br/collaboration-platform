@@ -29,6 +29,7 @@ test("in-memory document journal isolates sessions and deduplicates updates", as
 test("in-memory document writes recheck the participant role at the persistence boundary", async () => {
   let role = "editor";
   const repository = new InMemoryDocumentRepository({
+    operationCoordinator: new SessionOperationCoordinator(),
     authorizeWrite: async ({ sessionId, participantId }) =>
       sessionId === "session-a" && participantId === "participant-a" &&
       ["owner", "editor"].includes(role)
@@ -813,7 +814,9 @@ test("participant joins wait for in-flight authorized document writes", async ()
 
 
 test("in-memory repositories fail closed when authorization is enabled without participant identity", async () => {
+  const operationCoordinator = new SessionOperationCoordinator();
   const repository = new InMemoryDocumentRepository({
+    operationCoordinator,
     authorizeWrite: async () => true
   });
   await repository.ensureDocument({ sessionId: "session-a", documentId: "doc" });
@@ -932,4 +935,10 @@ test("in-memory document reads wait for previously queued writes", async () => {
   assert.equal(readFinished, true);
   assert.equal(state.updates.length, 1);
   assert.deepEqual([...state.updates[0].update], [7]);
+});
+
+test("in-memory authorized repository requires an explicitly shared coordinator", () => {
+  assert.throws(() => new InMemoryDocumentRepository({
+    authorizeWrite: async () => true
+  }), /operationCoordinator is required/);
 });
