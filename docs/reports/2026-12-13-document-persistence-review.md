@@ -64,3 +64,11 @@ A recovery race was identified in the fail-closed cleanup path. It removed all p
 Gateway cleanup is now serialized through a promise chain. New connections wait for the pending gateway cleanup before registering presence. A regression test holds the cleanup operation open, attempts a reconnect, verifies that no new lease is registered early, then releases cleanup and confirms registration proceeds afterward.
 
 The implementation and regression test are committed but have not been executed.
+
+## Follow-up: serialize cleanup against in-flight presence registration
+
+A second race remained after the reconnect-ordering fix: a connection could pass the cleanup-promise wait and begin `joinPresence()`; an event-loss recovery could then enqueue `removeGateway()` while that registration was still in flight. The cleanup could consequently delete the lease created by the overlapping registration.
+
+The gateway now queues the complete presence-registration operation on the same promise chain used by gateway-wide lease cleanup. This establishes one ordering for both directions: registrations already in flight settle before a later cleanup, and registrations arriving during cleanup wait until cleanup completes. A regression scenario blocks the second `joinPresence()`, triggers fail-closed recovery, and checks that cleanup starts only after the registration settles and that no active lease remains afterward.
+
+The regression test was authored but has not been executed. No CI, build, deployment, or remote workflow was run.
