@@ -22,9 +22,15 @@ function setupBroker(workspaceDirectory, { authorizeGate } = {}) {
   };
   const calls = [];
   let grantActive = true;
+  let participantRole = "editor";
   const authority = {
     async requestGrant() { return grant; },
-    async authorize(request) { calls.push(["authorize", request]); if (authorizeGate) await authorizeGate; return true; },
+    async authorize(request) {
+      calls.push(["authorize", request]);
+      if (authorizeGate) await authorizeGate;
+      if (participantRole !== "editor") throw new Error("participant role is no longer editor");
+      return true;
+    },
     getActiveGrants() { return grantActive ? [grant] : []; },
     revoke() { grantActive = false; return true; },
     revokeParticipant() { return 0; },
@@ -44,7 +50,11 @@ function setupBroker(workspaceDirectory, { authorizeGate } = {}) {
     async closeTerminal(value) { calls.push(["closeTerminal", value]); return value; },
     forceTerminate() {}
   });
-  return { broker: new LocalCapabilityBroker({ authority, agent, hostParticipantId: grant.hostParticipantId }), grant, calls, agent };
+  return {
+    broker: new LocalCapabilityBroker({ authority, agent, hostParticipantId: grant.hostParticipantId }),
+    grant, calls, agent,
+    setParticipantRole(role) { participantRole = role; }
+  };
 }
 
 test("terminal broker binds a grant to the canonical workspace directory", async () => {
@@ -120,3 +130,25 @@ test("terminal output is discarded when its grant is revoked during authorizatio
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("terminal start revalidates the grantee role and revokes a stale grant", async () => {
+  const root = mkdtempSync(join(tmpdir(), "collaboration-terminal-role-race-"));
+  const workspace = join(root, "workspace");
+  mkdirSync(workspace);
+  const { broker, grant, calls, setParticipantRole } = setupBroker(workspace);
+  try {
+    await broker.requestGrant({});
+    setParticipantRole("viewer");
+    await assert.rejects(
+      broker.startTerminal({ grantId: grant.id, terminalId: "terminal-role-race", cwd: workspace }),
+      /role is no longer editor/
+    );
+    assert.equal(calls.some(([name]) => name === "startTerminal"), false,
+      "a downgraded participant must not cause a local shell to start");
+    assert.ok(calls.some(([name]) => name === "revokeGrant"),
+      "the stale agent-side grant must also be revoked");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
