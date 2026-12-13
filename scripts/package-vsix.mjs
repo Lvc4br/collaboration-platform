@@ -9,9 +9,6 @@ const extensionRoot = join(repositoryRoot, "apps", "vscode-extension");
 const stagingRoot = await mkdtemp(join(tmpdir(), "collaboration-platform-vsix-"));
 const outputPath = join(extensionRoot, "collaboration-platform.vsix");
 
-// Never leave a previous package looking like the output of a failed build.
-await rm(outputPath, { force: true });
-
 function run(command, args, cwd) {
   const result = spawnSync(command, args, { cwd, stdio: "inherit", shell: process.platform === "win32" });
   if (result.error) throw result.error;
@@ -19,6 +16,9 @@ function run(command, args, cwd) {
 }
 
 try {
+  // Never leave a previous package looking like the output of a failed build.
+  await rm(outputPath, { force: true });
+
   for (const directory of ["src", "resources", "agent"]) {
     await cp(join(extensionRoot, directory), join(stagingRoot, directory), { recursive: true });
   }
