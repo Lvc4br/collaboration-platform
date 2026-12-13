@@ -286,7 +286,14 @@ export function createUpstashStreamsTransport({
               if (firstComma < 0 || secondComma < 0) continue;
               const messageType = data.slice(0, firstComma);
               const channel = data.slice(firstComma + 1, secondComma);
-              if (messageType === "message" && channel === wakeupChannel) await pollOnce();
+              if (messageType === "message" && channel === wakeupChannel) {
+                // Reset backoff only after the SSE connection proves useful.
+                // A successful HTTP handshake followed by immediate EOF must
+                // continue increasing the reconnect delay instead of looping
+                // at the minimum interval forever.
+                subscriber.reconnectAttempt = 0;
+                await pollOnce();
+              }
             }
           }
         }
@@ -314,7 +321,6 @@ export function createUpstashStreamsTransport({
           const reader = response.body?.getReader?.();
           if (!reader) throw new TypeError("Upstash Pub/Sub did not return an event stream.");
           subscriber.wakeupReader = reader;
-          subscriber.reconnectAttempt = 0;
           subscriber.wakeupTask = consumeWakeupStream(reader).catch(async (error) => {
             subscriber.wakeupController = null;
             subscriber.wakeupReader = null;
