@@ -30,3 +30,5 @@ This project is pre-alpha. Versions and features may change before the first sta
 This preview is for controlled development testing only. It is not a stable or production release.
 
 - Correct reconnect retry lifecycle integration and apply role changes through the document-sync manager's session setter.
+
+- Route credential refresh, session replacement and permission changes through the document-sync session setter.
