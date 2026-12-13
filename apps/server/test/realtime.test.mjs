@@ -641,12 +641,15 @@ test("Yjs document sync is session-scoped and viewer writes are rejected", { tim
       replica.destroy();
     }
 
+    const rejectedOperationId = randomUUID();
     sendEnvelope(viewer, "document.update", {
-      documentId: "doc-main", updateBase64: "AQ==", clientSequence: 1
+      documentId: "doc-main", updateBase64: "AQ==", clientSequence: 1,
+      operationId: rejectedOperationId
     }, host.sessionId);
     const rejected = await nextMessage(viewer, "viewer read-only rejection");
     assert.equal(rejected.type, "protocol.error");
     assert.equal(rejected.payload.code, "READ_ONLY");
+    assert.equal(rejected.payload.operationId, rejectedOperationId);
 
     owner.close();
     viewer.close();
