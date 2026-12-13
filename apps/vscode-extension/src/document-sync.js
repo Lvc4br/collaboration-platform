@@ -40,14 +40,13 @@ function canonicalWorkspaceRelativePath(folder, documentUri) {
     canonicalDocument = realpathSync.native(documentPath);
   } catch (error) {
     if (error.code !== "ENOENT") return null;
+    let canonicalParent;
     try {
-      canonicalDocument = path.join(
-        realpathSync.native(path.dirname(documentPath)),
-        path.basename(documentPath)
-      );
-    } catch {
-      return null;
+      canonicalParent = realpathSync.native(path.dirname(documentPath));
+    } catch (parentError) {
+      return parentError.code === "ENOENT" ? undefined : null;
     }
+    canonicalDocument = path.join(canonicalParent, path.basename(documentPath));
   }
 
   const relativePath = path.relative(canonicalWorkspace, canonicalDocument);
