@@ -950,6 +950,7 @@ test("resumes a preserved pending update when the participant regains editor rol
   env.manager.setSession({ ...env.manager.session, role: "viewer" });
   assert.equal(entry.retryTimer, null, "viewer role cancels background retries");
   env.manager.setSession({ ...env.manager.session, role: "editor" });
+  await entry.flushPromise;
   assert.equal(attempts, 2, "restored editor role resumes the pending operation");
   assert.equal(entry.pendingUpdates.length, 0);
   env.manager.stop();
