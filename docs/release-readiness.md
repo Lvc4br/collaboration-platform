@@ -29,14 +29,14 @@ The project has a substantial VS Code collaboration foundation, but it is **not 
 | Two-machine acceptance | Not tested | Two independent machines, real network, session join, role downgrade, simultaneous edits, reconnect, and host shutdown. |
 | Production deployment | Not accepted | HTTPS reverse proxy, PostgreSQL, backups and restore drill, secrets, monitoring, rate limits, and recovery exercise. |
 | Security review | Incomplete | Review auth/session lifecycle, cross-gateway authorization, durable transfer ACK semantics, dependency supply chain, and terminal isolation/removal decision. |
-| Reliability under failure | Not fully verified | Exercise DB outage/restart, gateway loss, delayed event transport, duplicate delivery, and recovery without losing acknowledged edits. |
+| Reliability under failure | Not fully verified | Exercise DB outage/restart, partial and full transfer replay with the same transfer ID, disconnect during durable snapshot persistence, gateway loss, delayed event transport, duplicate delivery, and recovery without losing acknowledged edits. Confirm correlated transfer errors settle the correct pending ACK. |
 | Support and release operations | Incomplete | Public support/security contact, documented compatibility policy, release notes, rollback procedure, and incident handling. |
 
 ## Required acceptance matrix
 
 1. **Extension install:** clean VS Code Stable profile; install local VSIX; activate without errors; confirm localized UI in English and Brazilian Portuguese.
 2. **Collaboration:** two computers on separate networks; create/join/revoke invitation; editor/viewer transitions; reconnect after Wi-Fi loss.
-3. **Documents:** concurrent edits in the same file; large transfer; close/reopen; extension-host restart; machine restart; verify acknowledged edits survive.
+3. **Documents:** concurrent edits in the same file; large transfer; partial-send retry; full start/chunk/complete replay after transient persistence failure; sender disconnect during a durable commit; close/reopen; extension-host restart; machine restart; verify acknowledged edits survive.
 4. **Authorization:** queue a write while downgrading editor to viewer; cross-session document isolation; reject forged session envelopes; verify no unauthorized relay.
 5. **Gateway/transport:** two PostgreSQL-backed gateways; gateway restart; delayed or failed Pub/Sub wakeup; durable polling; outbox ordering and dead-letter behavior.
 6. **Self-hosting:** clean Docker Compose deployment with HTTPS; health check; persistent data after restart; backup and restore; verify no secret appears in logs or repository.
