@@ -36,13 +36,18 @@ function documentIdentity(vscode, document) {
 }
 
 class DocumentSyncManager {
-  constructor({ vscode, session, sendMessage, sendDocumentUpdate, recoveryStore, output }) {
+  constructor({ vscode, session, sendMessage, sendDocumentUpdate, recoveryStore, output, retryBaseMs = 1000, retryMaxMs = 30_000 }) {
+    if (!Number.isSafeInteger(retryBaseMs) || retryBaseMs < 1 || !Number.isSafeInteger(retryMaxMs) || retryMaxMs < retryBaseMs) {
+      throw new RangeError("Document retry delays must be positive safe integers with max >= base.");
+    }
     this.vscode = vscode;
     this.recoveryStore = recoveryStore ?? null;
     this.session = session;
     this.sendMessage = sendMessage;
     this.sendDocumentUpdate = sendDocumentUpdate;
     this.output = output;
+    this.retryBaseMs = retryBaseMs;
+    this.retryMaxMs = retryMaxMs;
     this.entries = new Map();
     this.pendingPersistenceEntries = new Set();
     this.pendingFlushEntries = new Set();
@@ -76,6 +81,9 @@ class DocumentSyncManager {
 
   openAll() {
     for (const entry of this.entries.values()) {
+      this.cancelPendingRetry(entry);
+      entry.retryAttempt = 0;
+      entry.retryBlocked = false;
       entry.synced = false;
       entry.initialSyncing = true;
       entry.openSent = false;
@@ -156,6 +164,9 @@ class DocumentSyncManager {
       clientSequence: 0,
       serverStateVector: null,
       flushing: false,
+      retryAttempt: 0,
+      retryTimer: null,
+      retryBlocked: false,
       applyQueue: Promise.resolve(),
       remoteAwareness: new Map(),
       awarenessTimer: null,
@@ -209,6 +220,7 @@ class DocumentSyncManager {
     if (!entry) return;
     if (entry.openSent) this.sendMessage("document.close", { documentId: entry.documentId });
     if (entry.awarenessTimer) clearTimeout(entry.awarenessTimer);
+    this.cancelPendingRetry(entry);
     this.clearEntryDecorations(entry);
     this.byUri.delete(entry.uriKey);
     this.entries.delete(entry.documentId);
@@ -249,21 +261,65 @@ class DocumentSyncManager {
     void this.flushPending(entry);
   }
 
+  cancelPendingRetry(entry) {
+    if (!entry.retryTimer) return;
+    clearTimeout(entry.retryTimer);
+    entry.retryTimer = null;
+  }
+
+  schedulePendingRetry(entry) {
+    if (entry.retryTimer || entry.retryBlocked || !entry.synced || this.session.role === "viewer" ||
+        entry.pendingUpdates.length === 0 || entry.persistenceError || this.entries.get(entry.documentId) !== entry) return;
+    const delay = Math.min(this.retryBaseMs * (2 ** Math.min(entry.retryAttempt, 10)), this.retryMaxMs);
+    entry.retryAttempt += 1;
+    entry.retryTimer = setTimeout(() => {
+      entry.retryTimer = null;
+      if (this.entries.get(entry.documentId) === entry) void this.flushPending(entry);
+    }, delay);
+    entry.retryTimer.unref?.();
+  }
+
+  setSession(session) {
+    const previousRole = this.session.role;
+    this.session = session;
+    if (session.role === "viewer") {
+      for (const entry of this.entries.values()) this.cancelPendingRetry(entry);
+      return;
+    }
+    if (previousRole === "viewer") {
+      for (const entry of this.entries.values()) {
+        entry.retryBlocked = false;
+        if (entry.synced) void this.flushPending(entry);
+      }
+    }
+  }
+
   async flushPending(entry) {
     if (entry.flushing) return entry.flushPromise;
-    if (!entry.synced || this.session.role === "viewer") return;
+    if (!entry.synced || this.session.role === "viewer" || entry.retryBlocked) return;
+    this.cancelPendingRetry(entry);
     entry.flushing = true;
+    let retryNeeded = false;
     entry.flushPromise = (async () => {
-      while (entry.pendingUpdates.length > 0 && entry.synced) {
+      while (entry.pendingUpdates.length > 0 && entry.synced && !entry.retryBlocked) {
         await entry.persistenceQueue;
         if (entry.persistenceError) break;
         const pending = entry.pendingUpdates[0];
         const nextSequence = entry.clientSequence + 1;
-        const sent = await this.sendDocumentUpdate(entry.documentId, pending.bytes, nextSequence, pending.operationId);
-        if (!sent) break;
+        let sent = false;
+        try {
+          sent = await this.sendDocumentUpdate(entry.documentId, pending.bytes, nextSequence, pending.operationId);
+        } catch (error) {
+          this.output?.appendLine(`Could not send pending update for ${entry.path}: ${error.message}`);
+        }
+        if (!sent) {
+          retryNeeded = true;
+          break;
+        }
         entry.pendingUpdates.shift();
         entry.pendingBytes -= pending.bytes.byteLength;
         entry.clientSequence = nextSequence;
+        entry.retryAttempt = 0;
         try {
           await this.persistPending(entry);
         } catch {
@@ -275,11 +331,13 @@ class DocumentSyncManager {
     try {
       await entry.flushPromise;
     } catch (error) {
+      retryNeeded = true;
       this.output?.appendLine(`Could not synchronize ${entry.path}: ${error.message}`);
     } finally {
       entry.flushing = false;
       entry.flushPromise = null;
       this.pendingFlushEntries.delete(entry);
+      if (retryNeeded) this.schedulePendingRetry(entry);
     }
   }
 
@@ -457,6 +515,16 @@ class DocumentSyncManager {
     const payload = message.payload ?? {};
     if (message.type === "protocol.error") {
       this.output?.appendLine("Server protocol error: " + payload.code + " — " + payload.message);
+      if (payload.code === "DOCUMENT_STALE" || payload.code === "READ_ONLY") {
+        const entry = typeof payload.transferId === "string"
+          ? [...this.entries.values()].find((candidate) => candidate.pendingUpdates.some((item) => item.operationId === payload.transferId))
+          : null;
+        if (entry) {
+          entry.retryBlocked = true;
+          entry.synced = false;
+          this.cancelPendingRetry(entry);
+        }
+      }
       if (payload.code === "DOCUMENT_STALE") {
         this.output?.appendLine(
           "Your editor buffer was not discarded. Keep local edits, reopen the collaboration document to synchronize, then review and retry your changes."
@@ -470,6 +538,11 @@ class DocumentSyncManager {
       this.output?.appendLine(
         `Server did not confirm the pending update for ${entry.path}: ${payload.code} — ${payload.message}`
       );
+      if (payload.code === "DOCUMENT_STALE" || payload.code === "READ_ONLY") {
+        entry.retryBlocked = true;
+        entry.synced = false;
+        this.cancelPendingRetry(entry);
+      }
       return;
     }
     if (message.type === "document.awareness.remove") {
@@ -507,6 +580,9 @@ class DocumentSyncManager {
   }
 
   async finishSync(entry) {
+    this.cancelPendingRetry(entry);
+    entry.retryAttempt = 0;
+    entry.retryBlocked = false;
     entry.initialSyncing = false;
     entry.synced = false;
     if (!entry.initialized) {
@@ -596,6 +672,7 @@ class DocumentSyncManager {
     for (const entry of this.entries.values()) {
       if (entry.openSent) this.sendMessage("document.close", { documentId: entry.documentId });
       if (entry.awarenessTimer) clearTimeout(entry.awarenessTimer);
+      this.cancelPendingRetry(entry);
       this.clearEntryDecorations(entry);
       entry.ydoc.destroy();
     }
