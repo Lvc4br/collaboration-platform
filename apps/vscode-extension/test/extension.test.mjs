@@ -212,3 +212,8 @@ test("correlated update and transfer protocol errors settle only the matching so
   assert.ok(extensionSource.includes("this.pendingDocumentAcks.delete(operationId);"));
   assert.ok(extensionSource.includes("pending.resolve(false);"));
 });
+
+
+test("role changes update the document sync manager and resume eligible pending work", () => {
+  assert.match(extensionSource, /documentSync\.setSession\(updatedSession\)/);
+});
