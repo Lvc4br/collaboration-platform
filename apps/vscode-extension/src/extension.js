@@ -1259,8 +1259,8 @@ function activate(context) {
           }
           const markerWarning = markerError
             ? " The recovery-state marker could not be saved (" + markerError.message + "). Keep this VS Code window open and export local recovery immediately; automatic offline recovery after restart cannot be guaranteed."
-            : " The recovery-state marker was saved; keep VS Code open until local recovery is confirmed.";
-          throw new Error("The server accepted your departure, but local recovery is not yet confirmed. " + markerWarning + " Resolve the storage problem, then run Leave Session again to finish cleanup. " + error.message);
+            : " The recovery-state marker was saved; unacknowledged edits remain in the local recovery journal. Export them before finishing cleanup.";
+          throw new Error("The server accepted your departure, but local recovery needs attention. " + markerWarning + " Run Leave Session again to export recovery or finish local cleanup. " + error.message);
         }
         stopRealtime();
         await clearCredentials();
