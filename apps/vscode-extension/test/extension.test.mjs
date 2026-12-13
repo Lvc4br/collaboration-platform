@@ -83,3 +83,16 @@ test("shared terminal emergency stop command is contributed and activated", () =
   assert.ok(commands.includes("collaborationPlatform.emergencyStopSharedTerminal"));
   assert.ok(manifest.activationEvents.includes("onCommand:collaborationPlatform.emergencyStopSharedTerminal"));
 });
+
+
+test("leaving a session flushes local recovery persistence before revoking access", () => {
+  assert.match(extensionSource, /await documentSync\?\.flushRecovery\(\);[\s\S]*?method: "DELETE"/);
+});
+
+test("document sync exposes an awaited recovery persistence barrier", async () => {
+  const syncSource = await readFile(new URL("../src/document-sync.js", import.meta.url), "utf8");
+  assert.match(syncSource, /async flushRecovery\(\)/);
+  assert.match(syncSource, /await entry\.recoveryReady/);
+  assert.match(syncSource, /await entry\.persistenceQueue/);
+  assert.match(syncSource, /if \(entry\.persistenceError\) throw entry\.persistenceError/);
+});
