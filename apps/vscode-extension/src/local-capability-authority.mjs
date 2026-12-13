@@ -208,6 +208,7 @@ export class LocalCapabilityAuthority {
   #grants = new Map();
   #audit = [];
   #emergencyStopped = false;
+  #emergencyStopGeneration = 0;
 
   constructor({
     sessionId,
@@ -441,6 +442,7 @@ export class LocalCapabilityAuthority {
 
   async emergencyStop({ actorParticipantId }) {
     this.#assertHost(actorParticipantId);
+    this.#emergencyStopGeneration += 1;
     this.#emergencyStopped = true;
     this.revokeSession({ actorParticipantId, reasonCode: "host-revoked" });
     return true;
@@ -448,11 +450,17 @@ export class LocalCapabilityAuthority {
 
   async resetEmergencyStop({ actorParticipantId }) {
     this.#assertHost(actorParticipantId);
+    const generation = this.#emergencyStopGeneration;
     const approved = await this.#promptForConsent(Object.freeze({
       sessionId: this.#sessionId,
       hostParticipantId: this.#hostParticipantId,
       action: "reset-emergency-stop"
     }));
+    if (generation !== this.#emergencyStopGeneration || !this.#emergencyStopped) {
+      throw new CapabilityAuthorizationError(
+        "EMERGENCY_STOP", "Emergency-stop state changed while reset approval was pending."
+      );
+    }
     if (approved !== true) {
       throw new CapabilityAuthorizationError("LOCAL_CONSENT_REQUIRED", "The local host did not approve restarting capabilities.");
     }
