@@ -469,15 +469,19 @@ export class InMemoryDocumentRepository {
   #authorizeWrite;
   #operationCoordinator;
 
-  constructor({ authorizeWrite, operationCoordinator = new SessionOperationCoordinator() } = {}) {
+  constructor({ authorizeWrite, operationCoordinator } = {}) {
     if (authorizeWrite !== undefined && typeof authorizeWrite !== "function") {
       throw new TypeError("authorizeWrite must be a function.");
     }
-    if (!operationCoordinator || typeof operationCoordinator.run !== "function") {
+    if (authorizeWrite && operationCoordinator === undefined) {
+      throw new TypeError("operationCoordinator is required when write authorization is enabled.");
+    }
+    const coordinator = operationCoordinator ?? new SessionOperationCoordinator();
+    if (!coordinator || typeof coordinator.run !== "function") {
       throw new TypeError("operationCoordinator must provide run(sessionId, operation).");
     }
     this.#authorizeWrite = authorizeWrite;
-    this.#operationCoordinator = operationCoordinator;
+    this.#operationCoordinator = coordinator;
   }
 
   #key(sessionId, documentId) {
