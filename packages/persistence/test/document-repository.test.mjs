@@ -810,3 +810,21 @@ test("participant joins wait for in-flight authorized document writes", async ()
   assert.equal(joinFinished, true);
   assert.ok(joined.session.participants.some((participant) => participant.id === "participant-b"));
 });
+
+
+test("in-memory repositories fail closed when authorization is enabled without participant identity", async () => {
+  const repository = new InMemoryDocumentRepository({
+    authorizeWrite: async () => true
+  });
+  await repository.ensureDocument({ sessionId: "session-a", documentId: "doc" });
+
+  await assert.rejects(repository.appendUpdate({
+    sessionId: "session-a", documentId: "doc", updateId: "missing-identity",
+    update: new Uint8Array([1])
+  }), /participantId is required/);
+  await assert.rejects(repository.storeSnapshot({
+    sessionId: "session-a", documentId: "doc", transferId: "missing-identity-snapshot",
+    update: new Uint8Array([1]), snapshot: new Uint8Array([2]), expectedSequence: 0
+  }), /participantId is required/);
+  assert.deepEqual(await repository.getUpdates({ sessionId: "session-a", documentId: "doc" }), []);
+});
