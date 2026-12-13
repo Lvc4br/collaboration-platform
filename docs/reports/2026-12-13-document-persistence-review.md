@@ -89,3 +89,13 @@ A concurrency review found that cross-gateway awareness notifications were seria
 Local awareness writes now request an authoritative refresh through the same per-document queue used by remote notifications. The refresh excludes the originating socket from its fan-out, preserving the existing sender behavior. A regression test blocks an older awareness read, commits a newer local state, then checks that peers observe the snapshots in serialized order and finish on the newest state.
 
 The regression test has been authored but not executed. No CI, build, deployment, or remote workflow was run.
+
+## Follow-up: serialize gateway shutdown against presence registration
+
+A final lifecycle review found that normal gateway shutdown called `removeGateway()` directly, outside the promise chain already used to serialize `joinPresence()` and event-loss cleanup. If shutdown overlapped a registration already inside `joinPresence()`, the cleanup could run before that insert committed. The connection handler had a later closed-socket cleanup path, but shutdown itself did not wait for the in-flight registration to settle.
+
+The shutdown path now appends its final `removeGateway()` operation to the same serialized lifecycle chain and awaits that operation before completing. This makes shutdown wait for any registration already in progress and ensures the final gateway-wide cleanup runs afterward.
+
+A regression test, `gateway shutdown waits for in-flight presence registration before removing leases`, blocks the second registration, starts shutdown, verifies shutdown does not settle or begin cleanup early, then releases the registration and asserts cleanup ordering and an empty active-presence result.
+
+The regression test is authored but **not executed**. No CI, build, deployment, PR, merge, tag, or release was run.
