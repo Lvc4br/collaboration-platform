@@ -19,6 +19,16 @@ export interface DocumentRepository {
     updateId: string;
     update: Uint8Array;
     expectedSequence?: number;
+    participantId?: string;
+  }): Promise<{ stored: boolean; duplicate: boolean; sequence: number }>;
+  storeSnapshot(input: {
+    sessionId: string;
+    documentId: string;
+    transferId: string;
+    update: Uint8Array;
+    snapshot: Uint8Array;
+    expectedSequence: number;
+    participantId?: string;
   }): Promise<{ stored: boolean; duplicate: boolean; sequence: number }>;
   getUpdates(input: { sessionId: string; documentId: string }): Promise<DocumentUpdateRecord[]>;
   compactDocument(input: {
