@@ -946,6 +946,11 @@ test("resumes a preserved pending update when the participant regains editor rol
   await entry.flushPromise;
   assert.equal(attempts, 1);
   assert.ok(entry.retryTimer);
+  await env.manager.handleMessage({ type: "protocol.error", payload: {
+    code: "READ_ONLY", message: "Participant is now read-only.",
+    operationId: entry.pendingUpdates[0].operationId
+  } });
+  assert.equal(entry.retryBlocked, true);
 
   env.manager.setSession({ ...env.manager.session, role: "viewer" });
   assert.equal(entry.retryTimer, null, "viewer role cancels background retries");
