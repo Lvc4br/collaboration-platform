@@ -1582,6 +1582,45 @@ test("revoked participant access closes an already-established websocket on its 
 });
 
 
+test("closing a session revokes an already-established guest websocket on its next message", { timeout: 15000 }, async () => {
+  const env = await setup();
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const ownerSnapshot = nextMessage(owner, "session-close owner snapshot");
+    await once(owner, "open");
+    await ownerSnapshot;
+
+    const join = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Session close guest", inviteToken: host.inviteToken })
+    });
+    assert.equal(join.status, 201);
+    const guest = await join.json();
+    const guestSocket = connect(env.wsUrl, guest.accessToken);
+    const guestSnapshot = nextMessage(guestSocket, "session-close guest snapshot");
+    await once(guestSocket, "open");
+    await guestSnapshot;
+
+    const ownerLeave = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/participants/me`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${host.accessToken}` }
+    });
+    assert.equal(ownerLeave.status, 200);
+    assert.equal((await ownerLeave.json()).status, "closed");
+
+    const closed = once(guestSocket, "close");
+    sendEnvelope(guestSocket, "presence.update", { state: "active" }, host.sessionId);
+    const [code] = await closed;
+    assert.equal(code, 1008);
+    owner.close();
+  } finally {
+    await env.close();
+  }
+});
+
+
 test("realtime document updates are rate limited per connection", { timeout: 15000 }, async () => {
   const env = await setup({ eventRateLimits: { "document.update": 1 } });
   const source = createSharedDocument();
