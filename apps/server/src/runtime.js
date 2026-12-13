@@ -192,7 +192,15 @@ export async function createRuntimeServer({
       presenceRepository = new PostgresPresenceRepository(pool, { outboxEnabled });
     } else {
       repository = new InMemorySessionRepository();
-      documentRepository = new InMemoryDocumentRepository();
+      documentRepository = new InMemoryDocumentRepository({
+        authorizeWrite: async ({ sessionId, participantId }) => {
+          const session = await repository.getSession(sessionId);
+          return session?.status === "active" &&
+            session.participants.some((participant) =>
+              participant.id === participantId && ["owner", "editor"].includes(participant.role)
+            );
+        }
+      });
       presenceRepository = new InMemoryPresenceRepository();
     }
 
