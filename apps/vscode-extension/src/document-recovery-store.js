@@ -125,6 +125,39 @@ class DocumentRecoveryStore {
     return decodeOperations(parsed, sessionId, documentId);
   }
 
+  async countOperations(sessionId) {
+    if (typeof sessionId !== "string" || !sessionId.trim()) {
+      throw new TypeError("A session ID is required to count pending recovery operations.");
+    }
+    const directory = this.path.join(this.storagePath, "document-recovery");
+    let entries;
+    try {
+      entries = await this.fs.readdir(directory, { withFileTypes: true });
+    } catch (error) {
+      if (error.code === "ENOENT") return 0;
+      throw error;
+    }
+    let total = 0;
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+      const filePath = this.path.join(directory, entry.name);
+      const raw = await this.fs.readFile(filePath, "utf8");
+      let parsed;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        throw new Error(`Cannot count corrupted recovery journal: ${entry.name}. No journal was changed.`);
+      }
+      if (!parsed || typeof parsed.sessionId !== "string" || typeof parsed.documentId !== "string" ||
+          entry.name !== encodeIdentity(parsed.sessionId, parsed.documentId) + ".json") {
+        throw new Error(`Cannot count mismatched recovery journal: ${entry.name}. No journal was changed.`);
+      }
+      if (parsed.sessionId !== sessionId) continue;
+      total += decodeOperations(parsed, parsed.sessionId, parsed.documentId).length;
+    }
+    return total;
+  }
+
   async exportAll() {
     const directory = this.path.join(this.storagePath, "document-recovery");
     let entries;
