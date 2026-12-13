@@ -161,6 +161,32 @@ test("does not share a workspace symlink that resolves outside the workspace", {
   }
 });
 
+test("does not share a workspace hard link to an external file", { skip: process.platform === "win32" }, async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "collaboration-workspace-hardlink-"));
+  const workspaceRoot = path.join(root, "workspace");
+  const outsideRoot = path.join(root, "outside");
+  const target = path.join(outsideRoot, "private.txt");
+  const hardLink = path.join(workspaceRoot, "linked-private.txt");
+  await fs.mkdir(workspaceRoot, { recursive: true });
+  await fs.mkdir(outsideRoot, { recursive: true });
+  await fs.writeFile(target, "private content");
+  await fs.link(target, hardLink);
+
+  const env = fixture({ path: "linked-private.txt" });
+  env.workspace.workspaceFolders[0].uri.fsPath = workspaceRoot;
+  env.document.uri.fsPath = hardLink;
+  env.workspace.asRelativePath = (uri) => path.relative(workspaceRoot, uri.fsPath);
+
+  try {
+    env.manager.start();
+    assert.equal(env.manager.entries.size, 0);
+    assert.equal(env.sentMessages.some((message) => message.type === "document.open"), false);
+  } finally {
+    env.manager.stop();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
 test("opens workspace documents, applies remote Yjs sync, and sends local edits without echo", async () => {
   const env = fixture();
   env.manager.start();
