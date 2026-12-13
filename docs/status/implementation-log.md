@@ -109,3 +109,5 @@ This file records the current feature-line state. The current collaborative edit
 - Session recovery counting no longer materializes the full export archive or inherits its 64 MiB aggregate limit; the new per-journal scan validates identity and caps each journal read before counting operations.
 
 - Packaging drift reduction: VSCE CLI and the extension's direct runtime dependencies (ws, yjs) are pinned to exact versions. A committed lockfile is still required to lock transitive dependencies and produce a reproducible clean package.
+
+- Follow-up integration fix: realtime lifecycle now calls `setConnectionAvailable(false)` on every non-connected state and `true` before reopening documents after connect; permission changes use `DocumentSyncManager.setSession()` so role transitions execute retry-resume logic.
