@@ -8,8 +8,13 @@ function validateOptions({ url, token, streamKey, maxLength, batchSize, pollInte
   try { parsed = new URL(url); } catch {
     throw new TypeError("url must be a valid HTTP(S) URL.");
   }
-  if (!["http:", "https:"].includes(parsed.protocol)) {
-    throw new TypeError("url must use HTTP or HTTPS.");
+  const loopbackHosts = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+  if (parsed.protocol !== "https:" &&
+      !(parsed.protocol === "http:" && loopbackHosts.has(parsed.hostname.toLowerCase()))) {
+    throw new TypeError("url must use HTTPS; HTTP is allowed only for loopback development.");
+  }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new TypeError("url must not contain credentials, query parameters, or a fragment.");
   }
   if (typeof token !== "string" || !token.trim()) throw new TypeError("token is required.");
   if (typeof streamKey !== "string" || !streamKey.trim() || streamKey.length > 256) {
