@@ -49,3 +49,10 @@ The source-level checks confirm the resume path, declaration comparison, byte-id
 ## CI/CD constraint
 
 No GitHub Actions, remote builds, deployments, PRs, merges, tags, or Marketplace publication were initiated. Continue static review and test authoring until the user confirms CI/CD resources have returned.
+
+
+## Correlated transfer failures
+
+A further latency issue existed on the failure path: the sender awaited a transfer ACK for up to 15 seconds, while server-side transfer failures were emitted as generic `protocol.error` messages without the transfer ID. The extension could not immediately settle the matching pending ACK. The gateway now includes the validated transfer ID in transfer-specific protocol errors (including rate-limit, role, assembler, and persistence failures). The protocol validator accepts only `code`, `message`, and an optional UUID `transferId`; the extension resolves only the pending ACK owned by the same socket and transfer ID. This avoids waiting for the full ACK timeout and does not allow stale sockets to settle current operations.
+
+Regression coverage now asserts the transfer ID on a transient realtime persistence failure, checks the extension's socket-scoped error settlement, and validates both legacy and correlated protocol.error envelopes while rejecting malformed IDs and unknown fields. These tests are authored, not executed.
