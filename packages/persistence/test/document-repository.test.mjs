@@ -37,7 +37,13 @@ test("in-memory document writes recheck the participant role at the persistence 
     sessionId: "session-a", documentId: "doc", updateId: "denied-write",
     update: new Uint8Array([1]), participantId: "participant-a"
   }), /not authorized/);
+  await assert.rejects(repository.storeSnapshot({
+    sessionId: "session-a", documentId: "doc", transferId: "transfer-denied",
+    update: new Uint8Array([1]), snapshot: new Uint8Array([2]),
+    expectedSequence: 0, participantId: "participant-a"
+  }), /not authorized/);
   assert.deepEqual(await repository.getUpdates({ sessionId: "session-a", documentId: "doc" }), []);
+  assert.equal((await repository.getDocumentSnapshot({ sessionId: "session-a", documentId: "doc" })).sequence, 0);
 
   role = "editor";
   assert.deepEqual(await repository.appendUpdate({
@@ -100,6 +106,16 @@ test("Postgres document writes lock session authorization before touching the jo
   }), /not authorized/);
   assert.equal(calls[1].sql.includes("FOR SHARE OF s, p"), true);
   assert.equal(calls.some((call) => call.sql.includes("INSERT INTO collaboration_document_updates")), false);
+  assert.equal(calls.at(-2).sql, "ROLLBACK");
+
+  calls.length = 0;
+  await assert.rejects(repository.storeSnapshot({
+    sessionId: "session-a", documentId: "doc", transferId: "transfer-denied",
+    update: new Uint8Array([1]), snapshot: new Uint8Array([2]),
+    expectedSequence: 0, participantId: "participant-a"
+  }), /not authorized/);
+  assert.ok(calls[1].sql.includes("FOR SHARE OF s, p"));
+  assert.equal(calls.some((call) => call.sql.includes("UPDATE collaboration_documents SET snapshot_data")), false);
   assert.equal(calls.at(-2).sql, "ROLLBACK");
 
   calls.length = 0;
