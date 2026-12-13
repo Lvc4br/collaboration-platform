@@ -31,5 +31,12 @@
   "Shared terminal · host": "Shared terminal · host",
   "Shared terminal · {0}": "Shared terminal · {0}",
   "The session owner did not approve the shared terminal request.": "The session owner did not approve the shared terminal request.",
-  "{0} requests an interactive shell on this computer. It starts in {1}, but commands run with your OS account's permissions and can access other files outside that folder. Approve only if you trust this participant.": "{0} requests an interactive shell on this computer. It starts in {1}, but commands run with your OS account's permissions and can access other files outside that folder. Approve only if you trust this participant."
+  "{0} requests an interactive shell on this computer. It starts in {1}, but commands run with your OS account's permissions and can access other files outside that folder. Approve only if you trust this participant.": "{0} requests an interactive shell on this computer. It starts in {1}, but commands run with your OS account's permissions and can access other files outside that folder. Approve only if you trust this participant.",
+  "exportRecoveryCommand": "Collaboration: Export Local Recovery",
+  "Recovery exports contain unsent document contents and operation metadata. Store the file securely and share it only with trusted people.": "Recovery exports contain unsent document contents and operation metadata. Store the file securely and share it only with trusted people.",
+  "Continue": "Continue",
+  "No local recovery journals were found.": "No local recovery journals were found.",
+  "Export Recovery": "Export Recovery",
+  "Exported {0} recovery journals.": "Exported {0} recovery journals.",
+  "Could not export local recovery journals: {0}": "Could not export local recovery journals: {0}"
 }
