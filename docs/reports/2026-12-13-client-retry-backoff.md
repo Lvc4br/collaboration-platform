@@ -42,3 +42,5 @@ Tests are authored but not executed. Full extension, realtime, protocol, and Pos
 ## Leave-session recovery safety
 
 The leave workflow now attempts active pending operations and checks the persisted recovery store for every unacknowledged operation in the current session, including journals belonging to documents that were already closed. Before revoking membership, the user is warned and can export recovery or explicitly leave anyway. If edits are made while the leave request is in flight, the post-leave barrier records the existing recovery marker and preserves the manager/journal. A subsequent cleanup attempt offers export before finishing local cleanup; journals remain on the device and are not silently deleted.
+
+Offline/reconnect transitions now cancel retry timers and mark active document entries unsynced. The extension does not keep retrying against a closed socket or after server-side membership revocation. A successful reconnect reopens documents, obtains a fresh sync response, and resumes the preserved operation IDs. Regression coverage was added for this pause/resume lifecycle.
