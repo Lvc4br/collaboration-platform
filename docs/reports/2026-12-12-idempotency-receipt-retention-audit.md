@@ -69,3 +69,16 @@ Therefore:
 5. Add an end-to-end WebSocket test for a committed operation whose ACK is lost, followed by retry after compaction.
 
 No workflow, remote build, deployment, merge, or release was started during this audit.
+
+
+### PostgreSQL integration coverage
+
+A follow-up inspection of `apps/server/test/postgres.integration.test.mjs` confirmed that the real PostgreSQL integration scenario also covers:
+
+- first append and duplicate append returning the original sequence;
+- same operation ID with a different payload being rejected;
+- receipt replay after `compactDocument()` has removed the binary journal row;
+- snapshot-transfer duplicate replay and payload mismatch rejection;
+- subsequent incremental updates receiving a sequence greater than the committed snapshot revision.
+
+This is stronger than the in-memory-only coverage noted above. The integration test requires a PostgreSQL environment and was not executed during this audit. Explicit cross-session and cross-document reuse of the same operation ID is not demonstrated in the inspected integration segment; the schema key and repository predicates provide the isolation structurally.
