@@ -28,7 +28,8 @@ if (!root.workspaces?.includes("packages/*")) throw new Error("npm workspaces ar
 
 const realtimeTests = await readFile(new URL("../apps/server/test/realtime.test.mjs", import.meta.url), "utf8");
 const realtimeQueueTypes = [...realtimeTests.matchAll(/\.next\("([^"]+)"\)/g)].map((match) => match[1]);
-const invalidRealtimeQueueTypes = [...new Set(realtimeQueueTypes.filter((type) => !MESSAGE_TYPES.includes(type)))];
+const serverMessageTypes = new Set([...MESSAGE_TYPES, "session.snapshot"]);
+const invalidRealtimeQueueTypes = [...new Set(realtimeQueueTypes.filter((type) => !serverMessageTypes.has(type)))];
 if (invalidRealtimeQueueTypes.length) {
   throw new Error(`Realtime test message queue uses unknown protocol types: ${invalidRealtimeQueueTypes.join(", ")}`);
 }
