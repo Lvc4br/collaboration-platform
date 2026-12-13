@@ -313,6 +313,10 @@ test("Postgres transferred snapshots advance the durable revision and reject a c
       if (sql.includes("SELECT GREATEST(snapshot_sequence")) {
         return { rows: [{ latest_sequence: String(sequence) }] };
       }
+      if (sql.includes("nextval(pg_get_serial_sequence")) {
+        sequence += 1;
+        return { rows: [{ sequence: String(sequence) }] };
+      }
       if (sql.includes("SELECT payload_hash, hash_algorithm, sequence")) {
         const receipt = receipts.get(values[2]);
         return { rows: receipt ? [receipt] : [] };
@@ -351,6 +355,7 @@ test("Postgres transferred snapshot writes an outbox event atomically", async ()
     async query(sql, values = []) {
       calls.push({ sql, values });
       if (sql.includes("SELECT GREATEST(snapshot_sequence")) return { rows: [{ latest_sequence: "0" }] };
+      if (sql.includes("nextval(pg_get_serial_sequence")) return { rows: [{ sequence: "1" }] };
       if (sql.includes("SELECT payload_hash, hash_algorithm, sequence")) return { rows: [] };
       if (sql.includes("INSERT INTO collaboration_event_aggregate_sequences")) return { rows: [{ last_sequence: "1" }] };
       return { rows: [], rowCount: 1 };
