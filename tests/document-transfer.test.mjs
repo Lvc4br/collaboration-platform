@@ -145,3 +145,60 @@ test("transfer timeout is refreshed by valid chunk activity", async () => {
   assert.equal(assembler.reservedBytes, 0);
   assembler.close();
 });
+
+
+test("restarting an identical transfer declaration resumes the existing reservation", () => {
+  const assembler = new DocumentTransferAssembler();
+  const f = fixture();
+  const initial = start(assembler, f);
+  const firstChunk = f.bytes.subarray(0, f.chunkSize);
+  assembler.addChunk({ transferId: f.transferId, documentId: f.documentId, chunkIndex: 0,
+    dataBase64: firstChunk.toString("base64") });
+  const resumed = start(assembler, f);
+  assert.equal(resumed.resumed, true);
+  assert.equal(resumed.receivedChunks, 1);
+  assert.equal(resumed.completed, false);
+  assert.equal(assembler.activeCount, 1);
+  assert.equal(assembler.reservedBytes, f.bytes.length);
+  sendAll(assembler, f);
+  assert.deepEqual(Buffer.from(assembler.complete(f)), f.bytes);
+  assembler.commit(f);
+  assert.equal(assembler.activeCount, 0);
+  assembler.close();
+});
+
+test("full transfer replay is idempotent after a transient persistence failure", () => {
+  const assembler = new DocumentTransferAssembler();
+  const f = fixture();
+  start(assembler, f);
+  sendAll(assembler, f);
+  assert.deepEqual(Buffer.from(assembler.complete(f)), f.bytes);
+  assembler.retry(f);
+
+  const resumed = start(assembler, f);
+  assert.equal(resumed.resumed, true);
+  assert.equal(resumed.completed, true);
+  assert.equal(resumed.receivedChunks, Math.ceil(f.bytes.length / f.chunkSize));
+  for (let index = 0; index < Math.ceil(f.bytes.length / f.chunkSize); index += 1) {
+    const chunk = f.bytes.subarray(index * f.chunkSize, (index + 1) * f.chunkSize);
+    assert.equal(assembler.addChunk({ transferId: f.transferId, documentId: f.documentId,
+      chunkIndex: index, dataBase64: chunk.toString("base64") }).duplicate, true);
+  }
+  assert.deepEqual(Buffer.from(assembler.complete(f)), f.bytes);
+  assert.equal(assembler.reservedBytes, f.bytes.length);
+  assembler.commit(f);
+  assert.equal(assembler.activeCount, 0);
+  assert.equal(assembler.reservedBytes, 0);
+  assembler.close();
+});
+
+test("a transfer ID cannot be resumed with a different declaration", () => {
+  const assembler = new DocumentTransferAssembler();
+  const f = fixture();
+  start(assembler, f);
+  assert.throws(() => assembler.start({ transferId: f.transferId, documentId: f.documentId,
+    totalBytes: f.bytes.length, chunkSize: f.chunkSize, sha256: "0".repeat(64) }), /different declaration/);
+  assert.equal(assembler.activeCount, 1);
+  assert.equal(assembler.reservedBytes, f.bytes.length);
+  assembler.close();
+});
