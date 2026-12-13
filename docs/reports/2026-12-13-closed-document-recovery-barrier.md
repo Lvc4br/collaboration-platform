@@ -36,3 +36,11 @@ This change covers writes already scheduled for a document before it closes. It 
 The same durability barrier is now applied before the `Disable Workspace Sync` command stops the document manager. If local persistence fails, the command reports the error and leaves sharing/sync state intact instead of tearing down the manager. A static regression test verifies that the barrier precedes manager shutdown and consent-state update.
 
 This prevents a second path from bypassing the recovery guarantee: closing the sharing feature while leaving the collaboration session active.
+
+## Extension Host shutdown
+
+The extension's `deactivate()` now returns the asynchronous shutdown promise. Before realtime teardown, it awaits `DocumentSyncManager.flushRecovery()`, which includes both open documents and recently closed documents that still have pending persistence writes.
+
+If the barrier fails, the extension writes the failure to its output channel, tears down realtime while preserving the document-sync manager for the remainder of shutdown, and rejects the deactivation promise so the failure is not silently reported as a clean shutdown. The VS Code host may still terminate the process; this is a best-effort durability barrier, not a guarantee against forced process termination or operating-system failure.
+
+A static regression test verifies that the handler is installed before asynchronous startup, that deactivation returns its promise, and that the recovery barrier precedes realtime teardown.
