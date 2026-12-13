@@ -672,22 +672,38 @@ test("shared session coordinator orders in-memory writes before role revocation"
   }), /not authorized/);
 });
 
-test("snapshot writes and owner session closure share the authorization queue", async () => {
-  const { sessions, documents } = await createAuthorizedMemoryRepositories();
-  assert.deepEqual(await documents.storeSnapshot({
-    sessionId: "session-race", documentId: "doc", transferId: "initial-snapshot",
+test("snapshot writes serialize with owner session closure", async () => {
+  let releaseAuthorization;
+  let authorizationStarted;
+  const started = new Promise((resolve) => { authorizationStarted = resolve; });
+  const blocked = new Promise((resolve) => { releaseAuthorization = resolve; });
+  const { sessions, documents } = await createAuthorizedMemoryRepositories({
+    beforeAuthorization: async () => {
+      authorizationStarted();
+      await blocked;
+    }
+  });
+
+  const snapshot = documents.storeSnapshot({
+    sessionId: "session-race", documentId: "doc", transferId: "snapshot-before-close",
     update: new Uint8Array([1]), snapshot: new Uint8Array([2]),
     expectedSequence: 0, participantId: "participant-a"
-  }), { stored: true, duplicate: false, sequence: 1 });
-
-  const owner = await sessions.getSession("session-race");
-  assert.equal(owner.status, "active");
-  const closed = await sessions.leaveSession({
-    sessionId: "session-race", participantId: "owner-a", accessTokenHash: "owner-access"
   });
-  assert.equal(closed, "closed");
+  await started;
+
+  let closureFinished = false;
+  const closure = sessions.leaveSession({
+    sessionId: "session-race", participantId: "owner-a", accessTokenHash: "owner-access"
+  }).then((status) => { closureFinished = true; return status; });
+  await Promise.resolve();
+  assert.equal(closureFinished, false, "session closure must wait for the in-flight snapshot");
+
+  releaseAuthorization();
+  assert.deepEqual(await snapshot, { stored: true, duplicate: false, sequence: 1 });
+  assert.equal(await closure, "closed");
+  assert.equal(closureFinished, true);
   await assert.rejects(documents.storeSnapshot({
-    sessionId: "session-race", documentId: "doc", transferId: "after-close",
+    sessionId: "session-race", documentId: "doc", transferId: "snapshot-after-close",
     update: new Uint8Array([3]), snapshot: new Uint8Array([4]),
     expectedSequence: 1, participantId: "participant-a"
   }), /not authorized/);
