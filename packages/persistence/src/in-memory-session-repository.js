@@ -130,22 +130,24 @@ export class InMemorySessionRepository {
     sessionId, inviteTokenHash, participant, accessTokenHash, refreshTokenHash,
     familyId, accessLifetimeMs, refreshIdleLifetimeMs, refreshAbsoluteLifetimeMs
   }) {
-    const invitation = this.#inviteTokens.get(sessionId);
-    if (!invitation || invitation.hash !== inviteTokenHash ||
-        invitation.revokedAt !== null || invitation.expiresAt <= this.#now()) return null;
-    const session = this.#sessions.get(sessionId);
-    if (!session || session.status !== "active") return null;
+    return this.#operationCoordinator.run(sessionId, async () => {
+      const invitation = this.#inviteTokens.get(sessionId);
+      if (!invitation || invitation.hash !== inviteTokenHash ||
+          invitation.revokedAt !== null || invitation.expiresAt <= this.#now()) return null;
+      const session = this.#sessions.get(sessionId);
+      if (!session || session.status !== "active") return null;
 
-    const updated = addParticipant(session, {
-      participantId: participant.id,
-      displayName: participant.displayName
-    }, participant.joinedAt);
-    const credentials = this.#createCredentialFamily({
-      sessionId, participantId: participant.id, accessTokenHash,
-      refreshTokenHash, familyId, accessLifetimeMs, refreshIdleLifetimeMs, refreshAbsoluteLifetimeMs
+      const updated = addParticipant(session, {
+        participantId: participant.id,
+        displayName: participant.displayName
+      }, participant.joinedAt);
+      const credentials = this.#createCredentialFamily({
+        sessionId, participantId: participant.id, accessTokenHash,
+        refreshTokenHash, familyId, accessLifetimeMs, refreshIdleLifetimeMs, refreshAbsoluteLifetimeMs
+      });
+      this.#sessions.set(sessionId, updated);
+      return { session: updated, credentials };
     });
-    this.#sessions.set(sessionId, updated);
-    return { session: updated, credentials };
   }
 
   async rotateRefreshToken({
