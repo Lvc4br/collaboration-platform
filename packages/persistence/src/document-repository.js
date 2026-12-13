@@ -486,34 +486,43 @@ export class InMemoryDocumentRepository {
   }
 
   async ensureDocument(input) {
-    const key = this.#key(input.sessionId, input.documentId);
-    if (!this.#documents.has(key)) {
-      this.#documents.set(key, {
-        snapshot: null, snapshotSequence: 0, sequence: 0,
-        journal: new Map(), receipts: new Map()
-      });
-    }
+
+    return this.#operationCoordinator.run(sessionId, async () => {
+      const key = this.#key(input.sessionId, input.documentId);
+      if (!this.#documents.has(key)) {
+        this.#documents.set(key, {
+          snapshot: null, snapshotSequence: 0, sequence: 0,
+          journal: new Map(), receipts: new Map()
+        });
+      }
+    });
   }
 
   async getDocumentSnapshot({ sessionId, documentId }) {
-    const document = this.#documents.get(this.#key(sessionId, documentId));
-    if (!document) return null;
-    return {
-      snapshot: document.snapshot ? new Uint8Array(document.snapshot) : null,
-      sequence: document.snapshotSequence
-    };
+
+    return this.#operationCoordinator.run(sessionId, async () => {
+      const document = this.#documents.get(this.#key(sessionId, documentId));
+      if (!document) return null;
+      return {
+        snapshot: document.snapshot ? new Uint8Array(document.snapshot) : null,
+        sequence: document.snapshotSequence
+      };
+    });
   }
 
   async getDocumentState({ sessionId, documentId }) {
-    const document = this.#documents.get(this.#key(sessionId, documentId));
-    if (!document) return null;
-    return {
-      snapshot: document.snapshot ? new Uint8Array(document.snapshot) : null,
-      sequence: document.snapshotSequence,
-      updates: [...document.journal].map(([updateId, item]) => ({
-        updateId, update: new Uint8Array(item.update), sequence: item.sequence
-      }))
-    };
+
+    return this.#operationCoordinator.run(sessionId, async () => {
+      const document = this.#documents.get(this.#key(sessionId, documentId));
+      if (!document) return null;
+      return {
+        snapshot: document.snapshot ? new Uint8Array(document.snapshot) : null,
+        sequence: document.snapshotSequence,
+        updates: [...document.journal].map(([updateId, item]) => ({
+          updateId, update: new Uint8Array(item.update), sequence: item.sequence
+        }))
+      };
+    });
   }
 
   async appendUpdate({ sessionId, documentId, updateId, update, expectedSequence, participantId }) {
@@ -554,11 +563,14 @@ export class InMemoryDocumentRepository {
   }
 
   async getUpdates({ sessionId, documentId }) {
-    const document = this.#documents.get(this.#key(sessionId, documentId));
-    if (!document) return [];
-    return [...document.journal].map(([updateId, item]) => ({
-      updateId, update: new Uint8Array(item.update), sequence: item.sequence
-    }));
+
+    return this.#operationCoordinator.run(sessionId, async () => {
+      const document = this.#documents.get(this.#key(sessionId, documentId));
+      if (!document) return [];
+      return [...document.journal].map(([updateId, item]) => ({
+        updateId, update: new Uint8Array(item.update), sequence: item.sequence
+      }));
+    });
   }
 
   async compactDocument({ sessionId, documentId, snapshot, throughSequence }) {
