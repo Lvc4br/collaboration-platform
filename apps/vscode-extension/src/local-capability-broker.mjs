@@ -211,6 +211,20 @@ export class LocalCapabilityBroker extends EventEmitter {
     if (!grant) {
       throw new Error("An active host-approved grant for this exact workspace directory is required.");
     }
+    try {
+      // Re-resolve the grantee's current role immediately before starting the
+      // local process; a grant can outlive the editor role that created it.
+      await this.authorize({
+        grantId,
+        participantId: grant.granteeParticipantId,
+        capability: "terminal.session",
+        resourceId: grant.resourceId,
+        action: "start"
+      });
+    } catch (error) {
+      await this.revokeGrant(grantId).catch(() => this.#forceStop());
+      throw error;
+    }
     return this.#agent.startTerminal({ grantId, terminalId, cwd: canonicalWorkingDirectory });
   }
 
