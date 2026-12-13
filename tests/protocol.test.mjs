@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { createEnvelope, validateEnvelope, PROTOCOL_VERSION } from "../packages/protocol/src/index.js";
 
 const validInput = {
@@ -251,4 +252,19 @@ test("protocol errors may carry a validated transfer ID for immediate retry sett
   assert.equal(validateEnvelope(correlated).valid, true);
   assert.equal(validateEnvelope({ ...correlated, payload: { ...correlated.payload, transferId: "not-a-uuid" } }).valid, false);
   assert.equal(validateEnvelope({ ...correlated, payload: { ...correlated.payload, debug: "unexpected" } }).valid, false);
+});
+
+
+test("public TypeScript declarations cover runtime message families and optional envelope metadata", async () => {
+  const declarations = await readFile(new URL("../packages/protocol/src/index.d.ts", import.meta.url), "utf8");
+  for (const typeName of [
+    "document.sync.request", "document.sync.response", "document.update.ack",
+    "document.update.rejected", "document.transfer.ack", "terminal.request",
+    "terminal.grant", "RealtimeSessionSnapshot", "RealtimeServerMessage", "ProtocolErrorPayload"
+  ]) {
+    assert.ok(declarations.includes(typeName), `TypeScript declarations are missing ${typeName}.`);
+  }
+  assert.match(declarations, /messageId\?: string;[\\s\\S]*sentAt\?: string/);
+  assert.match(declarations, /transferId\?: TransferId/);
+  assert.doesNotMatch(declarations, /documentUri: string;\\s*updateBase64/);
 });
