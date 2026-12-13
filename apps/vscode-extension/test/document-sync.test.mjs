@@ -116,9 +116,9 @@ function fixture({ text = "", role = "owner", path = "src/app.js", recoveryStore
       sentMessages.push({ type, payload });
       return true;
     },
-    sendDocumentUpdate: async (documentId, update, sequence) => {
+    sendDocumentUpdate: async (documentId, update, sequence, operationId) => {
       if (!connected) return false;
-      sentUpdates.push({ documentId, update: new Uint8Array(update), sequence });
+      sentUpdates.push({ documentId, update: new Uint8Array(update), sequence, operationId });
       return true;
     },
     output: { appendLine() {} }
@@ -486,6 +486,74 @@ test("pending document updates are retained until ACK and reuse the operation ID
   assert.equal(entry.pendingUpdates.length, 0, "matching ACK clears the pending operation");
   env.manager.stop();
   empty.destroy();
+});
+
+
+test("replays the same operation idempotently when the server committed an update but its ACK was lost", async () => {
+  const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "collaboration-ambiguous-ack-"));
+  const recoveryStore = new DocumentRecoveryStore({ storagePath });
+  const server = new Y.Doc();
+  let first;
+  let second;
+  try {
+    first = fixture({ recoveryStore });
+    first.setConnected(true);
+    first.manager.start();
+    first.manager.openAll();
+    const firstEntry = [...first.manager.entries.values()][0];
+    await firstEntry.recoveryReady;
+    await first.manager.handleMessage({
+      type: "document.sync.response",
+      payload: {
+        documentId: firstEntry.documentId,
+        stateVectorBase64: Buffer.from(Y.encodeStateVector(server)).toString("base64"),
+        updateBase64: Buffer.from(Y.encodeStateAsUpdate(server)).toString("base64")
+      }
+    });
+
+    first.manager.sendDocumentUpdate = async (documentId, update, sequence, operationId) => {
+      first.sentUpdates.push({ documentId, update: new Uint8Array(update), sequence, operationId });
+      // Simulate durable server acceptance followed by a lost ACK/connection.
+      Y.applyUpdate(server, update);
+      return false;
+    };
+    first.document.text = "accepted before disconnect";
+    first.workspace.fireChange(first.document);
+    await firstEntry.persistenceQueue;
+    await firstEntry.flushPromise;
+    assert.equal(firstEntry.pendingUpdates.length, 1);
+    const operationId = firstEntry.pendingUpdates[0].operationId;
+    assert.equal(first.sentUpdates[0].operationId, operationId);
+    first.manager.stop();
+
+    second = fixture({ text: "accepted before disconnect", recoveryStore });
+    second.setConnected(true);
+    second.manager.start();
+    second.manager.openAll();
+    const restored = [...second.manager.entries.values()][0];
+    await restored.recoveryReady;
+    await second.manager.handleMessage({
+      type: "document.sync.response",
+      payload: {
+        documentId: restored.documentId,
+        stateVectorBase64: Buffer.from(Y.encodeStateVector(server)).toString("base64"),
+        updateBase64: Buffer.from(Y.encodeStateAsUpdate(server)).toString("base64")
+      }
+    });
+    await restored.flushPromise;
+
+    assert.equal(second.sentUpdates.length, 1);
+    assert.equal(second.sentUpdates[0].operationId, operationId, "replay must preserve the original idempotency key");
+    assert.equal(server.getText("content").toString(), "accepted before disconnect");
+    assert.equal(restored.text.toString(), "accepted before disconnect");
+    assert.equal(restored.pendingUpdates.length, 0);
+    assert.deepEqual(await recoveryStore.load("session-1", restored.documentId), []);
+  } finally {
+    first?.manager.stop();
+    second?.manager.stop();
+    server.destroy();
+    await fs.rm(storagePath, { recursive: true, force: true });
+  }
 });
 
 test("restores pending Yjs updates after Extension Host restart and clears the journal only after ACK", async () => {
