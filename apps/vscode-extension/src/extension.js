@@ -614,7 +614,7 @@ function activate(context) {
           realtime.session = updatedSession;
           realtime.updateToken(latest.accessToken);
         }
-        if (documentSync) documentSync.session = updatedSession;
+        if (documentSync) documentSync.setSession(updatedSession);
         scheduleCredentialRefresh(updatedSession);
         return latest;
       }
