@@ -57,7 +57,7 @@ For local-only use, continue with the base `compose.yaml` and do not start the p
 
 ## Secret rotation
 
-The initializer refuses to overwrite existing secret files and rejects symbolic links or non-regular files in the secret paths, including when `--force` is supplied. Running `npm run selfhost:init -- --force` replaces regular secret files, but does not change the password already stored inside PostgreSQL. Use that option only before the first deployment or as part of a coordinated database password rotation. After rotation, update both the database role password and the connection URL file before restarting the server.
+The initializer refuses to overwrite existing secret files and rejects symbolic links, hard links, and non-regular files in the secret paths, including when `--force` is supplied. Running `npm run selfhost:init -- --force` replaces regular secret files, but does not change the password already stored inside PostgreSQL. Use that option only before the first deployment or as part of a coordinated database password rotation. After rotation, update both the database role password and the connection URL file before restarting the server.
 
 ## Operations
 
