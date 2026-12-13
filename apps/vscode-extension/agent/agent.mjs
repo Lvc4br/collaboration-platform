@@ -161,19 +161,23 @@ function terminateTerminal(terminal) {
 }
 
 function terminateRemainingProcessGroup(terminal) {
-  if (process.platform === "win32" || !terminal?.child.pid) return;
+  if (process.platform === "win32" || !terminal?.child.pid) return Promise.resolve();
   const processGroupId = terminal.child.pid;
   try {
     // A shell can exit while background descendants remain in its detached
     // process group. Reap that group as part of terminal lifecycle cleanup.
     process.kill(-processGroupId, "SIGTERM");
   } catch {
-    return;
+    return Promise.resolve();
   }
-  const forceTimer = setTimeout(() => {
-    try { process.kill(-processGroupId, "SIGKILL"); } catch {}
-  }, 1_500);
-  forceTimer.unref?.();
+  return new Promise((resolve) => {
+    // Keep this timer referenced: shutdown must not exit before the final
+    // process-group kill has run.
+    setTimeout(() => {
+      try { process.kill(-processGroupId, "SIGKILL"); } catch {}
+      resolve();
+    }, 1_500);
+  });
 }
 
 function terminateAllTerminals() {
@@ -280,7 +284,7 @@ function startTerminal(payload, requestId) {
   });
   child.on("exit", (exitCode, signal) => {
     if (terminal.expiryTimer) clearTimeout(terminal.expiryTimer);
-    terminateRemainingProcessGroup(terminal);
+    const processGroupCleanup = terminateRemainingProcessGroup(terminal);
     terminals.delete(terminal.terminalId);
     if (process.connected) {
       sendEvent("terminal.exit", {
@@ -291,7 +295,7 @@ function startTerminal(payload, requestId) {
         ...(signal ? { signal } : {})
       });
     }
-    maybeFinishShutdown();
+    processGroupCleanup.finally(() => maybeFinishShutdown());
   });
   send(requestId, "agent.ack", {
     acknowledgedType: "terminal.start",
