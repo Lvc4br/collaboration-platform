@@ -87,12 +87,12 @@ The gateway automatically creates snapshots after 500 journal entries or 1 MiB o
 
 - Snapshot compaction bounds journal replay and retained update rows; snapshot and sync responses are still subject to transport-size limits.
 - CI now provisions PostgreSQL 16 and exercises migrations, journal replay, idempotency conflicts, and session-delete cascades when the integration database URL is present.
-- PostgreSQL snapshot/compaction tests are wired into the PostgreSQL 16 CI service but have not yet been observed passing on this stacked branch.
+- PostgreSQL snapshot/compaction tests are wired into the PostgreSQL 16 CI service. Historical green checks apply only to their recorded commit SHAs; the current preparation head must be revalidated after the explicit CI/CD resource freeze is lifted.
 - PostgreSQL-backed multi-instance document fan-out uses a dedicated `LISTEN collaboration_document_events` connection per gateway. Successful journal appends and snapshot transfers publish a compact `NOTIFY` event in the same transaction as the durable write. Other gateways reload the committed snapshot/journal, merge the Yjs state into their local replica, and broadcast only the resulting state-vector diff to subscribers. The notification contains identifiers and sequence metadata only; document bytes remain in PostgreSQL, avoiding PostgreSQL's small NOTIFY payload limit.
 - Event subscription is established before the HTTP listener accepts traffic. Listener connection failures therefore fail startup closed in PostgreSQL mode. If a gateway cannot reload or apply a committed event, it closes subscribers with 1011 so clients reconnect and recover from durable storage.
 - The originating gateway advances its local sequence before its own post-commit notification is handled; duplicate notifications are harmless. Optimistic sequence checks still reject stale concurrent writes with `DOCUMENT_STALE`, and the VS Code adapter preserves the editor buffer while instructing the user to synchronize and review/retry local edits.
 - This fan-out covers durable document updates and transferred snapshots. Participant join/leave and active connection counts are distributed through PostgreSQL presence leases. Ephemeral presence.update payloads and Yjs awareness remain gateway-local, and global connection admission limits are still enforced per gateway.
-- Active permission changes are not yet propagated to already-connected sockets.
+- Owner-authorized permission changes are propagated across gateways through the presence notification channel. Each gateway re-reads authoritative participant state and connected clients update local UI/read-write mode; the server still revalidates authorization on every realtime operation.
 - Filesystem writes, workspace path authorization, and editor-specific file lifecycle remain outside this milestone.
 
 
