@@ -141,6 +141,10 @@ class DocumentRecoveryStore {
     for (const entry of entries) {
       if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
       const filePath = this.path.join(directory, entry.name);
+      const stat = await this.fs.stat(filePath);
+      if (stat.size > MAX_EXPORT_ARCHIVE_BYTES) {
+        throw new RangeError(`Cannot count oversized recovery journal: ${entry.name} exceeds the 90 MiB safety limit.`);
+      }
       const raw = await this.fs.readFile(filePath, "utf8");
       let parsed;
       try {
