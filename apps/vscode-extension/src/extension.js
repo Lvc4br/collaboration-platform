@@ -1052,6 +1052,9 @@ function activate(context) {
         return;
       }
       try {
+        // Persist the local recovery journal before revoking session access.
+        // If this fails, keep the session active so the user can retry safely.
+        await documentSync?.flushRecovery();
         await api(`/v1/sessions/${encodeURIComponent(session.sessionId)}/participants/me`, {
           method: "DELETE", headers: { authorization: `Bearer ${token}` }
         });
