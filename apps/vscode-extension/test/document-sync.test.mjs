@@ -850,3 +850,74 @@ test("recovery barrier waits for a pending journal write after its document is c
   assert.equal(barrierFinished, true);
   env.manager.stop();
 });
+
+
+test("automatically retries a transient send failure with the same operation ID", async () => {
+  const env = fixture();
+  env.manager.retryBaseMs = 10;
+  env.manager.retryMaxMs = 20;
+  env.manager.start();
+  env.manager.openAll();
+  const entry = [...env.manager.entries.values()][0];
+  const empty = new Y.Doc();
+  await env.manager.handleMessage({
+    type: "document.sync.response",
+    payload: {
+      documentId: entry.documentId,
+      stateVectorBase64: Buffer.from(Y.encodeStateVector(empty)).toString("base64"),
+      updateBase64: Buffer.from(Y.encodeStateAsUpdate(empty)).toString("base64")
+    }
+  });
+
+  const attempts = [];
+  env.manager.sendDocumentUpdate = async (documentId, update, sequence, operationId) => {
+    attempts.push({ documentId, sequence, operationId });
+    return attempts.length > 1;
+  };
+  env.document.text = "retry without another edit";
+  env.workspace.fireChange(env.document);
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(attempts.length, 2, "a transient failure should retry automatically");
+  assert.equal(attempts[0].operationId, attempts[1].operationId, "the retry must keep the idempotency key");
+  assert.equal(entry.pendingUpdates.length, 0);
+  assert.equal(entry.retryTimer, null);
+  env.manager.stop();
+  empty.destroy();
+});
+
+test("stale transfer errors block automatic retry until a fresh document sync", async () => {
+  const env = fixture();
+  env.manager.retryBaseMs = 10;
+  env.manager.retryMaxMs = 20;
+  env.manager.start();
+  env.manager.openAll();
+  const entry = [...env.manager.entries.values()][0];
+  const empty = new Y.Doc();
+  const syncPayload = {
+    documentId: entry.documentId,
+    stateVectorBase64: Buffer.from(Y.encodeStateVector(empty)).toString("base64"),
+    updateBase64: Buffer.from(Y.encodeStateAsUpdate(empty)).toString("base64")
+  };
+  await env.manager.handleMessage({ type: "document.sync.response", payload: syncPayload });
+
+  let attempts = 0;
+  env.manager.sendDocumentUpdate = async () => { attempts += 1; return false; };
+  env.document.text = "stale local operation";
+  env.workspace.fireChange(env.document);
+  await entry.flushPromise;
+  const operationId = entry.pendingUpdates[0].operationId;
+  await env.manager.handleMessage({ type: "protocol.error", payload: {
+    code: "DOCUMENT_STALE", message: "A newer document version exists.", transferId: operationId
+  } });
+  assert.equal(entry.retryBlocked, true);
+  assert.equal(entry.synced, false);
+  assert.equal(entry.retryTimer, null);
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(attempts, 1, "stale content must not be replayed without synchronization");
+
+  await env.manager.handleMessage({ type: "document.sync.response", payload: syncPayload });
+  assert.equal(entry.retryBlocked, false);
+  assert.equal(attempts, 2, "a fresh server state allows the preserved operation to be retried");
+  env.manager.stop();
+  empty.destroy();
+});
