@@ -2590,6 +2590,12 @@ test("outbox operator endpoints require the shared secret and audit replay reque
       })
     });
     assert.equal(replayed.status, 200);
+    const invalidReason = await fetch(base + "/event%2Fdead/replay", {
+      method: "POST",
+      headers: { authorization: "Bearer " + secret, "content-type": "application/json" },
+      body: JSON.stringify({ operatorLabel: "release-operator", reason: "bad" })
+    });
+    assert.equal(invalidReason.status, 400);
     assert.deepEqual(calls[1], {
       action: "replay", eventId: "event/dead",
       operatorLabel: "release-operator",
