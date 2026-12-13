@@ -3292,9 +3292,9 @@ test("presence lease removal reconciles cached document awareness on the gateway
     owner = connect(env.wsUrl, host.accessToken);
     const ownerQueue = createMessageQueue(owner);
     await once(owner, "open");
-    await ownerQueue.next("awareness reconciliation owner snapshot");
+    await ownerQueue.next("session.snapshot");
     sendEnvelope(owner, "document.open", { documentId: "presence-expiry-awareness" }, host.sessionId);
-    await ownerQueue.next("awareness reconciliation owner document sync");
+    await ownerQueue.next("document.sync.response");
 
     const state = { cursor: { line: 4, character: 2 } };
     sendEnvelope(owner, "document.awareness", {
@@ -3312,11 +3312,11 @@ test("presence lease removal reconciles cached document awareness on the gateway
     viewer = connect(env.wsUrl, guest.accessToken);
     const viewerQueue = createMessageQueue(viewer);
     await once(viewer, "open");
-    await viewerQueue.next("awareness reconciliation viewer snapshot");
+    await viewerQueue.next("session.snapshot");
     sendEnvelope(viewer, "document.open", {
       documentId: "presence-expiry-awareness"
     }, host.sessionId);
-    await viewerQueue.next("awareness reconciliation viewer document sync");
+    await viewerQueue.next("document.sync.response");
     const cached = await viewerQueue.next("document.awareness");
     assert.equal(cached.type, "document.awareness");
     assert.deepEqual(cached.payload.state, state);
