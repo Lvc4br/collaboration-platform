@@ -279,6 +279,15 @@ class DocumentSyncManager {
     entry.retryTimer.unref?.();
   }
 
+  setConnectionAvailable(available) {
+    if (available) return;
+    for (const entry of this.entries.values()) {
+      entry.synced = false;
+      entry.openSent = false;
+      this.cancelPendingRetry(entry);
+    }
+  }
+
   setSession(session) {
     const previousRole = this.session.role;
     this.session = session;
