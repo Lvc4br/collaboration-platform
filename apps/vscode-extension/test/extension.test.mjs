@@ -110,3 +110,13 @@ test("session view identifies server-ended sessions with pending local recovery"
   assert.match(extensionSource, /Server session ended · local recovery pending/);
   assert.match(extensionSource, /Keep this VS Code window open until pending edits are saved/);
 });
+
+
+test("local recovery export command is contributed and activated", () => {
+  const commands = manifest.contributes.commands.map(command => command.command);
+  assert.ok(commands.includes("collaborationPlatform.exportRecovery"));
+  assert.ok(manifest.activationEvents.includes("onCommand:collaborationPlatform.exportRecovery"));
+  assert.match(extensionSource, /recoveryStore\.exportAll\(\)/);
+  assert.match(extensionSource, /showSaveDialog/);
+  assert.match(extensionSource, /Recovery exports contain unsent document contents/);
+});
