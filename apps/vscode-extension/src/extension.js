@@ -1086,6 +1086,11 @@ function activate(context) {
           void vscode.window.showWarningMessage(vscode.l10n.t("Join the original collaboration session before importing its recovery journal."));
           return;
         }
+        const pendingLeave = context.globalState.get(LEAVE_RECOVERY_KEY);
+        if (pendingLeave?.sessionId === session.sessionId) {
+          void vscode.window.showWarningMessage(vscode.l10n.t("This session has already ended. Its imported recovery edits cannot be replayed to the server."));
+          return;
+        }
         const files = await vscode.window.showOpenDialog({
           canSelectMany: false,
           openLabel: vscode.l10n.t("Select Recovery Archive"),
