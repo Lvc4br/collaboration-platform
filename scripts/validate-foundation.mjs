@@ -56,6 +56,7 @@ for (const file of [
   "resources/icon.png",
   "agent/agent.mjs",
   "README.md",
+  "CHANGELOG.md",
   "LICENSE",
   "package.nls.json",
   "package.nls.pt-br.json",
