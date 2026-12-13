@@ -301,7 +301,7 @@ export function attachRealtime(server, {
     }
   }
 
-  async function syncDocumentAwareness(sessionId, documentId) {
+  async function syncDocumentAwareness(sessionId, documentId, except) {
     const entry = documents.get(documentKey(sessionId, documentId));
     if (!entry) return;
     // Notifications are wake-up signals and can be delivered concurrently.
@@ -320,7 +320,7 @@ export function attachRealtime(server, {
           sessionId,
           senderId: "server",
           payload: { documentId, participantId }
-        }));
+        }), except);
       }
 
       for (const item of online) {
@@ -332,7 +332,7 @@ export function attachRealtime(server, {
           sessionId,
           senderId: item.participantId,
           payload: { documentId, state: item.state }
-        }));
+        }), except);
       }
     });
     entry.awarenessQueue = operation.catch(() => {});
@@ -938,13 +938,10 @@ export function attachRealtime(server, {
         socket.close(1008, "Realtime presence lease expired.");
         return;
       }
-      entry.awareness.set(participant.id, payload.state);
-      broadcastDocument(entry, createEnvelope({
-        type: "document.awareness",
-        sessionId: socket.sessionId,
-        senderId: participant.id,
-        payload
-      }), socket);
+      // Route local writes through the same serialized authoritative snapshot
+      // queue as remote notifications. A read started before this commit must
+      // never overwrite the newer state in the gateway's awareness cache.
+      await syncDocumentAwareness(socket.sessionId, documentId, socket);
       return;
     }
 
