@@ -1340,16 +1340,16 @@ test("local awareness writes cannot be overwritten by an in-flight stale awarene
     owner = connect(env.wsUrl, host.accessToken);
     const ownerQueue = createMessageQueue(owner);
     await once(owner, "open");
-    await ownerQueue.next("awareness queue owner snapshot");
+    await ownerQueue.next("session.snapshot");
 
     observer = connect(env.wsUrl, host.accessToken);
     const observerQueue = createMessageQueue(observer);
     await once(observer, "open");
-    await observerQueue.next("awareness queue observer snapshot");
+    await observerQueue.next("session.snapshot");
 
     for (const [socket, queue] of [[owner, ownerQueue], [observer, observerQueue]]) {
       sendEnvelope(socket, "document.open", { documentId: "awareness-queue-race" }, host.sessionId);
-      assert.equal((await queue.next("awareness queue document sync")).type, "document.sync.response");
+      assert.equal((await queue.next("document.sync.response")).type, "document.sync.response");
     }
 
     const firstState = { cursor: { line: 1, character: 1 } };
@@ -1364,8 +1364,8 @@ test("local awareness writes cannot be overwritten by an in-flight stale awarene
     }, host.sessionId);
 
     releaseRead();
-    const firstUpdate = await observerQueue.next("first serialized awareness snapshot");
-    const secondUpdate = await observerQueue.next("newer serialized awareness snapshot");
+    const firstUpdate = await observerQueue.next("document.awareness");
+    const secondUpdate = await observerQueue.next("document.awareness");
     assert.deepEqual(firstUpdate.payload.state, firstState);
     assert.deepEqual(secondUpdate.payload.state, secondState);
   } finally {
