@@ -117,6 +117,10 @@ test("local recovery export command is contributed and activated", () => {
   assert.ok(commands.includes("collaborationPlatform.exportRecovery"));
   assert.ok(manifest.activationEvents.includes("onCommand:collaborationPlatform.exportRecovery"));
   assert.match(extensionSource, /recoveryStore\.exportAll\(\)/);
+  const exportCommand = extensionSource.indexOf('vscode.commands.registerCommand("collaborationPlatform.exportRecovery"');
+  const exportBarrier = extensionSource.indexOf("await documentSync?.flushRecovery();", exportCommand);
+  const exportRead = extensionSource.indexOf("recoveryStore.exportAll()", exportCommand);
+  assert.ok(exportBarrier > exportCommand && exportRead > exportBarrier, "export must flush the latest local journal before reading it");
   assert.match(extensionSource, /showSaveDialog/);
   assert.match(extensionSource, /Recovery exports contain unsent document contents/);
 });
