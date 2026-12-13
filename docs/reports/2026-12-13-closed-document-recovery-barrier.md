@@ -30,3 +30,9 @@ Added a test that blocks a journal write, closes its document, starts the recove
 ## Remaining limitations
 
 This change covers writes already scheduled for a document before it closes. It does not guarantee recovery if the operating system or storage device fails during the write, and it does not replace the separate export/recovery workflow.
+
+## Related shutdown path: disabling workspace sharing
+
+The same durability barrier is now applied before the `Disable Workspace Sync` command stops the document manager. If local persistence fails, the command reports the error and leaves sharing/sync state intact instead of tearing down the manager. A static regression test verifies that the barrier precedes manager shutdown and consent-state update.
+
+This prevents a second path from bypassing the recovery guarantee: closing the sharing feature while leaving the collaboration session active.
