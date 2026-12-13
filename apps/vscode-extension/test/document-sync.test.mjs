@@ -1080,3 +1080,36 @@ test("offline transition pauses retry timers and reconnect resumes the preserved
   env.manager.stop();
   empty.destroy();
 });
+
+
+test("flushPendingAndVerify succeeds when every pending operation receives its ACK", async () => {
+  const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "collaboration-leave-acked-"));
+  const recoveryStore = new DocumentRecoveryStore({ storagePath });
+  const env = fixture({ recoveryStore });
+  try {
+    env.setConnected(true);
+    env.manager.start();
+    env.manager.openAll();
+    const entry = [...env.manager.entries.values()][0];
+    await entry.recoveryReady;
+    const empty = new Y.Doc();
+    await env.manager.handleMessage({
+      type: "document.sync.response",
+      payload: {
+        documentId: entry.documentId,
+        stateVectorBase64: Buffer.from(Y.encodeStateVector(empty)).toString("base64"),
+        updateBase64: Buffer.from(Y.encodeStateAsUpdate(empty)).toString("base64")
+      }
+    });
+    env.document.text = "acknowledged before leave";
+    env.workspace.fireChange(env.document);
+    await entry.flushPromise;
+    assert.equal(await env.manager.flushPendingAndVerify(), 0);
+    assert.equal((await recoveryStore.exportAll()).journals.length, 0);
+    env.manager.stop();
+    empty.destroy();
+  } finally {
+    env.manager.stop();
+    await fs.rm(storagePath, { recursive: true, force: true });
+  }
+});
