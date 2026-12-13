@@ -28,7 +28,11 @@ function setupBroker(workspaceDirectory, { authorizeGate } = {}) {
     async authorize(request) {
       calls.push(["authorize", request]);
       if (authorizeGate) await authorizeGate;
-      if (participantRole !== "editor") throw new Error("participant role is no longer editor");
+      if (participantRole !== "editor") {
+        const error = new Error("participant role is no longer editor");
+        error.code = "ROLE_NOT_ALLOWED";
+        throw error;
+      }
       return true;
     },
     getActiveGrants() { return grantActive ? [grant] : []; },
