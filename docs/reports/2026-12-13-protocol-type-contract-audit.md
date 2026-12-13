@@ -13,7 +13,7 @@ The initial `session.snapshot` handshake is also structurally different from a s
 ## Correction
 
 - Replaced the stale public union with declarations for the runtime v1 message families.
-- Added typed document references, transfer start/chunk/reference payloads, correlated protocol errors, and terminal pilot payloads.
+- Added typed document references, transfer start/chunk/reference payloads, correlated operation errors, and terminal pilot payloads.
 - Modeled client/server document sequence fields as mutually exclusive variants.
 - Added `RealtimeSessionSnapshot` and `RealtimeServerMessage` for the non-envelope bootstrap event.
 - Updated the protocol package README to describe the actual supported message families and security boundary.
