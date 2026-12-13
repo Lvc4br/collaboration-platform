@@ -132,7 +132,22 @@ export class LocalCapabilityBroker extends EventEmitter {
       throw error;
     }
     try {
-      return await this.#agent.authorize(request);
+      const authorized = await this.#agent.authorize(request);
+      this.#assertAvailable();
+      const stillActive = this.#authority.getActiveGrants().some((grant) =>
+        grant.id === request.grantId &&
+        grant.granteeParticipantId === request.participantId &&
+        grant.capability === request.capability &&
+        grant.resourceId === request.resourceId &&
+        grant.actions.includes(request.action) &&
+        Date.parse(grant.expiresAt) > Date.now()
+      );
+      if (!stillActive) {
+        const error = new Error("Capability grant was revoked while local authorization was pending.");
+        error.code = "GRANT_INACTIVE";
+        throw error;
+      }
+      return authorized;
     } catch (error) {
       try {
         this.#authority.revoke({
@@ -141,6 +156,7 @@ export class LocalCapabilityBroker extends EventEmitter {
           reasonCode: "host-revoked"
         });
         await this.#agent.revokeGrant(request.grantId);
+        this.#knownGrants.delete(request.grantId);
       } catch {
         this.#forceStop();
       }
