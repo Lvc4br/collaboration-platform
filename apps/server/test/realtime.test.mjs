@@ -996,6 +996,16 @@ test("failed snapshot persistence keeps the completed transfer retryable until d
     assert.equal(failure.payload.code, "DOCUMENT_OPERATION_FAILED");
     assert.equal(attempts, 1);
 
+    // Replay the complete sender sequence after the transient persistence
+    // failure. The server must resume the same reservation and accept only
+    // byte-identical chunks before the durable retry can be acknowledged.
+    sendEnvelope(owner, "document.transfer.start", {
+      documentId: "retry-doc", transferId, totalBytes: update.byteLength,
+      chunkSize, sha256: createHash("sha256").update(update).digest("hex")
+    }, host.sessionId);
+    sendEnvelope(owner, "document.transfer.chunk", {
+      documentId: "retry-doc", transferId, chunkIndex: 0, dataBase64: update.toString("base64")
+    }, host.sessionId);
     const ackPromise = nextMessageType(owner, "document.transfer.ack", "retry transfer durable ACK");
     sendEnvelope(owner, "document.transfer.complete", { documentId: "retry-doc", transferId }, host.sessionId);
     const ack = await ackPromise;
