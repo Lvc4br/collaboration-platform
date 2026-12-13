@@ -299,6 +299,9 @@ export class LocalCapabilityAuthority {
       throw new CapabilityAuthorizationError("EMERGENCY_STOP", "Local capability authority was stopped while approval was pending.");
     }
     const currentRole = await this.#resolveParticipantRole(requesterParticipantId);
+    if (this.#emergencyStopped) {
+      throw new CapabilityAuthorizationError("EMERGENCY_STOP", "Local capability authority was stopped while approval was pending.");
+    }
     if (currentRole !== "editor") {
       throw new CapabilityAuthorizationError("ROLE_NOT_ALLOWED", "The participant is no longer an active editor.");
     }
