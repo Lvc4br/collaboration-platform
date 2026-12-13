@@ -16,6 +16,7 @@ This project is pre-alpha. Versions and features may change before the first sta
 - Pin the VSIX packaging CLI; complete dependency lockfile and clean-package verification.
 - Continue hardening session authorization, durable document synchronization, reconnect recovery, and multi-gateway behavior.
 - Improve VSIX packaging validation and localization coverage.
+- Add a 128×128 PNG extension icon and declare it in the VS Code extension manifest.
 - Remove any previous VSIX before packaging and fail if VSCE does not produce a non-empty artifact; add a regression test for stale-artifact prevention.
 - Complete clean-install, upgrade, and two-computer acceptance testing before Marketplace publication.
 
