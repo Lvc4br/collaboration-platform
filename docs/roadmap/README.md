@@ -59,7 +59,7 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] Owner-managed participant editor/viewer roles from the VS Code Participants view, backed by server-side authorization.
 - [x] Live cross-gateway participant role-change notifications and local VS Code permission-state reconciliation.
 - [x] Live session summary with connection, participant, role, activity, and aggregate connection counts.
-- [x] Reproducible VSIX packaging with a downloadable CI artifact (not a Marketplace release).
+- [x] VSIX staging/package script and downloadable CI artifact on historical CI heads (not a Marketplace release); reproducible dependency lockfiles and clean-package verification remain pending.
 - [x] Screen-reader labels for session/participant trees and Brazilian Portuguese localization for manifest and runtime UI.
 - [x] Owner-only invitation rotation/revocation commands, expiry display, and pt-BR localization.
 - [x] Atomic SecretStorage credential pair, proactive refresh, cross-window operation coordination, realtime reconnect with rotated access token, and rejoin recovery that preserves unsent local edits in memory.
@@ -90,7 +90,7 @@ This roadmap distinguishes delivered work on the current feature line from plann
 - [x] P0 — Outbox: sequência monotônica própria por agregado e claim serializado por predecessor não publicado; implementação e testes integrados PostgreSQL aprovados na PR #102 no SHA `f49f3e327c5128242b501962fadf6bdf36d937fd`.
 
 
-## Estado consolidado do projeto e gates da versão 1.0.0 — 12/12/2026
+## Estado consolidado do projeto e gates da versão 1.0.0 — 13/12/2026
 
 ### Estado das PRs da cadeia principal
 
@@ -113,6 +113,9 @@ Todas as PRs abaixo continuam abertas, em Draft, sem merge. As aprovações de C
 - Presença multi-gateway, cursores/seleções e limites distribuídos.
 - Persistência PostgreSQL, journal de documentos, snapshots, compactação e ordenação do Outbox.
 - ACK pós-commit, retry idempotente e journal local para atualizações ainda não confirmadas.
+- Hardening adicional na branch de preparação: ACKs vinculados ao socket de origem, replay integral de transferências com mesmo ID, tratamento de desconexão durante persistência, erros correlacionados por operationId/transferId e retry automático com backoff e pausa offline.
+- Verificação de saída de sessão com contagem de journals não confirmados (incluindo documentos fechados), exportação antes da limpeza e preservação explícita da recuperação local.
+- Declarações TypeScript do protocolo alinhadas às mensagens runtime; a compilação de tipos ainda precisa ser executada.
 - Extensão VS Code com experiência de sessões/participantes, consentimento de workspace, cursores e empacotamento VSIX.
 - Piloto de terminal compartilhado com consentimento e grants locais, ainda experimental e sem sandbox de sistema operacional.
 - Base self-hosted com Docker Compose, PostgreSQL, backup/restore e TLS/reverse proxy documentados.
@@ -129,11 +132,14 @@ Os testes novos estão no branch da PR #111, mas não foram confirmados por exec
 ### Bloqueadores para 1.0.0
 
 - [ ] Confirmar a conclusão das verificações já iniciadas para PR #111 e validar os novos testes no ambiente local quando disponível.
+- [ ] Executar no HEAD atual os novos testes de ACK/socket, replay de transferências, desconexão durante persistência, retry/backoff, saída com recovery pendente e contagem de journals; nenhum deles foi executado nesta etapa.
+- [ ] Adicionar/validar lockfile de dependências e compilar as declarações TypeScript antes de chamar o pacote reproduzível.
 - [ ] Reexecutar a matriz completa de CI após a renovação dos recursos/tokens informada pelo usuário.
 - [ ] Executar a suíte realtime e a suíte completa do servidor, incluindo PostgreSQL real, dois gateways, retry, restart e concorrência.
 - [ ] Validar o journal com encerramento e reinício real do Extension Host, não apenas reinício simulado do gerenciador.
 - [ ] Realizar aceite ponta a ponta em dois computadores e redes distintas.
 - [ ] Completar revisão de segurança de autorização por sessão/workspace, limites, credenciais, caminhos e symlinks quando operações reais de filesystem forem habilitadas.
+- [ ] Criar o ícone Marketplace 128×128 após decisão de identidade visual e confirmar acesso/ownership do publisher.
 - [ ] Ensaiar backup/restore, recuperação operacional, observabilidade e runbook.
 - [ ] Decidir o escopo estável do terminal compartilhado; manter explícitas as limitações de PTY, isolamento OS e relay multi-gateway.
 - [ ] Integrar a cadeia de PRs em ordem, após validação e revisão. Nenhuma integração foi realizada nesta atualização.
