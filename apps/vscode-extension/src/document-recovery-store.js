@@ -20,6 +20,20 @@ function encodeIdentity(sessionId, documentId) {
   return createHash("sha256").update(JSON.stringify([sessionId, documentId])).digest("hex");
 }
 
+async function syncDirectory(fsImpl, directoryPath) {
+  let handle;
+  try {
+    handle = await fsImpl.open(directoryPath, "r");
+    await handle.sync();
+  } catch (error) {
+    // Windows and some virtual/network filesystems do not expose directory
+    // handles for fsync. File contents are still synced before replacement.
+    if (!["EPERM", "EISDIR", "EINVAL", "ENOTSUP", "EACCES"].includes(error.code)) throw error;
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}
+
 function decodeOperations(value, sessionId, documentId) {
   if (!value || value.schemaVersion !== SCHEMA_VERSION ||
       value.sessionId !== sessionId || value.documentId !== documentId ||
@@ -168,6 +182,7 @@ class DocumentRecoveryStore {
     if (!Array.isArray(operations)) throw new TypeError("Pending document operations must be an array.");
     if (operations.length === 0) {
       await this.fs.rm(filePath, { force: true });
+      await syncDirectory(this.fs, this.path.dirname(filePath));
       return;
     }
     let totalBytes = 0;
@@ -202,6 +217,9 @@ class DocumentRecoveryStore {
       } else {
         await this.fs.rename(temporaryPath, filePath);
       }
+      // Persist the directory entry after the atomic link/rename so a sudden
+      // power loss is less likely to roll back the journal's filename update.
+      await syncDirectory(this.fs, this.path.dirname(filePath));
     } catch (error) {
       await handle?.close().catch(() => {});
       await this.fs.rm(temporaryPath, { force: true }).catch(() => {});
