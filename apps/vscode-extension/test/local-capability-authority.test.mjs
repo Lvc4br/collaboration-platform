@@ -111,7 +111,7 @@ test("an emergency stop during authorization cannot use a captured stale grant",
     hostParticipantId: "host-4",
     resolveParticipantRole: async () => {
       roleCalls += 1;
-      if (roleCalls === 2) {
+      if (roleCalls === 3) {
         signalRoleLookup();
         await roleLookupGate;
       }
