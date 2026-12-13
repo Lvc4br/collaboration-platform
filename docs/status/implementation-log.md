@@ -93,3 +93,6 @@ This file records the current feature-line state. The current collaborative edit
 
 - Repository hygiene: corrected a malformed literal-escaped newline in the root `.gitignore` so the self-hosted `/secrets/` directory is actually ignored; added a foundation regression test. Visual identity documentation now reflects the implemented realtime connection states.
 - Packaging CLI pinned to `@vscode/vsce@4.1.1`; full dependency lockfile and clean package inspection remain release gates.
+
+- Transfer commit lifecycle: if the sender disconnects after durable snapshot persistence begins, the gateway now continues the committed replica/outbox/peer-update path even though the per-socket assembler has already released its reservation. A delayed-persistence realtime regression was authored; execution remains pending.
+- Transfer failure feedback now includes a validated transfer ID, allowing the VS Code client to settle only the matching socket-owned ACK wait immediately rather than waiting for the 15-second timeout.
