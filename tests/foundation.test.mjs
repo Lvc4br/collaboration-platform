@@ -29,3 +29,13 @@ test("gitignore protects local secrets and backup directories", async () => {
   assert.ok(rules.includes(".env"));
   assert.ok(rules.includes("!.env.example"), "the documented environment template must remain trackable");
 });
+
+
+test("workspace runtime dependencies are pinned to exact versions", async () => {
+  const extension = JSON.parse(await readFile(new URL("../apps/vscode-extension/package.json", import.meta.url), "utf8"));
+  const server = JSON.parse(await readFile(new URL("../apps/server/package.json", import.meta.url), "utf8"));
+  const documents = JSON.parse(await readFile(new URL("../packages/documents/package.json", import.meta.url), "utf8"));
+  assert.deepEqual(extension.dependencies, { ws: "8.18.3", yjs: "13.6.27" });
+  assert.deepEqual(server.dependencies, { pg: "8.16.3", ws: "8.18.3" });
+  assert.deepEqual(documents.dependencies, { yjs: "13.6.27" });
+});
