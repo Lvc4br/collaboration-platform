@@ -561,12 +561,12 @@ export function attachRealtime(server, {
     return ++rate.controls <= 32;
   }
 
-  function sendProtocolError(socket, sessionId, code, message) {
+  function sendProtocolError(socket, sessionId, code, message, details = {}) {
     safeSend(socket, createEnvelope({
       type: "protocol.error",
       sessionId,
       senderId: "server",
-      payload: { code, message }
+      payload: { code, message, ...details }
     }));
   }
 
@@ -649,7 +649,7 @@ export function attachRealtime(server, {
 
     if (type === "document.update") {
       if (participant.role === "viewer") {
-        sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.");
+        sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.", { transferId: payload.transferId });
         return;
       }
       const update = decode(payload.updateBase64);
@@ -743,11 +743,11 @@ export function attachRealtime(server, {
 
     if (type === "document.transfer.start") {
       if (payload.syncStateVectorBase64 !== undefined) {
-        sendProtocolError(socket, socket.sessionId, "INVALID_TRANSFER_DIRECTION", "Clients cannot initiate server synchronization transfers.");
+        sendProtocolError(socket, socket.sessionId, "INVALID_TRANSFER_DIRECTION", "Clients cannot initiate server synchronization transfers.", { transferId: payload.transferId });
         return;
       }
       if (!allowTransferOperation(socket, "start")) {
-        sendProtocolError(socket, socket.sessionId, "RATE_LIMITED", "Too many document transfers; retry later.");
+        sendProtocolError(socket, socket.sessionId, "RATE_LIMITED", "Too many document transfers; retry later.", { transferId: payload.transferId });
         return;
       }
       if (participant.role === "viewer") {
@@ -760,7 +760,7 @@ export function attachRealtime(server, {
 
     if (type === "document.transfer.chunk") {
       if (!allowTransferOperation(socket, "chunk")) {
-        sendProtocolError(socket, socket.sessionId, "RATE_LIMITED", "Too many document chunks; retry later.");
+        sendProtocolError(socket, socket.sessionId, "RATE_LIMITED", "Too many document chunks; retry later.", { transferId: payload.transferId });
         return;
       }
       if (participant.role === "viewer") {
@@ -773,7 +773,7 @@ export function attachRealtime(server, {
 
     if (type === "document.transfer.abort") {
       if (!allowTransferOperation(socket, "control")) {
-        sendProtocolError(socket, socket.sessionId, "RATE_LIMITED", "Too many transfer control messages; retry later.");
+        sendProtocolError(socket, socket.sessionId, "RATE_LIMITED", "Too many transfer control messages; retry later.", { transferId: payload.transferId });
         return;
       }
       socket.transferAssembler.abort(payload);
@@ -1185,11 +1185,15 @@ export function attachRealtime(server, {
         if (socket.readyState !== WebSocket.OPEN) return;
         const staleReplica = error instanceof Error &&
           error.message.startsWith("Document replica is stale;");
+        const transferDetails = message.type.startsWith("document.transfer.") &&
+          typeof message.payload?.transferId === "string"
+          ? { transferId: message.payload.transferId } : {};
         sendProtocolError(socket, identity.sessionId,
           staleReplica ? "DOCUMENT_STALE" : "DOCUMENT_OPERATION_FAILED",
           staleReplica
             ? "A newer document version was committed by another gateway instance. Reopen the collaboration document and synchronize before retrying."
-            : error instanceof RangeError ? error.message : "Document operation rejected.");
+            : error instanceof RangeError ? error.message : "Document operation rejected.",
+          transferDetails);
       }).finally(() => {
         socket.pendingMessages = Math.max(0, socket.pendingMessages - 1);
       });
