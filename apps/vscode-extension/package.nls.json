@@ -53,5 +53,6 @@
   "Imported {0} pending operations. Reload the VS Code window to apply the recovered edits.": "Imported {0} pending operations. Reload the VS Code window to apply the recovered edits.",
   "Reload Window": "Reload Window",
   "Could not import local recovery journal: {0}": "Could not import local recovery journal: {0}",
-  "The recovery archive exceeds the 90 MiB import safety limit.": "The recovery archive exceeds the 90 MiB import safety limit."
+  "The recovery archive exceeds the 90 MiB import safety limit.": "The recovery archive exceeds the 90 MiB import safety limit.",
+  "This session has already ended. Its imported recovery edits cannot be replayed to the server.": "This session has already ended. Its imported recovery edits cannot be replayed to the server."
 }
