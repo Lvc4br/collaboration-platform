@@ -209,7 +209,7 @@
     "package:vsix": "node ../../scripts/package-vsix.mjs"
   },
   "dependencies": {
-    "ws": "^8.18.3",
-    "yjs": "^13.6.27"
+    "ws": "8.18.3",
+    "yjs": "13.6.27"
   }
 }
