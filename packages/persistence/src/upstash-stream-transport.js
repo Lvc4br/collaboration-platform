@@ -74,8 +74,8 @@ function parseStreamEntries(result, streamKey) {
   const stream = result.find((entry) => Array.isArray(entry) && entry[0] === streamKey);
   if (!stream || !Array.isArray(stream[1])) return [];
   return stream[1].map((entry) => {
-    if (!Array.isArray(entry) || typeof entry[0] !== "string") {
-      throw new TypeError("Upstash stream entry is malformed.");
+    if (!Array.isArray(entry) || typeof entry[0] !== "string" || !STREAM_ID.test(entry[0])) {
+      throw new TypeError("Upstash stream entry has an invalid stream ID.");
     }
     const fields = parseFields(entry[1]);
     let payload;
@@ -245,6 +245,13 @@ export function createUpstashStreamsTransport({
               "XREAD", "COUNT", batchSize, "STREAMS", streamKey, subscriber.cursor
             ]);
             const entries = parseStreamEntries(result, streamKey);
+            let previousId = subscriber.cursor;
+            for (const entry of entries) {
+              if (compareStreamIds(entry.id, previousId) <= 0) {
+                throw new Error("Upstash XREAD returned a non-increasing stream ID.");
+              }
+              previousId = entry.id;
+            }
             for (const entry of entries) {
               if (subscriber.stopped || closed) break;
               await onEvent(entry.event);
