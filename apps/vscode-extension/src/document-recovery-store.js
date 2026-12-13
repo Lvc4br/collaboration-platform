@@ -4,6 +4,7 @@ const { createHash, randomUUID } = require("node:crypto");
 
 const SCHEMA_VERSION = 1;
 const MAX_PENDING_BYTES = 16 * 1024 * 1024;
+const MAX_EXPORT_BYTES = 64 * 1024 * 1024;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const BASE64_PATTERN = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
@@ -88,6 +89,7 @@ class DocumentRecoveryStore {
     }
 
     const journals = [];
+    let totalExportBytes = 0;
     for (const entry of entries) {
       if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
       const filePath = this.path.join(directory, entry.name);
@@ -103,6 +105,10 @@ class DocumentRecoveryStore {
         throw new Error(`Cannot export mismatched recovery journal: ${entry.name}. No journal was changed.`);
       }
       const operations = decodeOperations(parsed, parsed.sessionId, parsed.documentId);
+      totalExportBytes += operations.reduce((total, operation) => total + operation.bytes.byteLength, 0);
+      if (totalExportBytes > MAX_EXPORT_BYTES) {
+        throw new RangeError("Local recovery export exceeds the 64 MiB safety limit. Export smaller recovery sets separately.");
+      }
       journals.push({
         sessionId: parsed.sessionId,
         documentId: parsed.documentId,
@@ -158,4 +164,4 @@ class DocumentRecoveryStore {
   }
 }
 
-module.exports = { DocumentRecoveryStore, MAX_PENDING_BYTES };
+module.exports = { DocumentRecoveryStore, MAX_PENDING_BYTES, MAX_EXPORT_BYTES };
