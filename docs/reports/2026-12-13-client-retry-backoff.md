@@ -1,0 +1,39 @@
+# Client pending-operation retry and backoff
+
+**Date:** 2026-12-13  
+**Branch:** `prep/marketplace-package-fixes`  
+**Execution status:** retry logic and regression tests committed; no runtime tests executed in this session.
+
+## Finding
+
+The local journal correctly retained operations after a failed send or negative ACK, but `DocumentSyncManager.flushPending()` simply stopped. It retried only when another local edit occurred or a reconnect caused a fresh document sync. A transient server persistence failure could therefore leave the document visibly connected while the pending queue remained idle indefinitely.
+
+Generic server `protocol.error` messages also lacked an operation ID for normal `document.update` operations, so the realtime client could wait for the full 15-second ACK timeout and the document manager could not associate stale/read-only errors with the correct pending item.
+
+## Correction
+
+- Added bounded exponential retry scheduling for pending document operations, starting at one second and capped at 30 seconds.
+- Retries reuse the original Yjs bytes and operation ID; no new operation is generated.
+- Timers are cancelled when documents close, the manager stops, or the participant becomes a viewer. A fresh sync resets the retry state.
+- A correlated `DOCUMENT_STALE` response blocks automatic replay until a fresh document sync. A correlated `READ_ONLY` response pauses the operation until editor permission is restored.
+- Added `DocumentSyncManager.setSession()`; the extension calls it when the server changes the local participant role, so regaining editor permission resumes eligible pending work.
+- Server `protocol.error` messages now optionally carry exactly one validated UUID: `operationId` for normal document updates or `transferId` for chunked transfers.
+- The realtime client resolves only the matching pending ACK owned by the socket that received the correlated error.
+- The protocol runtime schema, TypeScript declarations, README, and tests now document both correlation forms.
+
+## Regression coverage authored
+
+- Automatic retry after a transient send failure without requiring another editor change.
+- Same operation ID is reused across automatic retries.
+- Stale operation errors block retries until a fresh sync.
+- Viewer permission cancels background retry; restored editor permission resumes the preserved operation.
+- Server read-only update errors include the operation ID.
+- Protocol errors accept legacy uncorrelated messages and valid operation/transfer IDs, while rejecting malformed IDs, unknown fields, or both IDs at once.
+
+Tests are authored but not executed. Full extension, realtime, protocol, and PostgreSQL test suites remain required after CI/CD resources return.
+
+## Remaining considerations
+
+- Exercise long database outages and rate-limit recovery under real WebSocket conditions.
+- Confirm retries remain bounded under many simultaneously shared documents.
+- Verify the UX for a permanently rejected operation and for stale-document recovery with two real clients.
