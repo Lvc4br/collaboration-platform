@@ -46,3 +46,12 @@ The PostgreSQL integration scenario now also submits two snapshot transfers conc
 Added a realtime regression scenario for the event-stream gap path. It starts with an already-connected client, persists a document update without delivering its event to that gateway, compacts the first revision into a durable snapshot, and appends a later journal update. The simulated stream-gap callback must close the stale client and reconcile before the gateway is marked ready again. A reconnect then opens the document and verifies that the restored Yjs state contains both the compacted snapshot content and the later journal content.
 
 This test exercises the gateway recovery contract using the in-memory repositories and a controlled event-transport stub. It does not replace the still-required PostgreSQL/two-gateway acceptance test. The test has been added but not executed.
+
+
+## Follow-up: invalidate replicas after committed-event fan-out failure
+
+A failure while loading authoritative document state during committed-event fan-out previously closed the current document subscribers but left the potentially stale document entry cached. A reconnect could therefore reuse the stale in-memory replica instead of rebuilding from durable storage.
+
+The failure path now invokes the gateway-wide fail-closed cleanup: connected clients are terminated, cached document replicas are destroyed and removed, and the next document open must load the persisted snapshot and journal again. A regression test injects a transient durable-state read failure after an external update has committed, then reconnects and verifies that the committed content is restored from storage rather than the stale cache.
+
+The source change and test are committed; execution remains pending while CI/database runs are paused.
