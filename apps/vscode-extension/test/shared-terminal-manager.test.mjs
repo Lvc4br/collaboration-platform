@@ -89,6 +89,27 @@ test("editor can request a shared terminal and render owner output in a local te
   await manager.stop();
 });
 
+test("unsolicited or stale terminal grants are ignored", async () => {
+  const { vscode, terminals } = createVscodeMock();
+  const manager = new SharedTerminalManager({
+    vscode,
+    session: { sessionId: "session-1", participantId: "editor-1", role: "editor" },
+    realtime: { sendMessage() { return true; } },
+    output: { appendLine() {} }
+  });
+  await manager.handleMessage({
+    type: "terminal.grant", senderId: "owner-1",
+    payload: {
+      terminalId: "terminal-unsolicited", grantId: "grant-unsolicited",
+      requestId: "123e4567-e89b-42d3-a456-426614174000",
+      recipientParticipantId: "editor-1",
+      expiresAt: new Date(Date.now() + 60_000).toISOString()
+    }
+  });
+  assert.equal(terminals.length, 0);
+  await manager.stop();
+});
+
 test("viewer cannot request a shared terminal", async () => {
   const { vscode } = createVscodeMock();
   const manager = new SharedTerminalManager({
