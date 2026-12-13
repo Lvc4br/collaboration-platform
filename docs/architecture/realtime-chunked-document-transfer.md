@@ -34,4 +34,4 @@ The repository `storeSnapshot` operation uses a row lock and expected sequence i
 
 ## Current boundaries
 
-The gateway and VS Code adapter currently operate as a single-process collaboration service. Distributed presence/document fan-out, transfer resume across reconnects, terminal/debug/port-forwarding capabilities, and production deployment hardening remain future work.
+PostgreSQL-backed cross-gateway participant presence, document commit fan-out, and durable outbox coordination are implemented. Each gateway still owns its local sockets and Yjs cache. Large byte transfers do not resume chunk-by-chunk across a new WebSocket; the client re-synchronizes from durable state and replays unacknowledged operations with their idempotency IDs. Shared-terminal relay remains gateway-local and pipe-based; true PTY support, debugger/port forwarding, broader production operations, and Marketplace release hardening remain future work.
