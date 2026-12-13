@@ -109,3 +109,11 @@ The transport now resets the backoff only after it receives a valid Pub/Sub mess
 A regression test, `Upstash Pub/Sub reconnect backoff grows when SSE handshakes repeatedly end without messages`, simulates two accepted SSE handshakes that immediately close and verifies that the third attempt is not made at the old one-second cadence.
 
 The regression test is authored but **not executed**. No CI, build, deployment, PR, merge, tag, or release was run.
+
+## Follow-up: isolate optional Pub/Sub wakeup failures from durable stream health
+
+The Upstash transport treats Pub/Sub SSE as a latency optimization; independent XREAD polling remains the durable delivery and recovery path. However, SSE handshake/reader failures were previously sent through the same `onError` callback used for durable polling failures. The realtime gateway interprets that callback as loss of event-stream health and disconnects active clients, even when XREAD polling is healthy.
+
+The transport now reports optional SSE failures through a separate optional `onWakeupError` callback. The existing `onError` callback remains reserved for durable polling failures. Reconnect attempts continue with exponential backoff, while the polling path remains active.
+
+The existing missed-event replay regression now asserts that an SSE stream drop is reported only through `onWakeupError`, does not invoke fatal `onError`, and still recovers the event through the independent stream cursor. The test is authored but **not executed**.
