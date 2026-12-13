@@ -61,7 +61,9 @@ export async function runOutboxDispatch({
       repository,
       transport,
       workerId,
-      limit: 100
+      // Keep the claimed batch aligned with the dispatcher's default concurrency
+      // so every leased event starts in the same wave.
+      limit: 10
     });
   } finally {
     try { await transport.close(); } finally { await pool?.end(); }
