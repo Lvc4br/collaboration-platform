@@ -178,7 +178,7 @@ export function createUpstashStreamsTransport({
 
     captureCursor,
 
-    async subscribe({ consumerId, onEvent, cursor, onError, onReady, onGap } = {}) {
+    async subscribe({ consumerId, onEvent, cursor, onError, onWakeupError, onReady, onGap } = {}) {
       if (closed) throw new Error("Event transport is closed.");
       if (typeof consumerId !== "string" || !SAFE_ID.test(consumerId)) {
         throw new TypeError("consumerId must be a safe identifier.");
@@ -189,6 +189,9 @@ export function createUpstashStreamsTransport({
       }
       if (onError !== undefined && typeof onError !== "function") {
         throw new TypeError("onError must be a function.");
+      }
+      if (onWakeupError !== undefined && typeof onWakeupError !== "function") {
+        throw new TypeError("onWakeupError must be a function.");
       }
       if (onReady !== undefined && typeof onReady !== "function") {
         throw new TypeError("onReady must be a function.");
@@ -325,7 +328,7 @@ export function createUpstashStreamsTransport({
             subscriber.wakeupController = null;
             subscriber.wakeupReader = null;
             if (!subscriber.stopped && !closed) {
-              try { await onError?.(error); } catch { /* isolate error observers */ }
+              try { await onWakeupError?.(error); } catch { /* isolate wakeup error observers */ }
               scheduleReconnect();
             }
           });
@@ -338,7 +341,7 @@ export function createUpstashStreamsTransport({
           subscriber.wakeupController = null;
           subscriber.wakeupReader = null;
           if (!subscriber.stopped && !closed) {
-            try { await onError?.(error); } catch { /* isolate error observers */ }
+            try { await onWakeupError?.(error); } catch { /* isolate wakeup error observers */ }
             scheduleReconnect();
           }
         } finally {
