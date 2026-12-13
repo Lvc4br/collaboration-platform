@@ -169,3 +169,11 @@ The in-memory time-of-check/time-of-use window has been addressed by introducing
 - Added a deterministic regression test that blocks authorization, starts a concurrent role revocation, verifies revocation waits, then confirms subsequent writes are denied.
 
 Static source checks confirmed the two document write methods and two session mutation methods use the coordinator, runtime shares the instance, the persistence export exists, and the regression test is present (5/5). This is source inspection only: the test has not been executed. Additional deterministic coverage is still needed for snapshot-vs-revocation, participant departure, and owner session closure, followed by the full test suite when CI resources are restored.
+### Additional race coverage authored
+
+The in-memory persistence test suite now builds the real `InMemorySessionRepository` and `InMemoryDocumentRepository` with one shared coordinator. Deterministic gates exercise:
+
+- Incremental document append already inside authorization while the owner downgrades the editor to viewer; the append completes first, then the downgrade, and subsequent writes are denied.
+- Snapshot transfer already inside authorization while the owner closes the session; the snapshot completes first, then closure, and subsequent snapshot writes are denied.
+
+These tests are authored but remain unexecuted due the CI resource freeze. They complement, rather than replace, runtime and PostgreSQL multi-process acceptance.
