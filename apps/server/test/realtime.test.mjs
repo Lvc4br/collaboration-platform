@@ -3168,3 +3168,58 @@ test("outbox operator endpoints require the shared secret and audit replay reque
     await env.close();
   }
 });
+
+
+test("socket close removes document awareness before releasing its presence lease", { timeout: 20000 }, async () => {
+  const presenceRepository = new InMemoryPresenceRepository();
+  let signalAwarenessRemoval;
+  const awarenessRemovalStarted = new Promise((resolve) => { signalAwarenessRemoval = resolve; });
+  let releaseAwarenessRemoval;
+  const awarenessRemovalGate = new Promise((resolve) => { releaseAwarenessRemoval = resolve; });
+  let signalLeaseRemoval;
+  const leaseRemovalStarted = new Promise((resolve) => { signalLeaseRemoval = resolve; });
+  let leaseRemovalCalls = 0;
+  const originalRemoveAwareness = presenceRepository.removeAwareness.bind(presenceRepository);
+  const originalLeavePresence = presenceRepository.leavePresence.bind(presenceRepository);
+  presenceRepository.removeAwareness = async (input) => {
+    signalAwarenessRemoval();
+    await awarenessRemovalGate;
+    return originalRemoveAwareness(input);
+  };
+  presenceRepository.leavePresence = async (input) => {
+    leaseRemovalCalls += 1;
+    signalLeaseRemoval();
+    return originalLeavePresence(input);
+  };
+
+  const env = await setup({ presenceRepository });
+  let socket;
+  try {
+    const host = await createSession(env.baseUrl);
+    socket = connect(env.wsUrl, host.accessToken);
+    const queue = createMessageQueue(socket);
+    await once(socket, "open");
+    await queue.next("socket-close cleanup session snapshot");
+    sendEnvelope(socket, "document.open", { documentId: "socket-close-awareness" }, host.sessionId);
+    await queue.next("socket-close cleanup document sync");
+
+    const closed = once(socket, "close");
+    socket.close();
+    await closed;
+    await awarenessRemovalStarted;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(leaseRemovalCalls, 0,
+      "the presence lease must remain until document awareness cleanup settles");
+
+    releaseAwarenessRemoval();
+    await leaseRemovalStarted;
+    assert.equal(leaseRemovalCalls, 1);
+    assert.deepEqual(await presenceRepository.listAwareness({
+      sessionId: host.sessionId, documentId: "socket-close-awareness"
+    }), []);
+  } finally {
+    releaseAwarenessRemoval();
+    socket?.terminate();
+    await env.close();
+  }
+});
