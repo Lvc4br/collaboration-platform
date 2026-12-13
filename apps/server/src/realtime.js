@@ -862,7 +862,8 @@ export function attachRealtime(server, {
               transferId: payload.transferId,
               update: transferredUpdate,
               snapshot,
-              expectedSequence: entry.lastSequence
+              expectedSequence: entry.lastSequence,
+              participantId: participant.id
             });
           } catch (error) {
             const terminalRejection = error instanceof TypeError || error instanceof RangeError ||
