@@ -122,6 +122,37 @@ class DocumentRecoveryStore {
     return { schemaVersion: 1, exportedAt: new Date().toISOString(), journals };
   }
 
+  async importJournal(archive, sessionId, documentId) {
+    validateIdentity(sessionId, documentId);
+    if (!archive || archive.schemaVersion !== SCHEMA_VERSION || !Array.isArray(archive.journals)) {
+      throw new Error("Recovery archive has an unsupported format.");
+    }
+    const matches = archive.journals.filter((journal) =>
+      journal && journal.sessionId === sessionId && journal.documentId === documentId
+    );
+    if (matches.length !== 1) {
+      throw new Error("Recovery archive must contain exactly one journal matching the selected session and document.");
+    }
+    const journal = matches[0];
+    const operations = decodeOperations({
+      schemaVersion: SCHEMA_VERSION,
+      sessionId,
+      documentId,
+      operations: journal.operations
+    }, sessionId, documentId);
+    if (operations.length === 0) throw new Error("The selected recovery journal contains no pending operations.");
+
+    const destination = this.filePath(sessionId, documentId);
+    try {
+      await this.fs.access(destination);
+      throw new Error("A local recovery journal already exists for this session and document. Import was not applied.");
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    await this.save(sessionId, documentId, operations);
+    return { importedOperations: operations.length, importedBytes: operations.reduce((total, item) => total + item.bytes.byteLength, 0) };
+  }
+
   async save(sessionId, documentId, operations) {
     const filePath = this.filePath(sessionId, documentId);
     if (!Array.isArray(operations)) throw new TypeError("Pending document operations must be an array.");
