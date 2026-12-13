@@ -91,7 +91,13 @@ class DocumentRecoveryStore {
     for (const entry of entries) {
       if (!entry.isFile() || !/^[0-9a-f]{64}\\.json\\.[0-9a-f-]{36}\\.tmp$/i.test(entry.name)) continue;
       const temporaryPath = this.path.join(directory, entry.name);
-      const stat = await this.fs.stat(temporaryPath);
+      let stat;
+      try {
+        stat = await this.fs.stat(temporaryPath);
+      } catch (error) {
+        if (error.code === "ENOENT") continue;
+        throw error;
+      }
       if (now - stat.mtimeMs < olderThanMs) continue;
       await this.fs.rm(temporaryPath, { force: true });
       removed += 1;
