@@ -24,7 +24,7 @@ The project has a substantial VS Code collaboration foundation, but it is **not 
 | Gate | Current assessment | Required evidence |
 |---|---|---|
 | VSIX package reproducibility | Partially hardened; not verified | The packaging CLI is pinned to `@vscode/vsce@4.1.1` and direct runtime dependencies across the extension/server/documents workspaces are pinned (ws 8.18.3, pg 8.16.3, yjs 13.6.27); the monorepo still lacks a committed lockfile for transitive dependency resolution. Add and validate lockfiles, generate the VSIX from a clean checkout, then inspect its file list and metadata. |
-| Marketplace identity | Incomplete | Add a real 128×128 PNG Marketplace icon; verify publisher ownership and access in the Marketplace publisher portal. |
+| Marketplace identity | Partially complete | A 128×128 PNG icon is now included at `apps/vscode-extension/resources/icon.png` and declared in the extension manifest; verify publisher ownership and access in the Marketplace publisher portal. |
 | Clean installation | Not tested | Install the VSIX into a clean stable VS Code profile and verify activation, commands, views, settings, and uninstall. |
 | Upgrade path | Not tested | Upgrade from the previous preview with an active session and pending local edits; verify credentials and recovery. |
 | Two-machine acceptance | Not tested | Two independent machines, real network, session join, role downgrade, simultaneous edits, reconnect, and host shutdown. |
@@ -65,3 +65,4 @@ Until GitHub Actions resources return:
 - Added `docs/testing/friends-alpha-pilot.md` with a strict NOT AUTHORIZED gate, prerequisites for an external 2–3 person test, stop conditions, and evidence capture. The root README links to it. This explicitly prevents treating the current unverified pre-alpha branch as ready for friends to install.
 - Extended `scripts/validate-foundation.mjs` to validate the VS Code extension's publisher/version/engine/entry-point/package script, exact runtime dependency pins, packaging inputs, and parity between English and Brazilian Portuguese localization catalogs. A source-level comparison confirms both catalogs currently contain 64 matching keys; the validation command itself has not been executed because the CI/build freeze remains active.
 - Hardened `scripts/package-vsix.mjs` so an old VSIX is removed before packaging and a missing/empty output fails the package step; added an extension regression test for this behavior. The script and test have not been executed in this environment.
+- Added a 128×128 PNG extension icon, declared it in the manifest, and extended foundation/extension checks to require the asset and verify its PNG dimensions/signature. The binary asset was confirmed present in the branch; automated tests remain unexecuted.
