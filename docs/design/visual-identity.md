@@ -38,7 +38,7 @@ Commands:
 
 Status bar:
 - Offline / connecting / connected / reconnecting states are the intended lifecycle.
-- The current implementation only distinguishes active local session metadata from offline; realtime connection state is not implemented yet.
+- The extension currently publishes offline, connecting, connected, and reconnecting states in the status bar and Sessions view. The display reflects the active local session and realtime connection lifecycle.
 
 ## UI principles
 
@@ -52,9 +52,8 @@ Status bar:
 
 ## Next design work
 
-- Design empty, loading, connecting, connected, reconnecting, and error states.
-- Participant rows with role and presence.
-- Session summary with host/guest distinction.
-- Permission controls and invitation flow.
-- Light/dark theme review and icon legibility at 16px.
-- Prepare a final icon set and VSIX assets after the brand name is selected.
+- Audit empty/loading/error states and ensure failures remain distinguishable from offline state.
+- Review status-bar and participant contrast in light/dark themes and at common display scales.
+- Complete keyboard and screen-reader review for all commands and participant management flows.
+- Prepare a 128×128 PNG Marketplace icon after the commercial name and trademark direction are approved.
+- Keep the current SVG as a provisional product mark until brand naming is finalized.
