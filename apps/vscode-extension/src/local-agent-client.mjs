@@ -20,6 +20,23 @@ function safeEnvironment() {
     .map((key) => [key, process.env[key]]));
 }
 
+function waitForExit(child, timeoutMs) {
+  return new Promise((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) return resolve(true);
+    let timer;
+    const onExit = () => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+    child.once("exit", onExit);
+    timer = setTimeout(() => {
+      child.off("exit", onExit);
+      resolve(false);
+    }, timeoutMs);
+    timer.unref?.();
+  });
+}
+
 export class LocalAgentClient extends EventEmitter {
   #agentPath;
   #spawn;
@@ -135,7 +152,6 @@ export class LocalAgentClient extends EventEmitter {
     }
     pending.resolve(message);
   }
-
 
   #handleAgentEvent(payload) {
     if (!isRecord(payload) || typeof payload.eventType !== "string") {
@@ -330,11 +346,27 @@ export class LocalAgentClient extends EventEmitter {
     const child = this.#child;
     if (!child) return;
     this.#closing = true;
+    let graceful = false;
     try {
       await this.#request("agent.shutdown", {}, "agent.ack");
-    } finally {
       child.disconnect?.();
-      child.kill();
+      graceful = await waitForExit(child, 4_500);
+    } catch (error) {
+      if (!child.killed) child.kill("SIGTERM");
+      throw error;
+    } finally {
+      if (!graceful && child.exitCode === null && child.signalCode === null) {
+        if (process.platform === "win32" && Number.isInteger(child.pid)) {
+          const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+            windowsHide: true,
+            stdio: "ignore"
+          });
+          killer.on("error", () => child.kill("SIGKILL"));
+          killer.on("exit", (code) => { if (code !== 0) child.kill("SIGKILL"); });
+        } else {
+          child.kill("SIGKILL");
+        }
+      }
       if (this.#child === child) this.#child = null;
       this.#sessionId = null;
       this.#hostParticipantId = null;
