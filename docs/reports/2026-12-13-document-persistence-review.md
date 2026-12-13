@@ -1,0 +1,35 @@
+# Document persistence lifecycle review
+
+Date: 2026-12-13  
+Branch: `prep/marketplace-package-fixes`  
+Status: source review completed; automated and PostgreSQL concurrency tests not executed.
+
+## Invariants confirmed by source inspection
+
+- `getDocumentState()` reads the document snapshot and its update journal in one PostgreSQL `REPEATABLE READ READ ONLY` transaction, preventing a mixed snapshot/journal view across concurrent commits.
+- `appendUpdate()`, `compactDocument()`, and `storeSnapshot()` lock the parent document row with `FOR UPDATE`, serializing document mutations for the same session/document.
+- Incremental update receipts are stored separately from journal rows, so compaction can delete represented update bytes without discarding idempotency history.
+- Full snapshot transfers allocate a revision from the same PostgreSQL sequence used by journal updates. The committed revision is recorded in the document snapshot, transfer receipt, outbox event, and PostgreSQL notification.
+- Snapshot compaction only removes journal rows at or below the validated committed boundary; later updates remain available for replay.
+- Realtime gateway reconciliation reads authoritative persisted state after registering the local document entry, and committed event handling is serialized through the entry write queue.
+
+## Test-source correction
+
+The PostgreSQL outbox integration test contained an invalid PL/pgSQL dollar-quote delimiter in the dead-letter audit rejection trigger. The function body now uses the valid `$$ ... $$` delimiter. The current branch file was fetched again by commit SHA and both PL/pgSQL function declarations were checked.
+
+This was a source correction only. The integration test has not been executed.
+
+## Remaining acceptance work
+
+1. Run the persistence unit tests and PostgreSQL integration suite against a real PostgreSQL instance.
+2. Exercise two gateways racing an incremental update against snapshot transfer and compaction.
+3. Verify restart/reconnect replay after a snapshot commit that advances the global sequence.
+4. Exercise database disconnects during append, compaction, snapshot transfer, and outbox publication.
+5. Confirm idempotency receipts remain correct after repeated compaction and retry.
+6. Run the full CI matrix and package validation after CI resources are confirmed available.
+
+## Execution and release controls
+
+- No GitHub Actions workflow, remote build, deployment, PR, merge, tag, or release was initiated.
+- Tests are authored but not executed.
+- The project remains pre-alpha; this review does not constitute production or V1.0.0 acceptance.
