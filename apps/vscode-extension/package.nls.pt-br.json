@@ -61,5 +61,6 @@
   "Session cleanup is complete. {0} unacknowledged operations remain in local recovery; use Export Recovery to preserve an external copy.": "A limpeza da sessão foi concluída. Ainda há {0} operações sem confirmação na recuperação local; use Exportar recuperação para guardar uma cópia externa.",
   "Leave Anyway": "Sair mesmo assim",
   "{0} document operations have not been acknowledged by the server. Reconnect/reopen documents and wait for synchronization, or export the local recovery journal before leaving. Leaving anyway keeps the journal on this device but the edits will not be sent to the ended session.": "O servidor ainda não confirmou {0} operações de documentos. Reconecte/reabra os documentos e aguarde a sincronização ou exporte o diário de recuperação local antes de sair. Se sair mesmo assim, o diário ficará neste dispositivo, mas as edições não serão enviadas à sessão encerrada.",
-  "{0} operations were edited while leaving and remain unacknowledged in local recovery.": "{0} operações foram editadas durante a saída e continuam sem confirmação na recuperação local."
+  "{0} operations were edited while leaving and remain unacknowledged in local recovery.": "{0} operações foram editadas durante a saída e continuam sem confirmação na recuperação local.",
+  "Exported recovery journals, but the latest edits may be missing because local persistence failed: {0}": "Os diários de recuperação foram exportados, mas as edições mais recentes podem estar ausentes porque a persistência local falhou: {0}"
 }
