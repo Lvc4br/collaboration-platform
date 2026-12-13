@@ -140,6 +140,9 @@ class DocumentRecoveryStore {
       documentId,
       operations: journal.operations
     }, sessionId, documentId);
+    if (new Set(operations.map((operation) => operation.operationId)).size !== operations.length) {
+      throw new Error("Recovery journal contains duplicate operation IDs.");
+    }
     if (operations.length === 0) throw new Error("The selected recovery journal contains no pending operations.");
 
     const destination = this.filePath(sessionId, documentId);
@@ -149,11 +152,11 @@ class DocumentRecoveryStore {
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
-    await this.save(sessionId, documentId, operations);
+    await this.save(sessionId, documentId, operations, { exclusive: true });
     return { importedOperations: operations.length, importedBytes: operations.reduce((total, item) => total + item.bytes.byteLength, 0) };
   }
 
-  async save(sessionId, documentId, operations) {
+  async save(sessionId, documentId, operations, { exclusive = false } = {}) {
     const filePath = this.filePath(sessionId, documentId);
     if (!Array.isArray(operations)) throw new TypeError("Pending document operations must be an array.");
     if (operations.length === 0) {
@@ -186,7 +189,12 @@ class DocumentRecoveryStore {
       await handle.sync();
       await handle.close();
       handle = null;
-      await this.fs.rename(temporaryPath, filePath);
+      if (exclusive) {
+        await this.fs.link(temporaryPath, filePath);
+        await this.fs.rm(temporaryPath, { force: true });
+      } else {
+        await this.fs.rename(temporaryPath, filePath);
+      }
     } catch (error) {
       await handle?.close().catch(() => {});
       await this.fs.rm(temporaryPath, { force: true }).catch(() => {});
