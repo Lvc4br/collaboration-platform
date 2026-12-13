@@ -45,6 +45,7 @@ class DocumentSyncManager {
     this.output = output;
     this.entries = new Map();
     this.pendingPersistenceEntries = new Set();
+    this.pendingFlushEntries = new Set();
     this.byUri = new Map();
     this.participants = new Map();
     this.decorations = new Map();
@@ -270,6 +271,7 @@ class DocumentSyncManager {
         }
       }
     })();
+    this.pendingFlushEntries.add(entry);
     try {
       await entry.flushPromise;
     } catch (error) {
@@ -277,6 +279,7 @@ class DocumentSyncManager {
     } finally {
       entry.flushing = false;
       entry.flushPromise = null;
+      this.pendingFlushEntries.delete(entry);
     }
   }
 
@@ -569,9 +572,13 @@ class DocumentSyncManager {
   }
 
   async flushRecovery() {
-    const entries = new Set([...this.entries.values(), ...this.pendingPersistenceEntries]);
+    const entries = new Set([...this.entries.values(), ...this.pendingPersistenceEntries, ...this.pendingFlushEntries]);
     await Promise.all([...entries].map(async (entry) => {
       await entry.recoveryReady;
+      // An update may already be in flight awaiting its server ACK. Do not let
+      // shutdown/leave finish before that ACK path has updated the local journal.
+      const flush = entry.flushPromise;
+      if (flush) await flush;
       while (true) {
         const revision = entry.persistenceRevision;
         const queue = entry.persistenceQueue;
