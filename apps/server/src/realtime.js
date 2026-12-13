@@ -362,8 +362,9 @@ export function attachRealtime(server, {
     documentLoads.clear();
     knownPresenceBySession.clear();
     presenceSyncQueues.clear();
-    // Do not let a reconnect create a new lease while this gateway-wide
-    // cleanup is still deleting the previous generation of leases.
+    // Serialize gateway-wide cleanup with both pending and future lease
+    // registrations. Merely awaiting the current promise before joinPresence
+    // leaves a race if cleanup is enqueued while joinPresence is in flight.
     gatewayCleanupPromise = gatewayCleanupPromise.then(() =>
       presenceRepository.removeGateway({ gatewayId })
     ).then(requestOutboxDispatch).catch(() => {
@@ -1048,17 +1049,23 @@ export function attachRealtime(server, {
     const connectionId = randomUUID();
     let leaseCreated = false;
     try {
-      // A prior fail-closed recovery may still be removing this gateway's
-      // leases. Wait before creating a new lease so cleanup cannot erase it.
-      await gatewayCleanupPromise;
-      if (isClosing || socket.readyState !== WebSocket.OPEN) return;
-      try {
+      // Queue registration itself, not just a wait before it. A cleanup
+      // scheduled during joinPresence must run after this registration; a
+      // registration scheduled during cleanup must run after that cleanup.
+      const registration = gatewayCleanupPromise.then(async () => {
+        if (isClosing || socket.readyState !== WebSocket.OPEN) return false;
         await presenceRepository.joinPresence({
           gatewayId, connectionId, sessionId: identity.sessionId,
           participantId: participant.id, displayName: participant.displayName,
           role: participant.role, leaseMs: presenceLeaseMs,
           maxConnectionsPerSession, maxTotalConnections
         });
+        return true;
+      });
+      gatewayCleanupPromise = registration.then(() => undefined, () => undefined);
+      let registered;
+      try {
+        registered = await registration;
       } catch (error) {
         if (error?.code === "PRESENCE_CAPACITY_REACHED") {
           socket.close(1013, error.scope === "session"
@@ -1068,6 +1075,7 @@ export function attachRealtime(server, {
         }
         throw error;
       }
+      if (!registered) return;
       leaseCreated = true;
       requestOutboxDispatch();
       if (socket.readyState !== WebSocket.OPEN) {
