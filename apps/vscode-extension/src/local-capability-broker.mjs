@@ -103,9 +103,45 @@ export class LocalCapabilityBroker extends EventEmitter {
   async requestGrant(request) {
     this.#assertAvailable();
     const grant = await this.#authority.requestGrant(request);
+    let registrationStarted = false;
     try {
+      // Approval can involve an asynchronous local consent prompt. The agent
+      // may exit, or the broker may be stopped, while that prompt is pending.
+      this.#assertAvailable();
+      const activeBeforeRegistration = this.#authority.getActiveGrants().some((activeGrant) =>
+        activeGrant.id === grant.id &&
+        activeGrant.granteeParticipantId === grant.granteeParticipantId &&
+        activeGrant.capability === grant.capability &&
+        activeGrant.resourceId === grant.resourceId &&
+        activeGrant.actions.length === grant.actions.length &&
+        grant.actions.every((action) => activeGrant.actions.includes(action)) &&
+        Date.parse(activeGrant.expiresAt) > Date.now()
+      );
+      if (!activeBeforeRegistration) {
+        const error = new Error("Capability grant is no longer active after approval.");
+        error.code = "GRANT_INACTIVE";
+        throw error;
+      }
+
+      registrationStarted = true;
       await this.#agent.registerGrant(grant);
+      this.#assertAvailable();
+      const activeAfterRegistration = this.#authority.getActiveGrants().some((activeGrant) =>
+        activeGrant.id === grant.id &&
+        activeGrant.granteeParticipantId === grant.granteeParticipantId &&
+        activeGrant.capability === grant.capability &&
+        activeGrant.resourceId === grant.resourceId &&
+        activeGrant.actions.length === grant.actions.length &&
+        grant.actions.every((action) => activeGrant.actions.includes(action)) &&
+        Date.parse(activeGrant.expiresAt) > Date.now()
+      );
+      if (!activeAfterRegistration) {
+        const error = new Error("Capability grant was revoked while agent registration was pending.");
+        error.code = "GRANT_INACTIVE";
+        throw error;
+      }
       this.#knownGrants.set(grant.id, grant);
+      return grant;
     } catch (error) {
       try {
         this.#authority.revoke({
@@ -113,12 +149,16 @@ export class LocalCapabilityBroker extends EventEmitter {
           actorParticipantId: this.#hostParticipantId,
           reasonCode: "host-revoked"
         });
-      } finally {
-        this.#forceStop();
+      } catch {}
+      if (registrationStarted) {
+        try {
+          await this.#agent.revokeGrant(grant.id);
+        } catch {
+          this.#forceStop();
+        }
       }
       throw error;
     }
-    return grant;
   }
 
   async authorize(request) {
