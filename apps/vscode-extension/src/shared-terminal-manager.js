@@ -18,6 +18,7 @@ class SharedTerminalManager {
     this.activeHostTerminals = new Map();
     this.remoteTerminals = new Map();
     this.pendingRequests = new Set();
+    this.outstandingRequests = new Map();
     this.stopped = false;
     this.startPromise = null;
   }
@@ -146,6 +147,13 @@ class SharedTerminalManager {
       requestedTtlMs: TERMINAL_TTL_MS
     });
     if (!sent) throw new Error(this.vscode.l10n.t("The collaboration connection is not ready."));
+    const timeout = setTimeout(() => {
+      if (!this.outstandingRequests.delete(requestId)) return;
+      void this.vscode.window.showWarningMessage(
+        this.vscode.l10n.t("The shared terminal request expired without a response.")
+      );
+    }, 30_000);
+    this.outstandingRequests.set(requestId, timeout);
     void this.vscode.window.showInformationMessage(
       this.vscode.l10n.t("Terminal request sent to the session owner.")
     );
@@ -165,7 +173,12 @@ class SharedTerminalManager {
     if (event.type === "terminal.grant") return this.#handleGrant(event);
     if (event.type === "terminal.output") return this.#handleOutput(event);
     if (event.type === "terminal.exit" || event.type === "terminal.close") return this.#closeRemoteTerminal(event);
-    if (event.type === "terminal.deny" && event.payload?.recipientParticipantId === this.session.participantId) {
+    if (event.type === "terminal.deny" &&
+        event.payload?.recipientParticipantId === this.session.participantId &&
+        typeof event.payload?.requestId === "string") {
+      const timeout = this.outstandingRequests.get(event.payload.requestId);
+      if (timeout) clearTimeout(timeout);
+      this.outstandingRequests.delete(event.payload.requestId);
       void this.vscode.window.showWarningMessage(
         this.vscode.l10n.t("The session owner did not approve the shared terminal request.")
       );
@@ -330,7 +343,12 @@ class SharedTerminalManager {
   #handleGrant(event) {
     const payload = event.payload ?? {};
     if (payload.recipientParticipantId !== this.session.participantId ||
-        typeof payload.terminalId !== "string" || typeof payload.grantId !== "string") return;
+        typeof payload.terminalId !== "string" || typeof payload.grantId !== "string" ||
+        typeof payload.requestId !== "string") return;
+    const requestTimeout = this.outstandingRequests.get(payload.requestId);
+    if (!requestTimeout) return;
+    clearTimeout(requestTimeout);
+    this.outstandingRequests.delete(payload.requestId);
     if (this.remoteTerminals.has(payload.terminalId)) return;
     const writeEmitter = new this.vscode.EventEmitter();
     const closeEmitter = new this.vscode.EventEmitter();
@@ -468,6 +486,8 @@ class SharedTerminalManager {
       terminal.terminal?.dispose();
     }
     this.remoteTerminals.clear();
+    for (const timeout of this.outstandingRequests.values()) clearTimeout(timeout);
+    this.outstandingRequests.clear();
     for (const active of this.activeHostTerminals.values()) {
       this.#disposeHostTerminal(active.hostTerminalState);
     }
