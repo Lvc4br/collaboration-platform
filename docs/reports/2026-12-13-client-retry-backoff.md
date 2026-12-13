@@ -48,3 +48,6 @@ Offline/reconnect transitions now cancel retry timers and mark active document e
 The recovery export command now waits for pending local journal writes before reading the archive. If the latest local persistence fails, it still exports the last durable journals but explicitly warns that recent edits may be absent.
 
 Session pending-operation counts use a dedicated bounded per-journal scan instead of building the complete export archive. This keeps the leave warning available even when the combined recovery archive exceeds the 64 MiB export cap; each journal is still size-bounded and identity/schema validated before its operation count is trusted.
+
+### Reconnect callback integration correction
+A source-level follow-up found that the connection-aware retry method existed but the extension lifecycle callback did not invoke it on both transitions. The callback now pauses document synchronization for every non-connected state, marks it available on `connected`, and reopens documents only after that transition. The permission-change callback now calls `setSession(updatedSession)` rather than mutating the manager's session field directly, ensuring viewer-to-editor transitions resume eligible queued work. Regression assertions cover both directions and the role setter. Tests remain authored but unexecuted.
