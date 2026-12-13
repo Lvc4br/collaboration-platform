@@ -136,8 +136,11 @@ test("a shell exiting does not leave background descendants running", {
       dataBase64: Buffer.from(command).toString("base64")
     });
     await exited;
+    // Shutdown immediately after the shell exits, while its background
+    // descendant is still alive. The agent must wait for group cleanup.
+    await client.shutdown();
     await new Promise((resolve) => setTimeout(resolve, 2_200));
-    assert.equal(existsSync(marker), false, "background descendants must be terminated with their shell");
+    assert.equal(existsSync(marker), false, "shutdown must wait for background descendant cleanup");
   } finally {
     await client.shutdown().catch(() => client.forceTerminate());
     rmSync(root, { recursive: true, force: true });
