@@ -1,6 +1,6 @@
 const Y = require("yjs");
 const { createHash, randomUUID } = require("node:crypto");
-const { realpathSync } = require("node:fs");
+const { realpathSync, statSync } = require("node:fs");
 const path = require("node:path");
 
 const LOCAL_ORIGIN = Symbol("collaboration-local");
@@ -36,10 +36,12 @@ function canonicalWorkspaceRelativePath(folder, documentUri) {
   }
 
   let canonicalDocument;
+  let documentExists = true;
   try {
     canonicalDocument = realpathSync.native(documentPath);
   } catch (error) {
     if (error.code !== "ENOENT") return null;
+    documentExists = false;
     let canonicalParent;
     try {
       canonicalParent = realpathSync.native(path.dirname(documentPath));
@@ -53,6 +55,14 @@ function canonicalWorkspaceRelativePath(folder, documentUri) {
   if (!relativePath || relativePath === ".." ||
       relativePath.startsWith(".." + path.sep) || path.isAbsolute(relativePath)) {
     return null;
+  }
+  if (documentExists) {
+    try {
+      const stat = statSync(canonicalDocument);
+      if (!stat.isFile() || stat.nlink !== 1) return null;
+    } catch {
+      return null;
+    }
   }
   return relativePath.split(path.sep).join("/");
 }
