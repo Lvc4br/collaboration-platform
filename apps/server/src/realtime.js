@@ -544,6 +544,19 @@ export function attachRealtime(server, {
     }
   }
 
+  async function cleanupUninitializedSocket(socket, sessionId, connectionId) {
+    const currentRoom = rooms.get(sessionId);
+    currentRoom?.delete(socket);
+    if (currentRoom?.size === 0) {
+      rooms.delete(sessionId);
+      knownPresenceBySession.delete(sessionId);
+    }
+    if (connectionId) {
+      await presenceRepository.leavePresence({ gatewayId, connectionId }).catch(() => {});
+      requestOutboxDispatch();
+    }
+  }
+
   function enqueueDocumentWrite(entry, operation) {
     const result = entry.writeQueue.then(operation);
     entry.writeQueue = result.catch(() => {});
@@ -1140,23 +1153,24 @@ export function attachRealtime(server, {
       socket.transferAssembler = new DocumentTransferAssembler();
 
       const online = await syncPresence(identity.sessionId, socket);
-      if (socket.readyState !== WebSocket.OPEN) return;
+      if (socket.readyState !== WebSocket.OPEN) {
+        await cleanupUninitializedSocket(socket, identity.sessionId, leaseCreated ? connectionId : null);
+        return;
+      }
       safeSend(socket, {
         type: "session.snapshot", protocolVersion: 1,
         sessionId: identity.sessionId, participantId: participant.id, participants: online
       });
       socket.presenceInitializing = false;
       await syncPresence(identity.sessionId);
+      // The close event may have fired while the second authoritative presence
+      // read was pending, before the socket's close listener is installed below.
+      if (socket.readyState !== WebSocket.OPEN) {
+        await cleanupUninitializedSocket(socket, identity.sessionId, leaseCreated ? connectionId : null);
+        return;
+      }
     } catch {
-      const failedRoom = rooms.get(identity.sessionId);
-      failedRoom?.delete(socket);
-      if (failedRoom?.size === 0) {
-        rooms.delete(identity.sessionId);
-        knownPresenceBySession.delete(identity.sessionId);
-      }
-      if (leaseCreated) {
-        await presenceRepository.leavePresence({ gatewayId, connectionId }).catch(() => {});
-      }
+      await cleanupUninitializedSocket(socket, identity.sessionId, leaseCreated ? connectionId : null);
       if (socket.readyState !== WebSocket.CLOSED) {
         socket.close(1011, "Could not register realtime presence.");
       }
