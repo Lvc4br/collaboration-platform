@@ -3269,3 +3269,72 @@ test("socket close during initial presence snapshot releases its lease", { timeo
     await env.close();
   }
 });
+
+
+test("presence lease removal reconciles cached document awareness on the gateway", { timeout: 20000 }, async () => {
+  const presenceRepository = new InMemoryPresenceRepository();
+  const gatewayId = randomUUID();
+  let subscription;
+  const eventTransport = {
+    async captureCursor() { return "1733500000000-9"; },
+    async subscribe(input) {
+      subscription = input;
+      await input.onReady?.();
+      return async () => {};
+    },
+    async close() {}
+  };
+  const env = await setup({ presenceRepository, eventTransport, gatewayId });
+  let owner;
+  let viewer;
+  try {
+    const host = await createSession(env.baseUrl);
+    owner = connect(env.wsUrl, host.accessToken);
+    const ownerQueue = createMessageQueue(owner);
+    await once(owner, "open");
+    await ownerQueue.next("awareness reconciliation owner snapshot");
+    sendEnvelope(owner, "document.open", { documentId: "presence-expiry-awareness" }, host.sessionId);
+    await ownerQueue.next("awareness reconciliation owner document sync");
+
+    const state = { cursor: { line: 4, character: 2 } };
+    sendEnvelope(owner, "document.awareness", {
+      documentId: "presence-expiry-awareness", state
+    }, host.sessionId);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    const joined = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Awareness observer", inviteToken: host.inviteToken })
+    });
+    assert.equal(joined.status, 201);
+    const guest = await joined.json();
+    viewer = connect(env.wsUrl, guest.accessToken);
+    const viewerQueue = createMessageQueue(viewer);
+    await once(viewer, "open");
+    await viewerQueue.next("awareness reconciliation viewer snapshot");
+    sendEnvelope(viewer, "document.open", {
+      documentId: "presence-expiry-awareness"
+    }, host.sessionId);
+    await viewerQueue.next("awareness reconciliation viewer document sync");
+    const cached = await viewerQueue.next("awareness reconciliation cached cursor");
+    assert.equal(cached.type, "document.awareness");
+    assert.deepEqual(cached.payload.state, state);
+
+    await presenceRepository.removeGateway({ gatewayId });
+    await subscription.onEvent({
+      eventId: "presence.gateway-removed:awareness",
+      type: "presence.changed",
+      aggregateId: `presence:${host.sessionId}`,
+      sequence: 1,
+      payload: { sessionId: host.sessionId, participantId: host.participantId, change: "gateway_removed" }
+    });
+    const removed = await viewerQueue.next("awareness reconciliation after lease removal");
+    assert.equal(removed.type, "document.awareness.remove");
+    assert.equal(removed.payload.participantId, host.participantId);
+  } finally {
+    owner?.terminate();
+    viewer?.terminate();
+    await env.close();
+  }
+});
