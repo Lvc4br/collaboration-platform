@@ -153,3 +153,16 @@ test("recovery import checks archive size before parsing file contents", () => {
   assert.ok(statCheck >= 0);
   assert.ok(readArchive > statCheck);
 });
+
+
+test("disabling workspace sharing waits for local recovery persistence before stopping document sync", () => {
+  const commandStart = extensionSource.indexOf('"collaborationPlatform.disableWorkspaceSync"');
+  const barrier = extensionSource.indexOf("await documentSync?.flushRecovery();", commandStart);
+  const stop = extensionSource.indexOf("documentSync.stop()", commandStart);
+  const consentUpdate = extensionSource.indexOf("WORKSPACE_SYNC_CONSENT_KEY", stop);
+  assert.ok(commandStart >= 0);
+  assert.ok(barrier > commandStart);
+  assert.ok(stop > barrier, "document sync must not stop before recovery persistence completes");
+  assert.ok(consentUpdate > stop);
+  assert.match(extensionSource, /Could not save local recovery before disabling workspace sharing/);
+});
