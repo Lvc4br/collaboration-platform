@@ -718,6 +718,87 @@ test("recovery barrier waits for edits queued while an earlier disk write is pen
   env.manager.stop();
 });
 
+test("recovery barrier waits for an in-flight ACK and the journal update after a document closes", async () => {
+  const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "collaboration-ack-shutdown-"));
+  const recoveryStore = new DocumentRecoveryStore({ storagePath });
+  let releaseAck;
+  let markSendStarted;
+  const ack = new Promise((resolve) => { releaseAck = resolve; });
+  const sendStarted = new Promise((resolve) => { markSendStarted = resolve; });
+  const env = fixture({ recoveryStore });
+  try {
+    env.manager.start();
+    env.manager.openAll();
+    const entry = [...env.manager.entries.values()][0];
+    const empty = new Y.Doc();
+    await env.manager.handleMessage({
+      type: "document.sync.response",
+      payload: {
+        documentId: entry.documentId,
+        stateVectorBase64: Buffer.from(Y.encodeStateVector(empty)).toString("base64"),
+        updateBase64: Buffer.from(Y.encodeStateAsUpdate(empty)).toString("base64")
+      }
+    });
+    env.manager.sendDocumentUpdate = async () => {
+      markSendStarted();
+      return ack;
+    };
+
+    env.document.text = "commit must be journaled after ACK";
+    env.workspace.fireChange(env.document);
+    await sendStarted;
+    assert.equal((await recoveryStore.load("session-1", entry.documentId)).length, 1);
+
+    env.workspace.fireClose(env.document);
+    let barrierFinished = false;
+    const barrier = env.manager.flushRecovery().then(() => { barrierFinished = true; });
+    await Promise.resolve();
+    assert.equal(barrierFinished, false, "barrier must wait for the in-flight server confirmation");
+
+    releaseAck(true);
+    await barrier;
+    assert.equal(barrierFinished, true);
+    assert.deepEqual(await recoveryStore.load("session-1", entry.documentId), [],
+      "journal is cleared only after the successful ACK and subsequent save");
+    empty.destroy();
+  } finally {
+    releaseAck?.(false);
+    env.manager.stop();
+    await fs.rm(storagePath, { recursive: true, force: true });
+  }
+});
+
+test("a negative ACK leaves the pending operation in the recovery journal", async () => {
+  const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "collaboration-negative-ack-"));
+  const recoveryStore = new DocumentRecoveryStore({ storagePath });
+  const env = fixture({ recoveryStore });
+  try {
+    env.manager.start();
+    env.manager.openAll();
+    const entry = [...env.manager.entries.values()][0];
+    const empty = new Y.Doc();
+    await env.manager.handleMessage({
+      type: "document.sync.response",
+      payload: {
+        documentId: entry.documentId,
+        stateVectorBase64: Buffer.from(Y.encodeStateVector(empty)).toString("base64"),
+        updateBase64: Buffer.from(Y.encodeStateAsUpdate(empty)).toString("base64")
+      }
+    });
+    env.manager.sendDocumentUpdate = async () => false;
+    env.document.text = "keep until confirmed";
+    env.workspace.fireChange(env.document);
+    await entry.flushPromise;
+    await env.manager.flushRecovery();
+    assert.equal(entry.pendingUpdates.length, 1);
+    assert.equal((await recoveryStore.load("session-1", entry.documentId)).length, 1);
+    empty.destroy();
+  } finally {
+    env.manager.stop();
+    await fs.rm(storagePath, { recursive: true, force: true });
+  }
+});
+
 test("recovery barrier rejects when the journal cannot be persisted", async () => {
   const recoveryStore = {
     async load() { return []; },
