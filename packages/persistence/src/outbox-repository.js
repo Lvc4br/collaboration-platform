@@ -144,7 +144,7 @@ export async function dispatchOutboxBatch({
   // batches so a large claim does not consume its lease in serial network I/O.
   for (let offset = 0; offset < events.length; offset += concurrency) {
     const batch = events.slice(offset, offset + concurrency);
-    await Promise.all(batch.map(async (event) => {
+    const settled = await Promise.allSettled(batch.map(async (event) => {
       try {
         await transport.publish({
           eventId: event.eventId,
@@ -166,6 +166,14 @@ export async function dispatchOutboxBatch({
         else summary.leaseLost += 1;
       }
     }));
+    // Wait for every in-flight event before allowing the caller to close the
+    // transport and database pool. A failed retry/ack must not abandon siblings.
+    const failures = settled
+      .filter((result) => result.status === "rejected")
+      .map((result) => result.reason);
+    if (failures.length) {
+      throw new AggregateError(failures, "One or more outbox events could not be finalized.");
+    }
   }
   return summary;
 }
