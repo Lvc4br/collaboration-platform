@@ -79,14 +79,11 @@ test("a newer emergency stop invalidates an older pending reset approval", async
   let signalResetPrompt;
   const resetPromptStarted = new Promise((resolve) => { signalResetPrompt = resolve; });
   const resetApproval = new Promise((resolve) => { resolveResetApproval = resolve; });
-  let promptCalls = 0;
   const authority = new LocalCapabilityAuthority({
     sessionId: "session-3",
     hostParticipantId: "host-3",
     resolveParticipantRole: async () => "editor",
     promptForConsent: async () => {
-      promptCalls += 1;
-      if (promptCalls === 1) return true;
       signalResetPrompt();
       return resetApproval;
     }
