@@ -486,8 +486,7 @@ export class InMemoryDocumentRepository {
   }
 
   async ensureDocument(input) {
-
-    return this.#operationCoordinator.run(sessionId, async () => {
+    return this.#operationCoordinator.run(input.sessionId, async () => {
       const key = this.#key(input.sessionId, input.documentId);
       if (!this.#documents.has(key)) {
         this.#documents.set(key, {
