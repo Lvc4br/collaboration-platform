@@ -1053,6 +1053,32 @@ function activate(context) {
         void vscode.window.showErrorMessage(vscode.l10n.t("Could not change participant role: {0}", error.message));
       }
     }),
+    vscode.commands.registerCommand("collaborationPlatform.exportRecovery", async () => {
+      try {
+        const choice = await vscode.window.showWarningMessage(
+          vscode.l10n.t("Recovery exports contain unsent document contents and operation metadata. Store the file securely and share it only with trusted people."),
+          { modal: true },
+          vscode.l10n.t("Continue")
+        );
+        if (choice !== vscode.l10n.t("Continue")) return;
+        const recoveryStore = new DocumentRecoveryStore({ storagePath: context.globalStorageUri.fsPath });
+        const exported = await recoveryStore.exportAll();
+        if (exported.journals.length === 0) {
+          void vscode.window.showInformationMessage(vscode.l10n.t("No local recovery journals were found."));
+          return;
+        }
+        const uri = await vscode.window.showSaveDialog({
+          saveLabel: vscode.l10n.t("Export Recovery"),
+          defaultUri: vscode.Uri.file(`collaboration-recovery-${new Date().toISOString().replace(/[:.]/g, "-")}.json`),
+          filters: { JSON: ["json"] }
+        });
+        if (!uri) return;
+        await vscode.workspace.fs.writeFile(uri, Buffer.from(JSON.stringify(exported, null, 2), "utf8"));
+        void vscode.window.showInformationMessage(vscode.l10n.t("Exported {0} recovery journals.", exported.journals.length));
+      } catch (error) {
+        void vscode.window.showErrorMessage(vscode.l10n.t("Could not export local recovery journals: {0}", error.message));
+      }
+    }),
     vscode.commands.registerCommand("collaborationPlatform.leaveSession", async () => {
       const session = context.globalState.get(SESSION_KEY);
       const pendingLeave = context.globalState.get(LEAVE_RECOVERY_KEY);
