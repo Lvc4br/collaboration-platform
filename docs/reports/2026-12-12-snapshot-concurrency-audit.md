@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-12  
 **Branch:** `prep/marketplace-package-fixes`  
-**Audited head:** `4f228136c0a6d42cd1948855e7d6a5ad54691cd0`  
+**Audited head:** `a333fc9f0442130d57d1e7605199522a999600f3`  
 **Execution status:** source and regression tests committed; tests not executed. GitHub Actions remains frozen pending resource renewal, and no local checkout was available for an independent run.
 
 ## Finding: snapshot commits did not advance the document sequence
