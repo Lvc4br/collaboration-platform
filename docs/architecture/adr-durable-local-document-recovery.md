@@ -1,6 +1,6 @@
 # ADR: recuperação durável de atualizações locais de documentos
 
-- **Status:** Accepted — implementação em andamento.
+- **Status:** Accepted — implemented on the current preparation branch; runtime and manual acceptance remain pending.
 - **Data:** 2026-12-11
 - **Dependência:** PR #100 — ACK pós-commit.
 
@@ -48,3 +48,10 @@ A fila Yjs em memória sobrevive a uma desconexão enquanto o Extension Host per
 ## Limitações
 
 A gravação assíncrona ainda cria uma janela curta entre o evento de edição e a conclusão do fsync do journal. O envio só começa após persistência local, mas um encerramento abrupto nessa janela pode exigir recuperação adicional do arquivo de trabalho. O aceite manual em dois computadores e o teste real de encerramento/reinício do Extension Host continuam obrigatórios.
+
+
+## Implementação entregue na branch de desenvolvimento
+
+O `DocumentRecoveryStore` grava operações Yjs pendentes no `globalStorageUri`, valida schema/UUID/Base64/limites, usa escrita atômica e preserva o journal em falhas. A extensão restaura as operações antes de abrir o documento, remove-as apenas após ACK do servidor e oferece exportação/importação controlada para recuperação manual. As barreiras de leave, disable sync e deactivate aguardam flushes, ACKs em voo e a persistência do journal posterior ao ACK. O caminho de importação é restrito à sessão atual e não sobrescreve journals existentes.
+
+Foram adicionados testes para round-trip, corrupção, limites, recuperação e barreiras. A execução real no HEAD atual e o aceite manual de reinício do Extension Host em dois computadores permanecem pendentes; os testes não foram declarados como aprovados nesta atualização.
