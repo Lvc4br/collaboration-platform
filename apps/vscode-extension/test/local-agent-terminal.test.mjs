@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -96,6 +96,48 @@ test("local agent terminates a shared shell when its grant expires", {
     ]);
     assert.equal(event.terminalId, "terminal-expiring");
     assert.equal(event.grantId, grantId);
+  } finally {
+    await client.shutdown().catch(() => client.forceTerminate());
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test("agent shutdown waits for shared shell termination", {
+  timeout: 10_000,
+  skip: process.platform === "win32"
+}, async () => {
+  const root = mkdtempSync(join(tmpdir(), "collaboration-agent-shutdown-"));
+  const workspace = join(root, "workspace");
+  const marker = join(root, "orphan-shell-marker");
+  mkdirSync(workspace);
+  const sessionId = randomUUID();
+  const hostParticipantId = randomUUID();
+  const granteeParticipantId = randomUUID();
+  const grantId = randomUUID();
+  const resourceId = createHash("sha256").update(realpathSync(workspace)).digest("hex");
+  const client = new LocalAgentClient({
+    agentPath: fileURLToPath(new URL("../agent/agent.mjs", import.meta.url))
+  });
+
+  try {
+    await client.start({ sessionId, hostParticipantId });
+    await client.registerGrant({
+      id: grantId, sessionId, hostParticipantId, granteeParticipantId,
+      capability: "terminal.session", resourceId,
+      actions: ["start", "input", "readOutput"],
+      status: "active", expiresAt: new Date(Date.now() + 60_000).toISOString()
+    });
+    await client.startTerminal({ terminalId: "terminal-shutdown", grantId, cwd: workspace });
+    const command = `sleep 2; printf orphan > "${marker}"\\n`;
+    await client.sendTerminalInput({
+      terminalId: "terminal-shutdown", grantId, participantId: granteeParticipantId,
+      dataBase64: Buffer.from(command).toString("base64")
+    });
+
+    await client.shutdown();
+    await new Promise((resolve) => setTimeout(resolve, 2_200));
+    assert.equal(existsSync(marker), false, "the shell must not survive agent shutdown");
   } finally {
     await client.shutdown().catch(() => client.forceTerminate());
     rmSync(root, { recursive: true, force: true });
