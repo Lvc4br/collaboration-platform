@@ -3223,3 +3223,49 @@ test("socket close removes document awareness before releasing its presence leas
     await env.close();
   }
 });
+
+
+test("socket close during initial presence snapshot releases its lease", { timeout: 20000 }, async () => {
+  const presenceRepository = new InMemoryPresenceRepository();
+  const originalListActive = presenceRepository.listActive.bind(presenceRepository);
+  let blockNextRead = true;
+  let signalReadStarted;
+  const readStarted = new Promise((resolve) => { signalReadStarted = resolve; });
+  let releaseRead;
+  const readGate = new Promise((resolve) => { releaseRead = resolve; });
+  presenceRepository.listActive = async (input) => {
+    const participants = await originalListActive(input);
+    if (blockNextRead) {
+      blockNextRead = false;
+      signalReadStarted();
+      await readGate;
+    }
+    return participants;
+  };
+
+  const env = await setup({ presenceRepository });
+  let socket;
+  try {
+    const host = await createSession(env.baseUrl);
+    socket = connect(env.wsUrl, host.accessToken);
+    await once(socket, "open");
+    await readStarted;
+
+    const closed = once(socket, "close");
+    socket.close();
+    await closed;
+    releaseRead();
+
+    let active = await originalListActive({ sessionId: host.sessionId });
+    for (let attempt = 0; active.length > 0 && attempt < 20; attempt += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+      active = await originalListActive({ sessionId: host.sessionId });
+    }
+    assert.deepEqual(active, [],
+      "a socket closed before initialization completes must not retain a presence lease");
+  } finally {
+    releaseRead();
+    socket?.terminate();
+    await env.close();
+  }
+});
