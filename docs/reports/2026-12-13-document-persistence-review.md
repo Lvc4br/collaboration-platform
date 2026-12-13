@@ -135,3 +135,18 @@ Document persistence now receives the acting participant ID. PostgreSQL append a
 The in-memory runtime applies the same owner/editor check at the persistence boundary through an injected authorization callback. Realtime incremental updates and full snapshot transfers now both pass the participant identity. Unit regressions cover denied incremental writes and denied snapshot transfers for viewers, plus the allowed editor path and PostgreSQL lock ordering.
 
 These tests are authored but **not executed**. The PostgreSQL locking behavior still requires validation against a real PostgreSQL instance with concurrent role-change and write transactions.
+
+## Follow-up: review session mutation lock ordering
+
+The authorization review was extended to every PostgreSQL session mutation that can change the validity of a document writer. The current implementation uses the session row as the serialization point:
+
+- `changeParticipantRole()` locks the active session row with `FOR UPDATE` before changing a participant role.
+- `leaveSession()` locks the session row before deleting a participant or closing the session and deleting all participants.
+- `joinSession()`, invitation rotation, and invitation revocation also lock the session row before changing session membership or invitation state.
+- Document append and transferred-snapshot persistence acquire `FOR SHARE` on the same session row and the acting participant row before locking the document row.
+
+This establishes a consistent session-first ordering for the role-change/closure paths and document writes. A write holding the shared session lock can finish before a role change or closure obtains its update lock; if the role change or closure obtains its lock first, the later document authorization read observes the changed role/status or missing participant and rejects the write. The WebSocket connection's cached role is therefore not the authority for durable writes.
+
+No additional source change was justified by this inspection. The remaining critical verification is an actual PostgreSQL concurrency test that races `appendUpdate()` and `storeSnapshot()` against `changeParticipantRole()`, non-owner `leaveSession()`, and owner session closure, asserting that each result follows the lock winner and that no write commits after a completed revocation. The existing mocked SQL tests do not prove PostgreSQL row-lock behavior.
+
+These concurrency scenarios have not been executed. CI resources remain unavailable, so no CI, build, deployment, PR, merge, tag, or release was run.
