@@ -125,3 +125,13 @@ The stream parser previously checked only that an XREAD entry contained a string
 The parser now requires every returned entry ID to match the Redis Stream `milliseconds-sequence` format. Before handling any event, the poller verifies that every ID is strictly greater than the preceding cursor and than the prior entry in the same batch. Invalid batches fail before any event handler runs or the cursor advances.
 
 A regression test covers both a malformed ID and a validly shaped but regressing ID. The test is authored but **not executed**.
+
+## Follow-up: linearize document writes with participant permission changes
+
+A final role lookup in the WebSocket message queue was not sufficient to close the authorization race: a participant could be demoted after that lookup but before the document update or snapshot transfer committed.
+
+Document persistence now receives the acting participant ID. PostgreSQL append and snapshot transactions first acquire shared locks on the active session and participant rows and verify that the session remains active and the participant still has the owner/editor role. Role changes and session closure already lock the session row for update, so the competing operations are serialized: a write that acquires the lock first commits before the demotion; a demotion that commits first prevents the write. The document row is locked only after authorization, preserving a consistent lock order for these operations.
+
+The in-memory runtime applies the same owner/editor check at the persistence boundary through an injected authorization callback. Realtime incremental updates and full snapshot transfers now both pass the participant identity. Unit regressions cover denied incremental writes and denied snapshot transfers for viewers, plus the allowed editor path and PostgreSQL lock ordering.
+
+These tests are authored but **not executed**. The PostgreSQL locking behavior still requires validation against a real PostgreSQL instance with concurrent role-change and write transactions.
