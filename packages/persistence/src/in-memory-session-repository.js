@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { SessionOperationCoordinator } from "./session-operation-coordinator.js";
 import {
   joinSession as addParticipant,
   leaveSession as removeParticipant,
@@ -16,10 +17,15 @@ export class InMemorySessionRepository {
   #credentialFamilies = new Map();
   #refreshTokens = new Map();
   #now;
+  #operationCoordinator;
 
-  constructor({ now = () => Date.now() } = {}) {
+  constructor({ now = () => Date.now(), operationCoordinator = new SessionOperationCoordinator() } = {}) {
     if (typeof now !== "function") throw new TypeError("now must be a function.");
+    if (!operationCoordinator || typeof operationCoordinator.run !== "function") {
+      throw new TypeError("operationCoordinator must provide run(sessionId, operation).");
+    }
     this.#now = now;
+    this.#operationCoordinator = operationCoordinator;
   }
 
   #createCredentialFamily({
@@ -219,32 +225,36 @@ export class InMemorySessionRepository {
   }
 
   async changeParticipantRole({ sessionId, actorId, targetId, role }) {
-    const session = this.#sessions.get(sessionId);
-    if (!session) return null;
-    const updated = updateRole(session, actorId, targetId, role);
-    this.#sessions.set(sessionId, updated);
-    return updated;
+    return this.#operationCoordinator.run(sessionId, async () => {
+      const session = this.#sessions.get(sessionId);
+      if (!session) return null;
+      const updated = updateRole(session, actorId, targetId, role);
+      this.#sessions.set(sessionId, updated);
+      return updated;
+    });
   }
 
   async leaveSession({ sessionId, participantId, accessTokenHash }) {
-    const token = this.#accessTokens.get(accessTokenHash);
-    if (!token || token.sessionId !== sessionId || token.participantId !== participantId) return null;
-    const session = this.#sessions.get(sessionId);
-    if (!session) return null;
+    return this.#operationCoordinator.run(sessionId, async () => {
+      const token = this.#accessTokens.get(accessTokenHash);
+      if (!token || token.sessionId !== sessionId || token.participantId !== participantId) return null;
+      const session = this.#sessions.get(sessionId);
+      if (!session) return null;
 
-    const updated = removeParticipant(session, participantId);
-    this.#sessions.set(sessionId, updated);
-    this.#deleteCredentialFamily(token.familyId);
+      const updated = removeParticipant(session, participantId);
+      this.#sessions.set(sessionId, updated);
+      this.#deleteCredentialFamily(token.familyId);
 
-    if (updated.status === "closed") {
-      this.#inviteTokens.delete(sessionId);
-      for (const [familyId, family] of this.#credentialFamilies) {
-        if (family.sessionId === sessionId) this.#deleteCredentialFamily(familyId);
+      if (updated.status === "closed") {
+        this.#inviteTokens.delete(sessionId);
+        for (const [familyId, family] of this.#credentialFamilies) {
+          if (family.sessionId === sessionId) this.#deleteCredentialFamily(familyId);
+        }
+        for (const [hash, access] of this.#accessTokens) {
+          if (access.sessionId === sessionId) this.#accessTokens.delete(hash);
+        }
       }
-      for (const [hash, access] of this.#accessTokens) {
-        if (access.sessionId === sessionId) this.#accessTokens.delete(hash);
-      }
-    }
-    return updated.status;
+      return updated.status;
+    });
   }
 }
