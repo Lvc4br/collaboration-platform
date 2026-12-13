@@ -520,6 +520,9 @@ export class InMemoryDocumentRepository {
     return this.#operationCoordinator.run(sessionId, async () => {
       const key = this.#key(sessionId, documentId);
       validateUpdate(updateId, update);
+      if (this.#authorizeWrite && participantId === undefined) {
+        throw new TypeError("participantId is required when document write authorization is enabled.");
+      }
       if (participantId !== undefined) {
         if (typeof participantId !== "string" || !SAFE_ID.test(participantId)) {
           throw new TypeError("participantId must be a safe identifier.");
@@ -592,6 +595,9 @@ export class InMemoryDocumentRepository {
       validateUpdate(transferId, new Uint8Array([1]));
       validateTransferUpdate(update);
       validateSnapshot(snapshot, expectedSequence);
+      if (this.#authorizeWrite && participantId === undefined) {
+        throw new TypeError("participantId is required when document write authorization is enabled.");
+      }
       if (participantId !== undefined) {
         if (typeof participantId !== "string" || !SAFE_ID.test(participantId)) {
           throw new TypeError("participantId must be a safe identifier.");
