@@ -194,8 +194,6 @@ test("agent exit while local grant approval is pending prevents agent registrati
   const workspace = join(root, "workspace");
   mkdirSync(workspace);
   let releaseApproval;
-  let signalApproval;
-  const approvalStarted = new Promise((resolve) => { signalApproval = resolve; });
   const approvalGate = new Promise((resolve) => { releaseApproval = resolve; });
   const { broker, calls, agent } = setupBroker(workspace, { requestGrantGate: approvalGate });
 
@@ -203,7 +201,6 @@ test("agent exit while local grant approval is pending prevents agent registrati
     const pendingGrant = broker.requestGrant({});
     // The authority request is asynchronous; allow it to enter its consent wait.
     await Promise.resolve();
-    signalApproval();
     agent.emit("exit");
     releaseApproval();
 
