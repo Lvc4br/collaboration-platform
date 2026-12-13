@@ -39,3 +39,10 @@ This was a source correction only. The integration test has not been executed.
 A second pass found an integration assertion that incorrectly expected a transferred snapshot to reuse the latest document revision. PostgreSQL sequence values are not rolled back when a transaction aborts, so a failed write can leave a legitimate gap. Snapshot transfer allocates a fresh value from the same sequence used by journal updates; the test now expects revision 7 after the preceding rollback gap and verifies the persisted `snapshot_sequence` and outbox payload agree.
 
 The PostgreSQL integration scenario now also submits two snapshot transfers concurrently with the same expected revision. It asserts exactly one commits, the other is rejected as stale, and the durable revision advances exactly once. This is a regression test added to source; it has not been run because CI/database execution remains paused.
+
+
+## Follow-up: recovery after a missed cross-gateway event
+
+Added a realtime regression scenario for the event-stream gap path. It starts with an already-connected client, persists a document update without delivering its event to that gateway, compacts the first revision into a durable snapshot, and appends a later journal update. The simulated stream-gap callback must close the stale client and reconcile before the gateway is marked ready again. A reconnect then opens the document and verifies that the restored Yjs state contains both the compacted snapshot content and the later journal content.
+
+This test exercises the gateway recovery contract using the in-memory repositories and a controlled event-transport stub. It does not replace the still-required PostgreSQL/two-gateway acceptance test. The test has been added but not executed.
