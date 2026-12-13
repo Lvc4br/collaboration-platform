@@ -55,7 +55,7 @@ Until GitHub Actions resources return:
 
 ## Release policy
 
-- Keep current work on Draft PRs and isolated preparation branches; do not merge, tag, publish, or deploy as part of this readiness audit.
+- Keep current work on isolated preparation branches. Do not create or update PRs while CI resources are unavailable; do not merge, tag, publish, or deploy as part of this readiness audit.
 - Treat 0.1.0 as a development preview, not a stable version.
 - A Marketplace upload is allowed only after the package, install/upgrade, security, and two-machine acceptance gates pass.
 
