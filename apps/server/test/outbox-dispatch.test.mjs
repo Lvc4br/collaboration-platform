@@ -45,10 +45,12 @@ test("scheduled outbox dispatcher opens a short-lived pool and runs one bounded 
   let poolEnded = false;
   let migrationCalls = 0;
   const queries = [];
+  let claimValues;
   class FakePool {
     constructor(options) { poolOptions = options; }
-    async query(sql) {
+    async query(sql, values) {
       queries.push(sql);
+      if (sql.includes("WITH candidates AS")) claimValues = values;
       if (sql === "SELECT 1") return { rows: [{ "?column?": 1 }] };
       if (sql.includes("WITH candidates AS")) return { rows: [] };
       throw new Error("Unexpected SQL query.");
@@ -73,4 +75,5 @@ test("scheduled outbox dispatcher opens a short-lived pool and runs one bounded 
   assert.equal(poolEnded, true);
   assert.equal(queries.length, 2);
   assert.ok(queries[1].includes("FOR UPDATE SKIP LOCKED"));
+  assert.deepEqual(claimValues, [10, "schedule-schedule-execution-1", 30_000]);
 });
