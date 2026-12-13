@@ -1069,7 +1069,7 @@ function activate(context) {
         }
         const uri = await vscode.window.showSaveDialog({
           saveLabel: vscode.l10n.t("Export Recovery"),
-          defaultUri: vscode.Uri.file(`collaboration-recovery-${new Date().toISOString().replace(/[:.]/g, "-")}.json`),
+          defaultUri: vscode.Uri.joinPath(context.globalStorageUri, `collaboration-recovery-${new Date().toISOString().replace(/[:.]/g, "-")}.json`),
           filters: { JSON: ["json"] }
         });
         if (!uri) return;
