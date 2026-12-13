@@ -117,3 +117,11 @@ The Upstash transport treats Pub/Sub SSE as a latency optimization; independent 
 The transport now reports optional SSE failures through a separate optional `onWakeupError` callback. The existing `onError` callback remains reserved for durable polling failures. Reconnect attempts continue with exponential backoff, while the polling path remains active.
 
 The existing missed-event replay regression now asserts that an SSE stream drop is reported only through `onWakeupError`, does not invoke fatal `onError`, and still recovers the event through the independent stream cursor. The test is authored but **not executed**.
+
+## Follow-up: validate Upstash stream IDs and monotonic cursor advancement
+
+The stream parser previously checked only that an XREAD entry contained a string ID. A malformed ID could therefore be accepted as the subscriber cursor. It also trusted the response ordering and could accept an entry at or behind the current cursor, risking cursor regression or repeated delivery if the upstream response was malformed.
+
+The parser now requires every returned entry ID to match the Redis Stream `milliseconds-sequence` format. Before handling any event, the poller verifies that every ID is strictly greater than the preceding cursor and than the prior entry in the same batch. Invalid batches fail before any event handler runs or the cursor advances.
+
+A regression test covers both a malformed ID and a validly shaped but regressing ID. The test is authored but **not executed**.
