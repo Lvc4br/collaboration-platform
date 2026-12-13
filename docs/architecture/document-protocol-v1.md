@@ -33,7 +33,7 @@ The server must not trust client-supplied `senderId`, role, session membership, 
 | `document.transfer.abort` | `documentId`, `transferId` | Abort and release an incomplete transfer |
 | `document.awareness` | `documentId`, bounded `state` | Ephemeral cursor/selection presence |
 | `document.close` | `documentId` | Client releases document subscription |
-| `protocol.error` | `code`, `message`, optional `transferId` | Server reports a protocol/operation error; transfer ID correlates a large-transfer failure with the pending operation |
+| `protocol.error` | `code`, `message`, optional `transferId` or `operationId` (mutually exclusive) | Server reports a protocol/operation error; transfer ID correlates a large-transfer failure with the pending operation |
 
 Document IDs use a restricted identifier format. Paths are optional metadata at this stage; canonical path resolution, workspace allowlists, and path traversal defenses must be implemented in the server before path-based access is enabled.
 
