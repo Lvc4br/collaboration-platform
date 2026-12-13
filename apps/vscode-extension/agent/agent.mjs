@@ -160,6 +160,22 @@ function terminateTerminal(terminal) {
   forceTimer.unref?.();
 }
 
+function terminateRemainingProcessGroup(terminal) {
+  if (process.platform === "win32" || !terminal?.child.pid) return;
+  const processGroupId = terminal.child.pid;
+  try {
+    // A shell can exit while background descendants remain in its detached
+    // process group. Reap that group as part of terminal lifecycle cleanup.
+    process.kill(-processGroupId, "SIGTERM");
+  } catch {
+    return;
+  }
+  const forceTimer = setTimeout(() => {
+    try { process.kill(-processGroupId, "SIGKILL"); } catch {}
+  }, 1_500);
+  forceTimer.unref?.();
+}
+
 function terminateAllTerminals() {
   for (const terminal of terminals.values()) terminateTerminal(terminal);
 }
@@ -264,6 +280,7 @@ function startTerminal(payload, requestId) {
   });
   child.on("exit", (exitCode, signal) => {
     if (terminal.expiryTimer) clearTimeout(terminal.expiryTimer);
+    terminateRemainingProcessGroup(terminal);
     terminals.delete(terminal.terminalId);
     if (process.connected) {
       sendEvent("terminal.exit", {
