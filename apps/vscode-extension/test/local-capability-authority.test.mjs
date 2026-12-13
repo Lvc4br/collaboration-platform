@@ -37,3 +37,40 @@ test("a capability approval that completes after its requested TTL is rejected",
   assert.deepEqual(authority.getActiveGrants(), []);
   assert.equal(authority.getAuditEvents().at(-1).reasonCode, "expired");
 });
+
+test("an emergency stop during the final role lookup prevents a pending grant", async () => {
+  let roleCalls = 0;
+  let releaseRoleLookup;
+  let signalRoleLookup;
+  const roleLookupStarted = new Promise((resolve) => { signalRoleLookup = resolve; });
+  const roleLookupGate = new Promise((resolve) => { releaseRoleLookup = resolve; });
+  const authority = new LocalCapabilityAuthority({
+    sessionId: "session-2",
+    hostParticipantId: "host-2",
+    resolveParticipantRole: async () => {
+      roleCalls += 1;
+      if (roleCalls === 2) {
+        signalRoleLookup();
+        await roleLookupGate;
+      }
+      return "editor";
+    },
+    promptForConsent: async () => true
+  });
+
+  const pendingGrant = authority.requestGrant({
+    requesterParticipantId: "guest-2",
+    capability: "terminal.session",
+    resourceId: "workspace-2",
+    actions: ["start"]
+  });
+  await roleLookupStarted;
+  await authority.emergencyStop({ actorParticipantId: "host-2" });
+  releaseRoleLookup();
+
+  await assert.rejects(pendingGrant, (error) => error.code === "EMERGENCY_STOP");
+  assert.deepEqual(authority.getActiveGrants(), []);
+  assert.equal(authority.emergencyStopped, true);
+  releaseRoleLookup();
+});
+
