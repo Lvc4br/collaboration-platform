@@ -11,8 +11,8 @@ const secretPaths = [passwordPath, databaseUrlPath];
 async function inspectSecretPath(path) {
   try {
     const stat = await lstat(path);
-    if (stat.isSymbolicLink() || !stat.isFile()) {
-      throw new Error(`Refusing to use a non-regular secret path: ${path}`);
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.nlink !== 1) {
+      throw new Error(`Refusing to use a unsafe secret path: ${path}`);
     }
     return stat;
   } catch (error) {
