@@ -159,3 +159,13 @@ Consequently, the in-memory path has a time-of-check/time-of-use window: a role 
 This does not invalidate the PostgreSQL row-lock design, but it means the in-memory runtime must not be described as providing the same concurrency guarantee yet. The safe follow-up is to introduce a per-session serialization primitive shared by session mutations and document write commits, or to move the authorization-and-write operation behind a single repository boundary. Add deterministic race tests for append and snapshot against role downgrade, participant departure, and session closure before claiming parity.
 
 No code change was made in this pass because adding an isolated lock to either repository would not coordinate both sides and could create a false sense of safety. The in-memory path remains suitable only for development/testing, not as evidence of production-grade revocation linearizability. These race tests have not been executed.
+## Follow-up: shared in-memory session-operation serialization
+
+The in-memory time-of-check/time-of-use window has been addressed by introducing `SessionOperationCoordinator`, a per-session promise queue shared by `InMemorySessionRepository` and `InMemoryDocumentRepository` in the runtime.
+
+- `appendUpdate()` and `storeSnapshot()` now hold the session queue across authorization and the in-memory document mutation.
+- `changeParticipantRole()` and `leaveSession()` use the same queue, so role downgrade, participant departure, and owner-driven session closure cannot overtake an already-authorized write.
+- The runtime constructs one coordinator and injects the same instance into both repositories. Standalone repository construction remains supported with a private default coordinator; callers that need cross-repository ordering must explicitly share one instance.
+- Added a deterministic regression test that blocks authorization, starts a concurrent role revocation, verifies revocation waits, then confirms subsequent writes are denied.
+
+Static source checks confirmed the two document write methods and two session mutation methods use the coordinator, runtime shares the instance, the persistence export exists, and the regression test is present (5/5). This is source inspection only: the test has not been executed. Additional deterministic coverage is still needed for snapshot-vs-revocation, participant departure, and owner session closure, followed by the full test suite when CI resources are restored.
