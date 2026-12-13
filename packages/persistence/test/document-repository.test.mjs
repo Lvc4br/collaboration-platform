@@ -899,3 +899,37 @@ test("refresh rotation cannot recreate credentials after a queued participant de
   assert.deepEqual(await rotation, { status: "invalid" });
   assert.equal(await sessions.getAccessIdentity("participant-new-access"), null);
 });
+
+
+test("in-memory document reads wait for previously queued writes", async () => {
+  let releaseAuthorization;
+  let authorizationStarted;
+  const started = new Promise((resolve) => { authorizationStarted = resolve; });
+  const blocked = new Promise((resolve) => { releaseAuthorization = resolve; });
+  const { documents } = await createAuthorizedMemoryRepositories({
+    beforeAuthorization: async () => {
+      authorizationStarted();
+      await blocked;
+    }
+  });
+
+  const append = documents.appendUpdate({
+    sessionId: "session-race", documentId: "doc", updateId: "before-read",
+    update: new Uint8Array([7]), participantId: "participant-a"
+  });
+  await started;
+
+  let readFinished = false;
+  const read = documents.getDocumentState({
+    sessionId: "session-race", documentId: "doc"
+  }).then((state) => { readFinished = true; return state; });
+  await Promise.resolve();
+  assert.equal(readFinished, false, "read must not overtake the queued write");
+
+  releaseAuthorization();
+  await append;
+  const state = await read;
+  assert.equal(readFinished, true);
+  assert.equal(state.updates.length, 1);
+  assert.deepEqual([...state.updates[0].update], [7]);
+});
