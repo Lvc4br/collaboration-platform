@@ -58,3 +58,5 @@ Until GitHub Actions resources return:
 - Keep current work on Draft PRs and isolated preparation branches; do not merge, tag, publish, or deploy as part of this readiness audit.
 - Treat 0.1.0 as a development preview, not a stable version.
 - A Marketplace upload is allowed only after the package, install/upgrade, security, and two-machine acceptance gates pass.
+
+- Realtime authorization coverage now includes both individual participant revocation and owner-driven full session closure for already-established WebSockets; the new regression is authored but not executed.
