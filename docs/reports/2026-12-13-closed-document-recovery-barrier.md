@@ -75,3 +75,12 @@ Regression tests were added for:
 - a negative/no-ACK result retaining the operation in the recovery journal.
 
 Automated tests remain authored but not executed. No Actions, remote builds, PRs, merges, or deployments were triggered during the CI/CD freeze.
+
+
+## Reconnect and stale-ACK ownership
+
+A further review found that pending document acknowledgements were keyed only by operation ID in a connection-wide map. The message listener on an older WebSocket could therefore observe an acknowledgement after a reconnect and attempt to settle an operation that had been resent on the replacement socket. The old socket's `close` handler also iterated the shared map and could clear pending work belonging to the new connection.
+
+The client now ignores inbound frames and close handling from superseded sockets. Each pending ACK records its owning socket, and ACK/rejection handlers settle it only when the frame arrives on that socket. Close handling only clears entries owned by the closing socket. Timeout and send-failure callbacks compare the map's current entry by object identity before deleting it, preventing a delayed callback from deleting a newer retry that reuses the same idempotency operation ID.
+
+Static regression checks were added for socket ownership, stale close/frame guards, and identity-checked cleanup. They are authored but not executed while the CI/CD resource freeze remains active. This is source-level regression coverage, not a runtime WebSocket integration test.
