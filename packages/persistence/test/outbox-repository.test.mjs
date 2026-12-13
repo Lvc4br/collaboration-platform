@@ -177,3 +177,51 @@ test("dispatcher waits for sibling events before propagating a retry persistence
   }), /could not be finalized/);
   assert.equal(siblingAcknowledged, true, "the sibling must finish before dispatch rejects");
 });
+
+test("dead-letter inspection returns bounded metadata without payloads", async () => {
+  let query;
+  const repository = new PostgresOutboxRepository({
+    async query(sql, values) {
+      query = { sql, values };
+      return { rows: [{ event_id: "event-dead", event_type: "document.updated", aggregate_id: "doc:1", aggregate_sequence: "4", attempts: 12, dead_lettered_at: new Date(0), last_error: "unavailable", created_at: new Date(0) }] };
+    }
+  });
+  const result = await repository.listDeadLetters({ limit: 500 });
+  assert.deepEqual(query.values, [100]);
+  assert.match(query.sql, /dead_lettered_at IS NOT NULL/);
+  assert.equal("payload" in result[0], false);
+  assert.equal(result[0].eventId, "event-dead");
+});
+
+test("dead-letter replay is transactionally audited and resets retry state", async () => {
+  const calls = [];
+  const client = {
+    async query(sql, values) {
+      calls.push({ sql, values });
+      if (sql.includes("SELECT outbox_id, attempts")) return { rowCount: 1, rows: [{ outbox_id: "9", attempts: 12 }] };
+      return { rowCount: 1, rows: [] };
+    },
+    release() { calls.push({ sql: "RELEASE" }); }
+  };
+  const repository = new PostgresOutboxRepository({
+    async query() { throw new Error("pool.query must not be used"); },
+    async connect() { return client; }
+  });
+  const result = await repository.replayDeadLetter({
+    eventId: "event-dead", operatorLabel: "luca", reason: "Reviewed upstream fix and approved replay."
+  });
+  assert.deepEqual(result, { replayed: true, eventId: "event-dead", previousAttempts: 12 });
+  assert.equal(calls[0].sql, "BEGIN");
+  assert.match(calls[2].sql, /INSERT INTO collaboration_event_outbox_audit/);
+  assert.match(calls[3].sql, /attempts = 0/);
+  assert.equal(calls[4].sql, "COMMIT");
+  assert.equal(calls[5].sql, "RELEASE");
+});
+
+test("dead-letter replay rejects missing audit context", async () => {
+  const repository = new PostgresOutboxRepository({
+    async query() { return { rows: [] }; },
+    async connect() { throw new Error("must validate before connecting"); }
+  });
+  await assert.rejects(repository.replayDeadLetter({ eventId: "event", operatorLabel: "ops", reason: "no" }), /reason/);
+});
