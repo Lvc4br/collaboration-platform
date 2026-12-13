@@ -354,18 +354,19 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
     const transferredUpdate = Uint8Array.from([10, 11, 12, 13]);
     const transferredSnapshot = Uint8Array.from([20, 21, 22, 23, 24]);
     const transferId = randomUUID();
+    const transferredSequence = next.sequence + 1;
     assert.deepEqual(await documents.storeSnapshot({
       sessionId, documentId: "workspace-main", transferId,
       update: transferredUpdate, snapshot: transferredSnapshot, expectedSequence: next.sequence
-    }), { stored: true, duplicate: false, sequence: next.sequence });
+    }), { stored: true, duplicate: false, sequence: transferredSequence });
     assert.deepEqual(await documents.getUpdates({ sessionId, documentId: "workspace-main" }), []);
     const transferredRestore = await documents.getDocumentSnapshot({ sessionId, documentId: "workspace-main" });
     assert.deepEqual([...transferredRestore.snapshot], [...transferredSnapshot]);
-    assert.equal(transferredRestore.sequence, next.sequence);
+    assert.equal(transferredRestore.sequence, transferredSequence);
     assert.deepEqual(await documents.storeSnapshot({
       sessionId, documentId: "workspace-main", transferId,
       update: transferredUpdate, snapshot: transferredSnapshot, expectedSequence: next.sequence
-    }), { stored: false, duplicate: true, sequence: next.sequence });
+    }), { stored: false, duplicate: true, sequence: transferredSequence });
     await assert.rejects(documents.storeSnapshot({
       sessionId, documentId: "workspace-main", transferId,
       update: Uint8Array.from([99]), snapshot: transferredSnapshot, expectedSequence: next.sequence
@@ -374,6 +375,13 @@ test("PostgreSQL migrations and document journal preserve durable session-scoped
       sessionId, documentId: "workspace-main", transferId: randomUUID(),
       update: transferredUpdate, snapshot: transferredSnapshot, expectedSequence: 0
     }), /replica is stale/);
+
+    const postTransferUpdate = await documents.appendUpdate({
+      sessionId, documentId: "workspace-main", updateId: "after-transfer",
+      update: Uint8Array.from([30, 31]), expectedSequence: transferredSequence
+    });
+    assert.ok(postTransferUpdate.sequence > transferredSequence,
+      "the journal allocator must remain ahead of a committed snapshot revision");
 
     await scopedPool.query("DELETE FROM collaboration_sessions WHERE id = $1", [sessionId]);
     assert.deepEqual(await documents.getUpdates({ sessionId, documentId: "workspace-main" }), []);
