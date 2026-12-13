@@ -1,0 +1,29 @@
+name: Propor capacidade de colaboração
+description: Proponha melhoria de produto, protocolo ou experiência de editor.
+title: "[FEATURE] "
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Área
+      options: [Protocolo, Sessões e convites, Presença e cursores, Sincronização, Permissões, Extensão VS Code, Dashboard, Conectividade, Outra]
+    validations:
+      required: true
+  - type: textarea
+    id: usecase
+    attributes:
+      label: Caso de uso e usuários envolvidos
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Comportamento proposto e critérios de aceite
+    validations:
+      required: true
+  - type: textarea
+    id: security
+    attributes:
+      label: Impactos de segurança, privacidade e compatibilidade
+    validations:
+      required: true

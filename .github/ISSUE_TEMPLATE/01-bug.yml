@@ -1,0 +1,36 @@
+name: Reportar falha de colaboração
+description: Relate problema no protocolo, servidor, persistência, sincronização ou extensão.
+title: "[BUG] "
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Componente
+      options: [Protocol, Sessions, Server/API, Persistence, WebSocket/Realtime, VS Code extension, Web dashboard, Permissions, Outra]
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Passos para reproduzir
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Resultado esperado e observado
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versão, commit ou versão do protocolo
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs sanitizados
+      description: Nunca envie tokens, conteúdo privado de sessões ou credenciais.
+    validations:
+      required: false
