@@ -30,7 +30,16 @@ export interface SessionRepository {
   }): Promise<"active" | "closed" | null>;
 }
 
-export class InMemorySessionRepository implements SessionRepository {}
+export class InMemorySessionRepository implements SessionRepository {
+  constructor(options?: {
+    now?: () => number;
+    operationCoordinator?: SessionOperationCoordinator;
+  });
+}
+export class SessionOperationCoordinator {
+  run<T>(sessionId: string, operation: () => T | Promise<T>): Promise<T>;
+}
+
 export class PostgresSessionRepository implements SessionRepository {
   constructor(pool: { connect(): Promise<unknown>; query(text: string, values?: unknown[]): Promise<unknown> });
 }
