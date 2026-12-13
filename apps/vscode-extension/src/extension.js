@@ -715,7 +715,7 @@ function activate(context) {
         const updatedSession = { ...session, role: self.role };
         await context.globalState.update(SESSION_KEY, updatedSession);
         if (realtime) realtime.session = updatedSession;
-        if (documentSync) documentSync.session = updatedSession;
+        documentSync?.setSession(updatedSession);
       }
     }
     realtime?.applyParticipantRoles(sessionParticipants);
@@ -775,12 +775,14 @@ function activate(context) {
       session, token,
       onState: (state) => {
         setConnectionState(state);
+        if (state !== "connected") documentSync?.setConnectionAvailable(false);
         if (state === "reconnecting" && terminalManager) {
           const previous = terminalManager;
           terminalManager = null;
           void previous.stop();
         }
         if (state === "connected") {
+          documentSync?.setConnectionAvailable(true);
           documentSync?.openAll();
           lastPresenceActivity = null;
           publishPresenceActivity();
