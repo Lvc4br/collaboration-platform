@@ -37,13 +37,13 @@ if (serverPackage.name !== "@collaboration-platform/server") throw new Error("Se
 const extensionRoot = new URL("../apps/vscode-extension/", import.meta.url);
 const extensionPackage = JSON.parse(await readFile(new URL("package.json", extensionRoot), "utf8"));
 if (extensionPackage.publisher !== "lvc4br") throw new Error("VS Code extension publisher metadata is missing or unexpected");
-if (!/^\\d+\\.\\d+\\.\\d+$/.test(extensionPackage.version)) throw new Error("VS Code extension version must be a valid semver version");
+if (!/^\d+\.\d+\.\d+$/.test(extensionPackage.version)) throw new Error("VS Code extension version must be a valid semver version");
 if (!extensionPackage.engines?.vscode) throw new Error("VS Code extension engine compatibility is not declared");
 if (extensionPackage.main !== "./src/extension.js") throw new Error("VS Code extension entry point is unexpected");
 if (!extensionPackage.scripts?.["package:vsix"]) throw new Error("VSIX packaging script is missing");
 for (const dependency of ["ws", "yjs"]) {
   const version = extensionPackage.dependencies?.[dependency];
-  if (typeof version !== "string" || !/^\\d+\\.\\d+\\.\\d+$/.test(version)) {
+  if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version)) {
     throw new Error(`VS Code extension runtime dependency ${dependency} must be pinned to an exact version`);
   }
 }
