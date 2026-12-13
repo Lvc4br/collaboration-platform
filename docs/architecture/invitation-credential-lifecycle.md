@@ -1,11 +1,11 @@
 # Invitation Credential Lifecycle
 
-**Status:** Proposed  
-**Scope:** Session invitation credentials only. This is a design decision proposal; it does not describe implemented protection.
+**Status:** Implemented on the current feature branch; not merged or released.  
+**Scope:** Session invitation credentials only. This document preserves the original design rationale; the implementation summary below is authoritative for current behavior.
 
 ## Context
 
-A session invitation is a bearer credential. The current implementation stores its SHA-256 hash and allows the same invitation to be reused for the lifetime of an active session. It has no time-based expiry, owner-controlled rotation, or explicit revocation endpoint. Anyone who obtains the invitation can attempt to join as a viewer.
+A session invitation is a bearer credential. The original proposal below was written before invitation expiry, owner-controlled rotation, and explicit revocation were implemented. Those controls now exist on the current feature branch. Anyone who obtains the invitation can attempt to join as a viewer.
 
 Session access credentials and invitation credentials have different purposes and must retain separate lifecycles. The access/refresh-token proposal in [Session Credential Lifecycle](./session-credential-lifecycle.md) does not replace invitation controls.
 
@@ -99,3 +99,15 @@ The in-memory repository must mirror these semantics. Repository methods must ac
 Ship the schema migration before enabling new API behavior. Existing invitation rows must receive a finite expiry during migration using a conservative, documented cutoff; do not leave legacy rows immortal. The rollout must fail closed if a legacy row cannot be assigned a valid expiry. Update server, persistence adapters, tests, extension, and docs in one coordinated feature line. Keep the feature unavailable until both server and extension are updated.
 
 This proposal is not a substitute for access-token expiry/refresh, account identity, local consent authority, or production security review.
+
+
+## Current implementation on the feature branch
+
+- Invitation tokens are high-entropy bearer secrets; persistence stores only SHA-256 hashes.
+- Invitations have a finite expiry (24-hour default, configurable from 5 minutes to 7 days) and database-time validation in PostgreSQL mode.
+- Only the authenticated owner can rotate or revoke an invitation. Rotation invalidates the previous token; revocation prevents future joins.
+- Session close revokes invitation access as part of the session lifecycle.
+- In-memory and PostgreSQL repositories implement the same semantics, with PostgreSQL concurrency/integration coverage in the feature branch.
+- The VS Code extension provides owner-only rotation and revocation commands, expiry display, and localized UI.
+
+The historical proposal and acceptance checklist below document the original design. The current branch still requires a fresh full test run and two-gateway PostgreSQL validation on the exact release candidate before this feature can be considered production-accepted. The branch has not been merged or released.
