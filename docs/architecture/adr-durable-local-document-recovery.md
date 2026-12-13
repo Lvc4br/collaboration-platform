@@ -55,3 +55,8 @@ A gravação assíncrona ainda cria uma janela curta entre o evento de edição 
 O `DocumentRecoveryStore` grava operações Yjs pendentes no `globalStorageUri`, valida schema/UUID/Base64/limites, usa escrita atômica e preserva o journal em falhas. A extensão restaura as operações antes de abrir o documento, remove-as apenas após ACK do servidor e oferece exportação/importação controlada para recuperação manual. As barreiras de leave, disable sync e deactivate aguardam flushes, ACKs em voo e a persistência do journal posterior ao ACK. O caminho de importação é restrito à sessão atual e não sobrescreve journals existentes.
 
 Foram adicionados testes para round-trip, corrupção, limites, recuperação e barreiras. A execução real no HEAD atual e o aceite manual de reinício do Extension Host em dois computadores permanecem pendentes; os testes não foram declarados como aprovados nesta atualização.
+
+
+## Leave-session safety behavior
+
+Before revoking membership, the extension attempts to flush active pending operations and counts the remaining journal entries for the current session, including closed documents. The owner can export recovery or explicitly leave with unacknowledged edits; the latter preserves the journal locally and records an offline recovery marker if edits remain after the server accepts departure. Finishing local cleanup never deletes recovery journals. The extension warns that unacknowledged edits cannot be sent to a session after the server has revoked membership.
