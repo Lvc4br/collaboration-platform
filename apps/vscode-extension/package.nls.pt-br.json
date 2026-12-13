@@ -54,5 +54,6 @@
   "Reload Window": "Recarregar janela",
   "Could not import local recovery journal: {0}": "Não foi possível importar o diário de recuperação local: {0}",
   "The recovery archive exceeds the 90 MiB import safety limit.": "O arquivo de recuperação excede o limite de segurança de importação de 90 MiB.",
-  "This session has already ended. Its imported recovery edits cannot be replayed to the server.": "Esta sessão já foi encerrada. As edições de recuperação importadas não podem ser reenviadas ao servidor."
+  "This session has already ended. Its imported recovery edits cannot be replayed to the server.": "Esta sessão já foi encerrada. As edições de recuperação importadas não podem ser reenviadas ao servidor.",
+  "disableWorkspaceSyncRecoveryError": "Não foi possível salvar a recuperação local antes de desativar o compartilhamento do espaço de trabalho: {0}"
 }
