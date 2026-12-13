@@ -828,3 +828,74 @@ test("in-memory repositories fail closed when authorization is enabled without p
   }), /participantId is required/);
   assert.deepEqual(await repository.getUpdates({ sessionId: "session-a", documentId: "doc" }), []);
 });
+
+
+test("invitation revocation waits for an in-flight authorized write", async () => {
+  let releaseAuthorization;
+  let authorizationStarted;
+  const started = new Promise((resolve) => { authorizationStarted = resolve; });
+  const blocked = new Promise((resolve) => { releaseAuthorization = resolve; });
+  const { sessions, documents } = await createAuthorizedMemoryRepositories({
+    beforeAuthorization: async () => {
+      authorizationStarted();
+      await blocked;
+    }
+  });
+
+  const append = documents.appendUpdate({
+    sessionId: "session-race", documentId: "doc", updateId: "before-invite-revoke",
+    update: new Uint8Array([1]), participantId: "participant-a"
+  });
+  await started;
+
+  let revokeFinished = false;
+  const revocation = sessions.revokeInvitation({
+    sessionId: "session-race", actorId: "owner-a"
+  }).then((result) => { revokeFinished = true; return result; });
+  await Promise.resolve();
+  assert.equal(revokeFinished, false, "invitation revocation must use the shared session queue");
+
+  releaseAuthorization();
+  await append;
+  assert.equal(await revocation, true);
+  assert.equal(revokeFinished, true);
+  const join = await sessions.joinSession({
+    sessionId: "session-race", inviteTokenHash: "invite-token",
+    participant: { id: "participant-b", displayName: "Late joiner", joinedAt: new Date().toISOString() },
+    accessTokenHash: "participant-b-access", refreshTokenHash: "participant-b-refresh"
+  });
+  assert.equal(join, null);
+});
+
+test("refresh rotation cannot recreate credentials after a queued participant departure", async () => {
+  let releaseAuthorization;
+  let authorizationStarted;
+  const started = new Promise((resolve) => { authorizationStarted = resolve; });
+  const blocked = new Promise((resolve) => { releaseAuthorization = resolve; });
+  const { sessions, documents } = await createAuthorizedMemoryRepositories({
+    beforeAuthorization: async () => {
+      authorizationStarted();
+      await blocked;
+    }
+  });
+
+  const append = documents.appendUpdate({
+    sessionId: "session-race", documentId: "doc", updateId: "before-leave",
+    update: new Uint8Array([1]), participantId: "participant-a"
+  });
+  await started;
+
+  const departure = sessions.leaveSession({
+    sessionId: "session-race", participantId: "participant-a",
+    accessTokenHash: "participant-access"
+  });
+  const rotation = sessions.rotateRefreshToken({
+    refreshTokenHash: "participant-refresh", operationId: "rotate-after-leave",
+    accessTokenHash: "participant-new-access", nextRefreshTokenHash: "participant-new-refresh"
+  });
+  releaseAuthorization();
+  await append;
+  assert.equal(await departure, "active");
+  assert.deepEqual(await rotation, { status: "invalid" });
+  assert.equal(await sessions.getAccessIdentity("participant-new-access"), null);
+});
