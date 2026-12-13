@@ -100,3 +100,46 @@ test("a newer emergency stop invalidates an older pending reset approval", async
   resolveResetApproval(true);
 });
 
+test("an emergency stop during authorization cannot use a captured stale grant", async () => {
+  let roleCalls = 0;
+  let releaseRoleLookup;
+  let signalRoleLookup;
+  const roleLookupStarted = new Promise((resolve) => { signalRoleLookup = resolve; });
+  const roleLookupGate = new Promise((resolve) => { releaseRoleLookup = resolve; });
+  const authority = new LocalCapabilityAuthority({
+    sessionId: "session-4",
+    hostParticipantId: "host-4",
+    resolveParticipantRole: async () => {
+      roleCalls += 1;
+      if (roleCalls === 2) {
+        signalRoleLookup();
+        await roleLookupGate;
+      }
+      return "editor";
+    },
+    promptForConsent: async () => true
+  });
+  const grant = await authority.requestGrant({
+    requesterParticipantId: "guest-4",
+    capability: "terminal.session",
+    resourceId: "workspace-4",
+    actions: ["input"]
+  });
+
+  const pendingAuthorization = authority.authorize({
+    grantId: grant.id,
+    participantId: "guest-4",
+    capability: "terminal.session",
+    resourceId: "workspace-4",
+    action: "input"
+  });
+  await roleLookupStarted;
+  await authority.emergencyStop({ actorParticipantId: "host-4" });
+  releaseRoleLookup();
+
+  await assert.rejects(pendingAuthorization, (error) => error.code === "EMERGENCY_STOP");
+  assert.equal(authority.getAuditEvents().some((event) => event.action === "used"), false);
+  assert.equal(authority.getActiveGrants().length, 0);
+  releaseRoleLookup();
+});
+
