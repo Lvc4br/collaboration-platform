@@ -28,3 +28,5 @@ This project is pre-alpha. Versions and features may change before the first sta
 - Add an early host-approved shared-terminal pilot with explicit security limitations.
 
 This preview is for controlled development testing only. It is not a stable or production release.
+
+- Correct reconnect retry lifecycle integration and apply role changes through the document-sync manager's session setter.
