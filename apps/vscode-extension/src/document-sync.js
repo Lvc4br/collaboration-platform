@@ -97,6 +97,7 @@ class DocumentSyncManager {
 
   persistPending(entry) {
     if (!this.recoveryStore) return Promise.resolve();
+    entry.persistenceRevision += 1;
     const save = entry.persistenceQueue.then(async () => {
       await entry.recoveryReady;
       const operations = entry.pendingUpdates.map((item) => ({
@@ -145,6 +146,7 @@ class DocumentSyncManager {
       pendingBytes: 0,
       recoveryReady: Promise.resolve(),
       persistenceQueue: Promise.resolve(),
+      persistenceRevision: 0,
       persistenceError: null,
       clientSequence: 0,
       serverStateVector: null,
@@ -566,9 +568,16 @@ class DocumentSyncManager {
     const entries = [...this.entries.values()];
     await Promise.all(entries.map(async (entry) => {
       await entry.recoveryReady;
-      await entry.persistenceQueue;
-      if (entry.recoveryError) throw entry.recoveryError;
-      if (entry.persistenceError) throw entry.persistenceError;
+      while (true) {
+        const revision = entry.persistenceRevision;
+        const queue = entry.persistenceQueue;
+        await queue;
+        if (entry.recoveryError) throw entry.recoveryError;
+        if (entry.persistenceError) throw entry.persistenceError;
+        // An edit may have queued another save while the previous write was pending.
+        // Repeat until the queue observed here is still the latest scheduled write.
+        if (revision === entry.persistenceRevision && queue === entry.persistenceQueue) break;
+      }
     }));
   }
 
