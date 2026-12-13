@@ -9,6 +9,7 @@ import {
   PostgresSessionRepository,
   PostgresDocumentRepository,
   InMemoryPresenceRepository,
+  SessionOperationCoordinator,
   PostgresPresenceRepository,
   PostgresOutboxRepository,
   createUpstashStreamsTransport,
@@ -191,8 +192,10 @@ export async function createRuntimeServer({
       documentRepository = new PostgresDocumentRepository(pool, { outboxEnabled });
       presenceRepository = new PostgresPresenceRepository(pool, { outboxEnabled });
     } else {
-      repository = new InMemorySessionRepository();
+      const sessionOperationCoordinator = new SessionOperationCoordinator();
+      repository = new InMemorySessionRepository({ operationCoordinator: sessionOperationCoordinator });
       documentRepository = new InMemoryDocumentRepository({
+        operationCoordinator: sessionOperationCoordinator,
         authorizeWrite: async ({ sessionId, participantId }) => {
           const session = await repository.getSession(sessionId);
           return session?.status === "active" &&
