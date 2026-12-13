@@ -245,13 +245,18 @@ test("rejects invalid terminal grants, dimensions, and recipient identities", ()
 test("protocol errors may carry a validated transfer ID for immediate retry settlement", () => {
   const legacy = createEnvelope({ ...validInput, type: "protocol.error", senderId: "server",
     payload: { code: "DOCUMENT_OPERATION_FAILED", message: "Temporary persistence failure." } });
-  const correlated = createEnvelope({ ...validInput, type: "protocol.error", senderId: "server",
+  const correlatedTransfer = createEnvelope({ ...validInput, type: "protocol.error", senderId: "server",
     payload: { code: "DOCUMENT_OPERATION_FAILED", message: "Temporary persistence failure.",
       transferId: requestId } });
+  const correlatedUpdate = createEnvelope({ ...validInput, type: "protocol.error", senderId: "server",
+    payload: { code: "DOCUMENT_OPERATION_FAILED", message: "Temporary persistence failure.",
+      operationId: requestId } });
   assert.equal(validateEnvelope(legacy).valid, true);
-  assert.equal(validateEnvelope(correlated).valid, true);
-  assert.equal(validateEnvelope({ ...correlated, payload: { ...correlated.payload, transferId: "not-a-uuid" } }).valid, false);
-  assert.equal(validateEnvelope({ ...correlated, payload: { ...correlated.payload, debug: "unexpected" } }).valid, false);
+  assert.equal(validateEnvelope(correlatedTransfer).valid, true);
+  assert.equal(validateEnvelope(correlatedUpdate).valid, true);
+  assert.equal(validateEnvelope({ ...correlatedTransfer, payload: { ...correlatedTransfer.payload, transferId: "not-a-uuid" } }).valid, false);
+  assert.equal(validateEnvelope({ ...correlatedTransfer, payload: { ...correlatedTransfer.payload, debug: "unexpected" } }).valid, false);
+  assert.equal(validateEnvelope({ ...correlatedTransfer, payload: { ...correlatedTransfer.payload, operationId: requestId } }).valid, false);
 });
 
 
