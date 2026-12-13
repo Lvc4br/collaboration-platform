@@ -1038,3 +1038,45 @@ test("pending operation count includes journals for documents that were closed",
     await fs.rm(storagePath, { recursive: true, force: true });
   }
 });
+
+
+test("offline transition pauses retry timers and reconnect resumes the preserved operation", async () => {
+  const env = fixture();
+  env.manager.retryBaseMs = 10;
+  env.manager.retryMaxMs = 20;
+  env.setConnected(true);
+  env.manager.start();
+  env.manager.openAll();
+  const entry = [...env.manager.entries.values()][0];
+  const empty = new Y.Doc();
+  const sync = async () => env.manager.handleMessage({
+    type: "document.sync.response",
+    payload: {
+      documentId: entry.documentId,
+      stateVectorBase64: Buffer.from(Y.encodeStateVector(empty)).toString("base64"),
+      updateBase64: Buffer.from(Y.encodeStateAsUpdate(empty)).toString("base64")
+    }
+  });
+  await sync();
+  let attempts = 0;
+  env.manager.sendDocumentUpdate = async () => { attempts += 1; return attempts > 1; };
+  env.document.text = "retry after reconnect";
+  env.workspace.fireChange(env.document);
+  await entry.flushPromise;
+  assert.equal(attempts, 1);
+  assert.ok(entry.retryTimer);
+
+  env.manager.setConnectionAvailable(false);
+  assert.equal(entry.synced, false);
+  assert.equal(entry.retryTimer, null);
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(attempts, 1, "offline recovery must not repeatedly send over a closed socket");
+
+  env.manager.setConnectionAvailable(true);
+  env.manager.openAll();
+  await sync();
+  assert.equal(attempts, 2);
+  assert.equal(entry.pendingUpdates.length, 0);
+  env.manager.stop();
+  empty.destroy();
+});
