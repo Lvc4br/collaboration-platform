@@ -171,12 +171,25 @@ function terminateRemainingProcessGroup(terminal) {
     return Promise.resolve();
   }
   return new Promise((resolve) => {
-    // Keep this timer referenced: shutdown must not exit before the final
-    // process-group kill has run.
-    setTimeout(() => {
-      try { process.kill(-processGroupId, "SIGKILL"); } catch {}
-      resolve();
-    }, 1_500);
+    const deadline = Date.now() + 1_500;
+    const poll = () => {
+      // Do not signal a process-group ID after the original group has gone;
+      // the numeric ID could eventually be reused by an unrelated process.
+      try {
+        process.kill(-processGroupId, 0);
+      } catch {
+        resolve();
+        return;
+      }
+      if (Date.now() >= deadline) {
+        try { process.kill(-processGroupId, "SIGKILL"); } catch {}
+        resolve();
+        return;
+      }
+      // Keep the timer referenced: shutdown must not exit before cleanup ends.
+      setTimeout(poll, 50);
+    };
+    setTimeout(poll, 50);
   });
 }
 
