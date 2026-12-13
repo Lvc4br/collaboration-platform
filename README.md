@@ -73,8 +73,7 @@ Install dependencies and start the development server from the repository root:
 ```bash
 npm install
 npm run validate
-npm test
-npm run test:extension
+npm run test:all
 npm run lint:extension
 npm run start --workspace @collaboration-platform/server
 ```
