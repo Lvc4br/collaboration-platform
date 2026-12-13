@@ -177,3 +177,4 @@ The in-memory persistence test suite now builds the real `InMemorySessionReposit
 - Snapshot transfer already inside authorization while the owner closes the session; the snapshot completes first, then closure, and subsequent snapshot writes are denied.
 
 These tests are authored but remain unexecuted due the CI resource freeze. They complement, rather than replace, runtime and PostgreSQL multi-process acceptance.
+- Type declarations now expose `SessionOperationCoordinator` and the shared-coordinator/authorization options on both in-memory repositories, keeping the JavaScript runtime contract visible to TypeScript consumers.
