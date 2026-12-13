@@ -526,16 +526,22 @@ export function attachRealtime(server, {
     await syncDocumentAwareness(sessionId, documentId);
   }
 
-  function closeSocketDocuments(socket) {
+  async function closeSocketDocuments(socket) {
     socket.transferAssembler?.close();
+    const removals = [];
     for (const documentId of socket.documentIds ?? []) {
       const entry = documents.get(documentKey(socket.sessionId, documentId));
       if (!entry) continue;
       entry.subscribers.delete(socket);
-      void removeDocumentAwareness(entry, socket.sessionId, documentId, socket.presenceConnectionId)
-        .catch(() => closeRealtimeClientsForEventLoss());
+      removals.push(removeDocumentAwareness(
+        entry, socket.sessionId, documentId, socket.presenceConnectionId
+      ));
     }
     socket.documentIds?.clear();
+    const results = await Promise.allSettled(removals);
+    if (results.some((result) => result.status === "rejected")) {
+      await closeRealtimeClientsForEventLoss();
+    }
   }
 
   function enqueueDocumentWrite(entry, operation) {
@@ -1274,8 +1280,10 @@ export function attachRealtime(server, {
       });
     });
 
-    socket.on("close", () => {
-      closeSocketDocuments(socket);
+    socket.on("close", async () => {
+      // Remove document awareness before dropping the connection lease. This
+      // keeps close cleanup ordered with the authoritative awareness snapshot.
+      await closeSocketDocuments(socket);
       const currentRoom = rooms.get(identity.sessionId);
       currentRoom?.delete(socket);
       if (currentRoom?.size === 0) {
@@ -1283,7 +1291,7 @@ export function attachRealtime(server, {
         knownPresenceBySession.delete(identity.sessionId);
       }
       if (socket.presenceConnectionId) {
-        void presenceRepository.leavePresence({
+        await presenceRepository.leavePresence({
           gatewayId, connectionId: socket.presenceConnectionId
         }).then(requestOutboxDispatch).catch(() => {
           // Expiring leases recover presence if the database is unavailable during close.
