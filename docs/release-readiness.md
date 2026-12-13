@@ -60,3 +60,4 @@ Until GitHub Actions resources return:
 - A Marketplace upload is allowed only after the package, install/upgrade, security, and two-machine acceptance gates pass.
 
 - Realtime authorization coverage now includes both individual participant revocation and owner-driven full session closure for already-established WebSockets; the new regression is authored but not executed.
+- Recovery temp-file cleanup now matches the actual hash/UUID filenames, so abandoned temporary journals older than the safety window are eligible for cleanup; the existing regression test covers stale, fresh, and unrelated files. Execution remains pending.
