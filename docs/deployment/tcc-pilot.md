@@ -82,17 +82,17 @@ Remote HTTP URLs are rejected. Plain HTTP is allowed only for localhost/loopback
 On the host computer:
 
 1. Open the project folder in VS Code.
-2. Run Collaboration Platform: Start Session.
+2. Run Collaboration: Start Session.
 3. Use the Sessions and Participants views to inspect the active session.
-4. Run Collaboration Platform: Copy Invitation and send the invitation only to intended TCC teammates through a private channel.
+4. Run Collaboration: Copy New Invitation and send the invitation only to intended TCC teammates through a private channel.
 5. Open the files the team will work on.
-6. Run Collaboration Platform: Share Workspace Files and approve the sharing prompt. Only open documents are shared; sensitive paths remain excluded.
+6. Run Collaboration: Share Workspace Files and approve the sharing prompt. Only open documents are shared; sensitive paths remain excluded.
 
 On each participant computer:
 
 1. Open the same project folder or a compatible local checkout in VS Code.
 2. Confirm the server URL and display name.
-3. Run Collaboration Platform: Join Session and enter the invitation token.
+3. Run Collaboration: Join Session and enter the invitation token.
 4. Open the shared document and verify that remote edits, cursors, and selections appear.
 5. Do not forward the invitation token to anyone outside the TCC team.
 
@@ -100,10 +100,10 @@ The session owner can change a participant between editor and viewer. Viewers mu
 
 ### Shared terminal pilot
 
-1. An editor runs **Collaboration Platform: Request Shared Terminal**.
+1. An editor runs **Request Shared Terminal**.
 2. The owner sees a modal prompt showing the participant and the exact workspace directory. The owner must approve locally; a remote participant cannot approve on the host's behalf.
 3. After approval, both computers open a shared terminal view. Input from either side is sent to the shell running on the owner's computer.
-4. The owner can close the host terminal or run **Collaboration Platform: Emergency Stop Shared Terminals** to terminate active shared shells and revoke their grants.
+4. The owner can close the host terminal or run **Emergency Stop Shared Terminals** to terminate active shared shells and revoke their grants.
 
 The shell runs with the host user's normal operating-system permissions and can access files outside the initial workspace directory. The workspace path is not a filesystem sandbox. Use this only with teammates the host trusts and for simple TCC development commands. The terminal is pipe-based, not a true PTY; do not use full-screen terminal applications, detached/background jobs, destructive commands, or sensitive production operations.
 
