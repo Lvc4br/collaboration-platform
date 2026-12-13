@@ -13,6 +13,7 @@ const LEGACY_TOKEN_KEY = "collaborationPlatform.accessToken";
 const LEGACY_REFRESH_TOKEN_KEY = "collaborationPlatform.refreshToken";
 const SESSION_KEY = "collaborationPlatform.session";
 const WORKSPACE_SYNC_CONSENT_KEY = "collaborationPlatform.workspaceSyncConsent";
+const LEAVE_RECOVERY_KEY = "collaborationPlatform.leaveRecoveryPending";
 
 function accessibleTreeItem(label, tooltip = label) {
   const item = new vscode.TreeItem(label, vscode.TreeItemCollapsibleState.None);
@@ -1052,14 +1053,39 @@ function activate(context) {
         return;
       }
       try {
+        const pendingLeave = context.globalState.get(LEAVE_RECOVERY_KEY);
+        if (pendingLeave?.sessionId === session.sessionId) {
+          // The server already revoked membership in a previous attempt. Finish
+          // only after the local journal can be durably flushed.
+          await documentSync?.flushRecovery();
+          stopRealtime();
+          await clearCredentials();
+          await context.globalState.update(SESSION_KEY, undefined);
+          await context.globalState.update(WORKSPACE_SYNC_CONSENT_KEY, undefined);
+          await context.globalState.update(LEAVE_RECOVERY_KEY, undefined);
+          refresh();
+          void vscode.window.showInformationMessage(vscode.l10n.t("Local recovery is saved and session cleanup is complete."));
+          return;
+        }
+
         // Persist the local recovery journal before revoking session access.
-        // If this fails, keep the session active so the user can retry safely.
         await documentSync?.flushRecovery();
         await api(`/v1/sessions/${encodeURIComponent(session.sessionId)}/participants/me`, {
           method: "DELETE", headers: { authorization: `Bearer ${token}` }
         });
         // Capture edits made while the leave request was in flight.
-        await documentSync?.flushRecovery();
+        try {
+          await documentSync?.flushRecovery();
+        } catch (error) {
+          await context.globalState.update(LEAVE_RECOVERY_KEY, {
+            sessionId: session.sessionId,
+            recordedAt: new Date().toISOString()
+          });
+          // Keep the sync manager alive in local-only mode so subsequent edits
+          // continue to be journaled. Do not attempt to reconnect to the server.
+          stopRealtime({ preserveDocumentSync: true });
+          throw new Error("The server accepted your departure, but local recovery is not yet confirmed. Your local journal was retained. Resolve the storage problem, then run Leave Session again to finish cleanup. " + error.message);
+        }
         stopRealtime();
         await clearCredentials();
         await context.globalState.update(SESSION_KEY, undefined);
@@ -1094,6 +1120,13 @@ function activate(context) {
 
   void (async () => {
     let session = context.globalState.get(SESSION_KEY);
+    const pendingLeave = context.globalState.get(LEAVE_RECOVERY_KEY);
+    if (session && pendingLeave?.sessionId === session.sessionId) {
+      const consent = context.globalState.get(WORKSPACE_SYNC_CONSENT_KEY);
+      if (consent?.sessionId === session.sessionId && consent.enabled) enableDocumentSync(session);
+      setConnectionState("offline");
+      return;
+    }
     let credentials = await readCredentials();
     if (session && credentials?.accessToken && credentials.refreshToken) {
       const expiresAt = Date.parse(credentials.accessExpiresAt ?? session.accessExpiresAt);
