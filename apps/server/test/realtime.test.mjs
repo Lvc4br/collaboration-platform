@@ -3317,7 +3317,7 @@ test("presence lease removal reconciles cached document awareness on the gateway
       documentId: "presence-expiry-awareness"
     }, host.sessionId);
     await viewerQueue.next("awareness reconciliation viewer document sync");
-    const cached = await viewerQueue.next("awareness reconciliation cached cursor");
+    const cached = await viewerQueue.next("document.awareness");
     assert.equal(cached.type, "document.awareness");
     assert.deepEqual(cached.payload.state, state);
 
@@ -3329,7 +3329,7 @@ test("presence lease removal reconciles cached document awareness on the gateway
       sequence: 1,
       payload: { sessionId: host.sessionId, participantId: host.participantId, change: "gateway_removed" }
     });
-    const removed = await viewerQueue.next("awareness reconciliation after lease removal");
+    const removed = await viewerQueue.next("document.awareness.remove");
     assert.equal(removed.type, "document.awareness.remove");
     assert.equal(removed.payload.participantId, host.participantId);
   } finally {
