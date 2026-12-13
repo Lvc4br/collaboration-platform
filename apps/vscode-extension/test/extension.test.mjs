@@ -233,7 +233,8 @@ test("leaving a session checks unacknowledged operations and offers recovery exp
     "The server session has ended. {0} unacknowledged operations remain in local recovery and cannot be sent to this session. Export them before finishing cleanup; the journal will remain on this device.",
     "Session cleanup is complete. {0} unacknowledged operations remain in local recovery; use Export Recovery to preserve an external copy.",
     "{0} document operations have not been acknowledged by the server. Reconnect/reopen documents and wait for synchronization, or export the local recovery journal before leaving. Leaving anyway keeps the journal on this device but the edits will not be sent to the ended session.",
-    "{0} operations were edited while leaving and remain unacknowledged in local recovery."
+    "{0} operations were edited while leaving and remain unacknowledged in local recovery.",
+    "Exported recovery journals, but the latest edits may be missing because local persistence failed: {0}"
   ]) {
     assert.ok(Object.hasOwn(english, key), `English localization is missing ${key}.`);
     assert.ok(Object.hasOwn(portuguese, key), `Brazilian Portuguese localization is missing ${key}.`);
