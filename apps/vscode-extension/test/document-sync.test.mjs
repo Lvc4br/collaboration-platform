@@ -575,7 +575,7 @@ test("imports an exported journal, restores its Yjs update, and replays the orig
     };
     await recoveryStore.importJournal(archive, "session-1", "src/shared.js");
 
-    env = fixture({ text: "", recoveryStore });
+    env = fixture({ text: "", path: "src/shared.js", recoveryStore });
     env.setConnected(true);
     env.manager.start();
     env.manager.openAll();
