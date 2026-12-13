@@ -23,6 +23,30 @@ test("in-memory document journal isolates sessions and deduplicates updates", as
   assert.deepEqual(await repository.getUpdates({ sessionId: "session-b", documentId: "src-main" }), []);
 });
 
+test("in-memory document writes recheck the participant role at the persistence boundary", async () => {
+  let role = "editor";
+  const repository = new InMemoryDocumentRepository({
+    authorizeWrite: async ({ sessionId, participantId }) =>
+      sessionId === "session-a" && participantId === "participant-a" &&
+      ["owner", "editor"].includes(role)
+  });
+  await repository.ensureDocument({ sessionId: "session-a", documentId: "doc" });
+
+  role = "viewer";
+  await assert.rejects(repository.appendUpdate({
+    sessionId: "session-a", documentId: "doc", updateId: "denied-write",
+    update: new Uint8Array([1]), participantId: "participant-a"
+  }), /not authorized/);
+  assert.deepEqual(await repository.getUpdates({ sessionId: "session-a", documentId: "doc" }), []);
+
+  role = "editor";
+  assert.deepEqual(await repository.appendUpdate({
+    sessionId: "session-a", documentId: "doc", updateId: "allowed-write",
+    update: new Uint8Array([2]), participantId: "participant-a"
+  }), { stored: true, duplicate: false, sequence: 1 });
+});
+
+
 test("in-memory journal rejects reuse of an update ID with different bytes", async () => {
   const repository = new InMemoryDocumentRepository();
   await repository.ensureDocument({ sessionId: "session-a", documentId: "doc" });
@@ -45,6 +69,52 @@ test("in-memory document journal rejects invalid keys and oversized updates", as
     sessionId: "s", documentId: "doc", updateId: "u1", update: new Uint8Array(65537)
   }), /between 1 byte and 64 KiB/);
 });
+
+test("Postgres document writes lock session authorization before touching the journal", async () => {
+  let role = "viewer";
+  const calls = [];
+  const client = {
+    async query(sql, values = []) {
+      calls.push({ sql, values });
+      if (sql.includes("FROM collaboration_sessions s") && sql.includes("FOR SHARE OF s, p")) {
+        return { rows: [{ status: "active", role }] };
+      }
+      if (sql.includes("SELECT snapshot_sequence")) {
+        return { rows: [{ snapshot_sequence: "0", latest_sequence: "0" }] };
+      }
+      if (sql.includes("SELECT payload_hash, hash_algorithm, sequence")) return { rows: [] };
+      if (sql.includes("COUNT(*)")) return { rows: [{ update_count: 0, total_bytes: "0" }] };
+      if (sql.includes("RETURNING sequence")) return { rows: [{ sequence: "1" }] };
+      if (sql.includes("INSERT INTO collaboration_event_aggregate_sequences")) return { rows: [{ last_sequence: "1" }] };
+      return { rows: [], rowCount: 1 };
+    },
+    release() { calls.push({ sql: "RELEASE" }); }
+  };
+  const repository = new PostgresDocumentRepository({
+    async connect() { return client; }
+  });
+
+  await assert.rejects(repository.appendUpdate({
+    sessionId: "session-a", documentId: "doc", updateId: "denied-write",
+    update: new Uint8Array([1]), participantId: "participant-a"
+  }), /not authorized/);
+  assert.equal(calls[1].sql.includes("FOR SHARE OF s, p"), true);
+  assert.equal(calls.some((call) => call.sql.includes("INSERT INTO collaboration_document_updates")), false);
+  assert.equal(calls.at(-2).sql, "ROLLBACK");
+
+  calls.length = 0;
+  role = "editor";
+  assert.deepEqual(await repository.appendUpdate({
+    sessionId: "session-a", documentId: "doc", updateId: "allowed-write",
+    update: new Uint8Array([2]), participantId: "participant-a"
+  }), { stored: true, duplicate: false, sequence: 1 });
+  const authorizationIndex = calls.findIndex((call) => call.sql.includes("FOR SHARE OF s, p"));
+  const documentLockIndex = calls.findIndex((call) => call.sql.includes("SELECT snapshot_sequence"));
+  const journalInsertIndex = calls.findIndex((call) => call.sql.includes("INSERT INTO collaboration_document_updates"));
+  assert.ok(authorizationIndex >= 0 && authorizationIndex < documentLockIndex);
+  assert.ok(documentLockIndex < journalInsertIndex);
+});
+
 
 test("Postgres journal uses a transaction and stores binary updates idempotently", async () => {
   const calls = [];
