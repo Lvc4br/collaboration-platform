@@ -306,6 +306,14 @@ export class LocalCapabilityAuthority {
       this.#record("denied", null, this.#hostParticipantId, "local-user-denied");
       throw new CapabilityAuthorizationError("LOCAL_CONSENT_REQUIRED", "The local host did not approve this capability.");
     }
+    const approvedAt = this.#now();
+    if (!Number.isFinite(approvedAt)) throw new TypeError("now must return a finite timestamp.");
+    if (expiry <= approvedAt) {
+      this.#record("denied", null, this.#hostParticipantId, "expired");
+      throw new CapabilityAuthorizationError(
+        "GRANT_EXPIRED", "The requested capability expired before local approval completed."
+      );
+    }
 
     const grant = createCapabilityGrant({
       sessionId: this.#sessionId,
@@ -320,7 +328,7 @@ export class LocalCapabilityAuthority {
       resourceId,
       actions,
       expiresAt: new Date(expiry).toISOString()
-    }, now);
+    }, approvedAt);
     this.#grants.set(grant.id, grant);
     this.#record("granted", grant, this.#hostParticipantId, "local-user-approved");
     return grant;
