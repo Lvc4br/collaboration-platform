@@ -201,19 +201,26 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     await pool.query("DROP TRIGGER reject_outbox_audit_insert ON collaboration_event_outbox_audit");
     await pool.query("DROP FUNCTION reject_outbox_audit_insert()");
 
-    const replayAudit = await outbox.replayDeadLetter({
-      eventId: deadLetterBatch[0].eventId,
-      operatorLabel: "integration-test",
-      reason: "Verified test transport recovery; replaying the blocked aggregate head."
-    });
-    assert.deepEqual(replayAudit, {
-      replayed: true, eventId: deadLetterBatch[0].eventId, previousAttempts: 2
-    });
+    const replayAttempts = await Promise.all([
+      outbox.replayDeadLetter({
+        eventId: deadLetterBatch[0].eventId,
+        operatorLabel: "integration-test-a",
+        reason: "Verified test transport recovery; replaying the blocked aggregate head."
+      }),
+      outbox.replayDeadLetter({
+        eventId: deadLetterBatch[0].eventId,
+        operatorLabel: "integration-test-b",
+        reason: "Concurrent duplicate replay must not create a second audit record."
+      })
+    ]);
+    assert.equal(replayAttempts.filter((result) => result.replayed).length, 1,
+      "only one concurrent operator may replay a dead-lettered event");
+    assert.equal(replayAttempts.filter((result) => !result.replayed).length, 1);
     const auditRows = await pool.query(
       "SELECT action, operator_label, reason, previous_attempts FROM collaboration_event_outbox_audit WHERE event_id = $1",
       [deadLetterBatch[0].eventId]
     );
-    assert.equal(auditRows.rows.length, 1);
+    assert.equal(auditRows.rows.length, 1, "concurrent replay must create exactly one audit record");
     assert.equal(auditRows.rows[0].action, "replay");
     assert.equal(auditRows.rows[0].operator_label, "integration-test");
     assert.equal(auditRows.rows[0].previous_attempts, 2);
