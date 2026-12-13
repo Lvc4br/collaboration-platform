@@ -150,3 +150,12 @@ This establishes a consistent session-first ordering for the role-change/closure
 No additional source change was justified by this inspection. The remaining critical verification is an actual PostgreSQL concurrency test that races `appendUpdate()` and `storeSnapshot()` against `changeParticipantRole()`, non-owner `leaveSession()`, and owner session closure, asserting that each result follows the lock winner and that no write commits after a completed revocation. The existing mocked SQL tests do not prove PostgreSQL row-lock behavior.
 
 These concurrency scenarios have not been executed. CI resources remain unavailable, so no CI, build, deployment, PR, merge, tag, or release was run.
+## Follow-up: in-memory authorization is not yet linearizable
+
+A comparison of the PostgreSQL and in-memory persistence paths found an important parity gap. The PostgreSQL adapter acquires row locks in the same transaction that commits a document write. The in-memory adapter instead awaits an `authorizeWrite` callback and then mutates its document maps after that callback returns. The runtime callback reads the current session and role, but it does not hold a lock shared with `changeParticipantRole()` or `leaveSession()` through the subsequent document mutation.
+
+Consequently, the in-memory path has a time-of-check/time-of-use window: a role change or participant removal can occur after the callback has approved a writer but before the document repository mutates its journal or snapshot. The current unit test proves denial when the callback observes the viewer role; it does not prove linearizability when revocation races an already-approved write.
+
+This does not invalidate the PostgreSQL row-lock design, but it means the in-memory runtime must not be described as providing the same concurrency guarantee yet. The safe follow-up is to introduce a per-session serialization primitive shared by session mutations and document write commits, or to move the authorization-and-write operation behind a single repository boundary. Add deterministic race tests for append and snapshot against role downgrade, participant departure, and session closure before claiming parity.
+
+No code change was made in this pass because adding an isolated lock to either repository would not coordinate both sides and could create a false sense of safety. The in-memory path remains suitable only for development/testing, not as evidence of production-grade revocation linearizability. These race tests have not been executed.
