@@ -1,5 +1,7 @@
 const Y = require("yjs");
 const { createHash, randomUUID } = require("node:crypto");
+const { realpathSync } = require("node:fs");
+const path = require("node:path");
 
 const LOCAL_ORIGIN = Symbol("collaboration-local");
 const REMOTE_ORIGIN = Symbol("collaboration-remote");
@@ -19,11 +21,50 @@ function isExcludedPath(relativePath) {
   return SENSITIVE_FILE.test(filename) || SENSITIVE_EXTENSION.test(filename) || lower.startsWith(".config/gcloud/");
 }
 
+function canonicalWorkspaceRelativePath(folder, documentUri) {
+  const workspacePath = folder.uri?.fsPath;
+  const documentPath = documentUri.fsPath;
+  if (typeof workspacePath !== "string" || typeof documentPath !== "string") return null;
+
+  let canonicalWorkspace;
+  try {
+    canonicalWorkspace = realpathSync.native(workspacePath);
+  } catch (error) {
+    // Lightweight test hosts and not-yet-created workspace roots can fall
+    // back to VS Code's relative-path resolver. A real workspace root exists.
+    return error.code === "ENOENT" ? undefined : null;
+  }
+
+  let canonicalDocument;
+  try {
+    canonicalDocument = realpathSync.native(documentPath);
+  } catch (error) {
+    if (error.code !== "ENOENT") return null;
+    try {
+      canonicalDocument = path.join(
+        realpathSync.native(path.dirname(documentPath)),
+        path.basename(documentPath)
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  const relativePath = path.relative(canonicalWorkspace, canonicalDocument);
+  if (!relativePath || relativePath === ".." ||
+      relativePath.startsWith(".." + path.sep) || path.isAbsolute(relativePath)) {
+    return null;
+  }
+  return relativePath.split(path.sep).join("/");
+}
+
 function documentIdentity(vscode, document) {
   if (!document?.uri || document.uri.scheme !== "file") return null;
   const folder = vscode.workspace.getWorkspaceFolder(document.uri);
   if (!folder) return null;
-  let relativePath = vscode.workspace.asRelativePath(document.uri, false).replace(/\\/g, "/");
+  const canonicalPath = canonicalWorkspaceRelativePath(folder, document.uri);
+  if (canonicalPath === null) return null;
+  let relativePath = (canonicalPath ?? vscode.workspace.asRelativePath(document.uri, false)).replace(/\\/g, "/");
   if (!relativePath || relativePath.startsWith("../") || relativePath === ".." || relativePath.startsWith("/")) {
     return null;
   }
