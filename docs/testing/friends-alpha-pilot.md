@@ -31,6 +31,20 @@ All items below must be completed against the exact same commit:
 
 If any gate is incomplete, keep testing internal and do not distribute the build.
 
+## Build and install the candidate — only after all hard gates pass
+
+From a clean checkout of the signed-off candidate commit:
+
+```bash
+npm install
+npm run prepare:vsix
+code --install-extension apps/vscode-extension/collaboration-platform.vsix
+```
+
+Confirm the installed extension version in VS Code on every participant computer. Use the exact same VSIX file for all participants and record its SHA-256. Do not distribute a VSIX from an earlier commit or from a different build run.
+
+Deploy the matching server commit using the HTTPS/PostgreSQL procedure in `docs/deployment/tcc-pilot.md`. Do not use the local in-memory development server for an internet-based friends test.
+
 ## First friends test scope — after all gates pass
 
 Keep the first session to 2–3 trusted participants and one disposable repository.
