@@ -33,3 +33,9 @@ This was a source correction only. The integration test has not been executed.
 - No GitHub Actions workflow, remote build, deployment, PR, merge, tag, or release was initiated.
 - Tests are authored but not executed.
 - The project remains pre-alpha; this review does not constitute production or V1.0.0 acceptance.
+
+## Follow-up: global sequence gaps and competing snapshots
+
+A second pass found an integration assertion that incorrectly expected a transferred snapshot to reuse the latest document revision. PostgreSQL sequence values are not rolled back when a transaction aborts, so a failed write can leave a legitimate gap. Snapshot transfer allocates a fresh value from the same sequence used by journal updates; the test now expects revision 7 after the preceding rollback gap and verifies the persisted `snapshot_sequence` and outbox payload agree.
+
+The PostgreSQL integration scenario now also submits two snapshot transfers concurrently with the same expected revision. It asserts exactly one commits, the other is rejected as stale, and the durable revision advances exactly once. This is a regression test added to source; it has not been run because CI/database execution remains paused.
