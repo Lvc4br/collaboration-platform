@@ -67,3 +67,8 @@ Do not commit database credentials. Use a secret manager or deployment environme
 - Access credentials use a compatibility window of up to 90 days by default. After all clients support refresh, operators can enable rotating refresh credentials and the 10-minute access-token lifetime.
 - Workspace file writes, remote filesystem/path authorization, debugger, and server-side remote execution are not implemented. A limited shared-terminal relay exists only as an opt-in host-side shell pilot: the host must approve locally, commands run with the host OS user's permissions, and the workspace directory is not a sandbox. It is disabled by default and should remain disabled for untrusted or first-time testers.
 - This remains pre-alpha software; do not expose an unreviewed deployment publicly.
+
+
+### Outbox dead-letter operations (Upstash mode)
+
+The protected internal operator endpoints are available only when `COLLABORATION_EVENT_TRANSPORT=upstash` is configured with the existing `COLLABORATION_OUTBOX_DISPATCH_SECRET` (at least 32 bytes). Use `GET /internal/outbox/dead-letters?limit=50` to inspect up to 100 dead-letter records; response metadata excludes event payloads. To replay one event, send `POST /internal/outbox/dead-letters/:eventId/replay` with JSON `{ "operatorLabel": "your-operator-id", "reason": "Explain the reviewed repair decision." }`. Replay is transactional and audited in `collaboration_event_outbox_audit`; it resets the retry counter and makes the event eligible again. The replayed event remains the aggregate head and must publish before later events proceed. Treat the bearer secret as an administrative credential and never expose it in client applications, logs, or URLs.
