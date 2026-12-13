@@ -44,3 +44,13 @@ The extension's `deactivate()` now returns the asynchronous shutdown promise. Be
 If the barrier fails, the extension writes the failure to its output channel, tears down realtime while preserving the document-sync manager for the remainder of shutdown, and rejects the deactivation promise so the failure is not silently reported as a clean shutdown. The VS Code host may still terminate the process; this is a best-effort durability barrier, not a guarantee against forced process termination or operating-system failure.
 
 A static regression test verifies that the handler is installed before asynchronous startup, that deactivation returns its promise, and that the recovery barrier precedes realtime teardown.
+
+## Abrupt power-loss durability
+
+Recovery journal writes already synced the temporary file before its atomic rename/link. The store now also attempts to sync the containing directory after publishing the journal filename and after deleting an empty journal. This covers the directory-entry portion of the durability sequence on filesystems that support directory handles and `fsync`.
+
+On Windows and some virtual/network filesystems, directory handles may be unavailable. Known unsupported/permission error codes are treated as a platform limitation; the journal file itself is still synced before replacement. Other I/O errors propagate and make the persistence barrier fail rather than being silently ignored.
+
+Regression tests verify that file sync precedes directory sync, that deletion also syncs the directory, and that a platform returning `EPERM` for directory handles still persists the journal.
+
+This reduces (but cannot eliminate) loss risk during sudden power failure. Hardware write caches, filesystem semantics, forced process termination, and storage-device failure remain outside the extension's guarantees.
