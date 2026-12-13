@@ -190,3 +190,69 @@ test("rejects recovery archive journals belonging to another session", async () 
     assert.deepEqual(await store.load(targetSession, documentId), []);
   });
 });
+
+
+test("syncs the recovery directory after atomic journal replacement and deletion", async () => {
+  await withStore(async (_store, root) => {
+    const events = [];
+    const fsImpl = new Proxy(fs, {
+      get(target, property) {
+        if (property === "open") {
+          return async (filePath, ...args) => {
+            events.push("open:" + (filePath === path.join(root, "document-recovery") ? "directory" : "file"));
+            const handle = await fs.open(filePath, ...args);
+            return {
+              async writeFile(...writeArgs) { return handle.writeFile(...writeArgs); },
+              async sync() {
+                events.push("sync:" + (filePath === path.join(root, "document-recovery") ? "directory" : "file"));
+                return handle.sync();
+              },
+              async close() { return handle.close(); }
+            };
+          };
+        }
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      }
+    });
+    const store = new DocumentRecoveryStore({ storagePath: root, fsImpl });
+    const sessionId = randomUUID();
+    const documentId = "src/durable.js";
+    await store.save(sessionId, documentId, [{ operationId: randomUUID(), bytes: new Uint8Array([1, 2, 3]) }]);
+    const fileSync = events.indexOf("sync:file");
+    const directorySync = events.indexOf("sync:directory");
+    assert.ok(fileSync >= 0);
+    assert.ok(directorySync > fileSync, "directory entry must be synced after file contents");
+
+    events.length = 0;
+    await store.save(sessionId, documentId, []);
+    assert.ok(events.includes("sync:directory"), "journal deletion must also sync the directory");
+    assert.deepEqual(await store.load(sessionId, documentId), []);
+  });
+});
+
+test("directory fsync unsupported by the platform does not break journal persistence", async () => {
+  await withStore(async (_store, root) => {
+    const fsImpl = new Proxy(fs, {
+      get(target, property) {
+        if (property === "open") {
+          return async (filePath, ...args) => {
+            if (filePath === path.join(root, "document-recovery")) {
+              const error = new Error("directory handles are unsupported");
+              error.code = "EPERM";
+              throw error;
+            }
+            return fs.open(filePath, ...args);
+          };
+        }
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      }
+    });
+    const store = new DocumentRecoveryStore({ storagePath: root, fsImpl });
+    const sessionId = randomUUID();
+    const documentId = "src/platform.js";
+    await store.save(sessionId, documentId, [{ operationId: randomUUID(), bytes: new Uint8Array([4]) }]);
+    assert.equal((await store.load(sessionId, documentId)).length, 1);
+  });
+});
