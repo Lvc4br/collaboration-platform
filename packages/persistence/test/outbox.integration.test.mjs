@@ -196,6 +196,7 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     assert.equal(replayedHead.length, 1, "replayed aggregate head becomes eligible again");
     assert.equal(replayedHead[0].eventId, deadLetterBatch[0].eventId);
     assert.equal(replayedHead[0].attempts, 1);
+    assert.equal(await outbox.acknowledge({ workerId: "gateway-replay", eventId: replayedHead[0].eventId }), true);
 
 
     assert.deepEqual(await documents.compactDocument({
