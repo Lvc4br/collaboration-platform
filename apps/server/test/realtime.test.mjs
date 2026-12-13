@@ -2559,7 +2559,7 @@ test("outbox operator endpoints require the shared secret and audit replay reque
     onOutboxDispatch: async () => ({ claimed: 0 }),
     onOutboxListDeadLetters: async ({ limit }) => {
       calls.push({ action: "list", limit });
-      return [{ eventId: "event/dead", type: "document.updated", attempts: 12 }];
+      return [{ eventId: "event-dead", type: "document.updated", attempts: 12 }];
     },
     onOutboxReplayDeadLetter: async (input) => {
       calls.push({ action: "replay", ...input });
@@ -2578,7 +2578,7 @@ test("outbox operator endpoints require the shared secret and audit replay reque
     assert.equal(listed.status, 200);
     assert.deepEqual(calls[0], { action: "list", limit: 7 });
 
-    const replayed = await fetch(base + "/event%2Fdead/replay", {
+    const replayed = await fetch(base + "/event-dead/replay", {
       method: "POST",
       headers: {
         authorization: "Bearer " + secret,
@@ -2590,14 +2590,14 @@ test("outbox operator endpoints require the shared secret and audit replay reque
       })
     });
     assert.equal(replayed.status, 200);
-    const invalidReason = await fetch(base + "/event%2Fdead/replay", {
+    const invalidReason = await fetch(base + "/event-dead/replay", {
       method: "POST",
       headers: { authorization: "Bearer " + secret, "content-type": "application/json" },
       body: JSON.stringify({ operatorLabel: "release-operator", reason: "bad" })
     });
     assert.equal(invalidReason.status, 400);
     assert.deepEqual(calls[1], {
-      action: "replay", eventId: "event/dead",
+      action: "replay", eventId: "event-dead",
       operatorLabel: "release-operator",
       reason: "Reviewed upstream fix and approved replay."
     });
