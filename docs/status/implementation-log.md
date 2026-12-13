@@ -105,3 +105,5 @@ This file records the current feature-line state. The current collaborative edit
 - Leave-session safety: the extension now attempts active pending sends and counts current-session journals (including closed documents) before revoking membership. It warns and offers recovery export; if new edits remain after server revocation, it preserves the offline recovery marker and requires an explicit export/cleanup decision. Recovery journals are never silently deleted.
 
 - Retry lifecycle is connection-aware: reconnecting/offline transitions cancel retry timers and mark entries unsynced; reconnect reopens documents and resumes the same operation IDs after fresh synchronization. Session teardown with preserved recovery also pauses background sends.
+
+- Session recovery counting no longer materializes the full export archive or inherits its 64 MiB aggregate limit; the new per-journal scan validates identity and caps each journal read before counting operations.
