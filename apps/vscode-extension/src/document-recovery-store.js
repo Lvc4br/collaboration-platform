@@ -5,6 +5,7 @@ const { createHash, randomUUID } = require("node:crypto");
 const SCHEMA_VERSION = 1;
 const MAX_PENDING_BYTES = 16 * 1024 * 1024;
 const MAX_EXPORT_BYTES = 64 * 1024 * 1024;
+const MAX_EXPORT_ARCHIVE_BYTES = 90 * 1024 * 1024;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const BASE64_PATTERN = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
@@ -90,9 +91,15 @@ class DocumentRecoveryStore {
 
     const journals = [];
     let totalExportBytes = 0;
+    let totalSourceBytes = 0;
     for (const entry of entries) {
       if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
       const filePath = this.path.join(directory, entry.name);
+      const stat = await this.fs.stat(filePath);
+      totalSourceBytes += stat.size;
+      if (totalSourceBytes > MAX_EXPORT_ARCHIVE_BYTES) {
+        throw new RangeError("Local recovery archive exceeds the 90 MiB safety limit. Export a smaller recovery set.");
+      }
       const raw = await this.fs.readFile(filePath, "utf8");
       let parsed;
       try {
@@ -203,4 +210,4 @@ class DocumentRecoveryStore {
   }
 }
 
-module.exports = { DocumentRecoveryStore, MAX_PENDING_BYTES, MAX_EXPORT_BYTES };
+module.exports = { DocumentRecoveryStore, MAX_PENDING_BYTES, MAX_EXPORT_BYTES, MAX_EXPORT_ARCHIVE_BYTES };
