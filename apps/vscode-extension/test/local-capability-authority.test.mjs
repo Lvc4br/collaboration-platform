@@ -74,3 +74,32 @@ test("an emergency stop during the final role lookup prevents a pending grant", 
   releaseRoleLookup();
 });
 
+test("a newer emergency stop invalidates an older pending reset approval", async () => {
+  let resolveResetApproval;
+  let signalResetPrompt;
+  const resetPromptStarted = new Promise((resolve) => { signalResetPrompt = resolve; });
+  const resetApproval = new Promise((resolve) => { resolveResetApproval = resolve; });
+  let promptCalls = 0;
+  const authority = new LocalCapabilityAuthority({
+    sessionId: "session-3",
+    hostParticipantId: "host-3",
+    resolveParticipantRole: async () => "editor",
+    promptForConsent: async () => {
+      promptCalls += 1;
+      if (promptCalls === 1) return true;
+      signalResetPrompt();
+      return resetApproval;
+    }
+  });
+
+  await authority.emergencyStop({ actorParticipantId: "host-3" });
+  const pendingReset = authority.resetEmergencyStop({ actorParticipantId: "host-3" });
+  await resetPromptStarted;
+  await authority.emergencyStop({ actorParticipantId: "host-3" });
+  resolveResetApproval(true);
+
+  await assert.rejects(pendingReset, (error) => error.code === "EMERGENCY_STOP");
+  assert.equal(authority.emergencyStopped, true);
+  resolveResetApproval(true);
+});
+
