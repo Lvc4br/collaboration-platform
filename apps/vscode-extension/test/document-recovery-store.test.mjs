@@ -300,3 +300,35 @@ test("loading a recovery journal cleans stale temp files without changing the co
     await assert.rejects(fs.access(path.join(directory, staleName)), { code: "ENOENT" });
   });
 });
+
+
+test("counts pending operations by session without materializing the export archive", async () => {
+  await withStore(async (store) => {
+    const sessionA = randomUUID();
+    const sessionB = randomUUID();
+    await store.save(sessionA, "src/one.js", [
+      { operationId: randomUUID(), bytes: new Uint8Array([1]) },
+      { operationId: randomUUID(), bytes: new Uint8Array([2]) }
+    ]);
+    await store.save(sessionA, "src/two.js", [
+      { operationId: randomUUID(), bytes: new Uint8Array([3]) }
+    ]);
+    await store.save(sessionB, "src/other.js", [
+      { operationId: randomUUID(), bytes: new Uint8Array([4]) }
+    ]);
+    assert.equal(await store.countOperations(sessionA), 3);
+    assert.equal(await store.countOperations(sessionB), 1);
+    assert.equal(await store.countOperations(randomUUID()), 0);
+  });
+});
+
+test("pending operation counting fails closed on corrupted recovery journals", async () => {
+  await withStore(async (store, root) => {
+    const sessionId = randomUUID();
+    const documentId = "src/count-corrupt.js";
+    const filePath = store.filePath(sessionId, documentId);
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    await fs.writeFile(filePath, "{broken", "utf8");
+    await assert.rejects(store.countOperations(sessionId), /Cannot count corrupted recovery journal/);
+  });
+});
