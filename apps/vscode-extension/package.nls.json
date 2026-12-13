@@ -54,5 +54,6 @@
   "Reload Window": "Reload Window",
   "Could not import local recovery journal: {0}": "Could not import local recovery journal: {0}",
   "The recovery archive exceeds the 90 MiB import safety limit.": "The recovery archive exceeds the 90 MiB import safety limit.",
-  "This session has already ended. Its imported recovery edits cannot be replayed to the server.": "This session has already ended. Its imported recovery edits cannot be replayed to the server."
+  "This session has already ended. Its imported recovery edits cannot be replayed to the server.": "This session has already ended. Its imported recovery edits cannot be replayed to the server.",
+  "disableWorkspaceSyncRecoveryError": "Could not save local recovery before disabling workspace sharing: {0}"
 }
