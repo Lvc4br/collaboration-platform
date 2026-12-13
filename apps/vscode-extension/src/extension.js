@@ -1238,6 +1238,21 @@ function activate(context) {
     })
   );
 
+  deactivateExtension = async () => {
+    let persistenceError = null;
+    try {
+      // VS Code awaits the Promise returned by deactivate(). Drain the local
+      // recovery journal before tearing down realtime and document resources.
+      await documentSync?.flushRecovery();
+    } catch (error) {
+      persistenceError = error;
+      output.appendLine("Extension is shutting down with local recovery persistence still pending: " + error.message);
+    } finally {
+      stopRealtime({ preserveDocumentSync: Boolean(persistenceError) });
+    }
+    if (persistenceError) throw persistenceError;
+  };
+
   void (async () => {
     let session = context.globalState.get(SESSION_KEY);
     const pendingLeave = context.globalState.get(LEAVE_RECOVERY_KEY);
@@ -1269,5 +1284,9 @@ function activate(context) {
   })();
 }
 
-function deactivate() {}
+let deactivateExtension = async () => {};
+
+function deactivate() {
+  return deactivateExtension();
+}
 module.exports = { activate, deactivate };
