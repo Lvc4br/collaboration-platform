@@ -196,6 +196,7 @@ export function attachRealtime(server, {
   let documentEventsHealthy = typeof documentRepository.subscribe !== "function";
   let presenceEventsHealthy = typeof presenceRepository.subscribe !== "function";
   let closePromise;
+  let gatewayCleanupPromise = Promise.resolve();
 
   function requestOutboxDispatch() {
     if (typeof dispatchOutbox !== "function") return;
@@ -361,9 +362,14 @@ export function attachRealtime(server, {
     documentLoads.clear();
     knownPresenceBySession.clear();
     presenceSyncQueues.clear();
-    void presenceRepository.removeGateway({ gatewayId }).then(requestOutboxDispatch).catch(() => {
+    // Do not let a reconnect create a new lease while this gateway-wide
+    // cleanup is still deleting the previous generation of leases.
+    gatewayCleanupPromise = gatewayCleanupPromise.then(() =>
+      presenceRepository.removeGateway({ gatewayId })
+    ).then(requestOutboxDispatch).catch(() => {
       // Lease expiry is the fallback when storage is unavailable during recovery.
     });
+    return gatewayCleanupPromise;
   }
 
   async function getDocument(sessionId, documentId, create = false) {
@@ -1042,6 +1048,10 @@ export function attachRealtime(server, {
     const connectionId = randomUUID();
     let leaseCreated = false;
     try {
+      // A prior fail-closed recovery may still be removing this gateway's
+      // leases. Wait before creating a new lease so cleanup cannot erase it.
+      await gatewayCleanupPromise;
+      if (isClosing || socket.readyState !== WebSocket.OPEN) return;
       try {
         await presenceRepository.joinPresence({
           gatewayId, connectionId, sessionId: identity.sessionId,
