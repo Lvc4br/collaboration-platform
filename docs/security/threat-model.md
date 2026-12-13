@@ -40,7 +40,7 @@
 - Active WebSocket grants are revalidated on inbound messages and heartbeat; revoked tokens/participants are disconnected.
 - VS Code SecretStorage for access tokens.
 - Explicit workspace-sharing consent, workspace-relative paths, and default exclusions for common secret files/directories and binary/out-of-workspace content.
-- Workspace document sharing resolves existing file and workspace paths canonically and rejects symlinks whose targets escape the selected workspace root.
+- Workspace document sharing resolves existing file and workspace paths canonically, rejects symlinks whose targets escape the selected workspace root, and rejects multiply linked files that could expose content also reachable outside the workspace.
 
 ## Additional mitigations before expanding execution features
 - Strong identity and short-lived, revocable credentials.
