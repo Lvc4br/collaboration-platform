@@ -261,6 +261,30 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     assert.equal(Number(persistedSnapshot.rows[0].snapshot_sequence), 7,
       "snapshot transfer must allocate a fresh global journal revision");
     assert.deepEqual(snapshotEvent.rows[0].payload, { sessionId, documentId: "outbox-document", sequence: 7, aggregateSequence: 7 });
+    const competingSnapshots = await Promise.allSettled([
+      documents.storeSnapshot({
+        sessionId, documentId: "outbox-document", transferId: randomUUID(),
+        update: Uint8Array.from([4, 4]), snapshot: Uint8Array.from([7, 7, 7]),
+        expectedSequence: 7
+      }),
+      documents.storeSnapshot({
+        sessionId, documentId: "outbox-document", transferId: randomUUID(),
+        update: Uint8Array.from([5, 5]), snapshot: Uint8Array.from([6, 6, 6]),
+        expectedSequence: 7
+      })
+    ]);
+    assert.equal(competingSnapshots.filter((result) => result.status === "fulfilled" && result.value.stored).length, 1,
+      "only one concurrent snapshot may commit against the same document revision");
+    assert.equal(competingSnapshots.filter((result) => result.status === "rejected" &&
+      /replica is stale/.test(result.reason?.message ?? "")).length, 1,
+    "the competing snapshot must be rejected after the first advances the revision");
+    const afterRace = await pool.query(
+      "SELECT snapshot_sequence FROM collaboration_documents WHERE session_id = $1 AND document_id = $2",
+      [sessionId, "outbox-document"]
+    );
+    assert.equal(Number(afterRace.rows[0].snapshot_sequence), 8,
+      "the winning concurrent snapshot must advance the durable revision exactly once");
+
 
     const participantId = randomUUID();
     const gatewayId = randomUUID();
