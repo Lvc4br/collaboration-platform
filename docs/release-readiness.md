@@ -22,7 +22,7 @@ The project has a substantial VS Code collaboration foundation, but it is **not 
 
 | Gate | Current assessment | Required evidence |
 |---|---|---|
-| VSIX package reproducibility | Not verified | Pin the VSCE toolchain; generate the VSIX from a clean checkout; inspect its file list and metadata. |
+| VSIX package reproducibility | Partially hardened; not verified | The packaging CLI is pinned to `@vscode/vsce@4.1.1`; the workspace/extension dependency tree still lacks a committed lockfile. Add and validate lockfiles, generate the VSIX from a clean checkout, then inspect its file list and metadata. |
 | Marketplace identity | Incomplete | Add a real 128×128 PNG Marketplace icon; verify publisher ownership and access in the Marketplace publisher portal. |
 | Clean installation | Not tested | Install the VSIX into a clean stable VS Code profile and verify activation, commands, views, settings, and uninstall. |
 | Upgrade path | Not tested | Upgrade from the previous preview with an active session and pending local edits; verify credentials and recovery. |
