@@ -10,6 +10,7 @@ This project is pre-alpha. Versions and features may change before the first sta
 - Make large document transfer replay idempotent after uncertain sends and transient persistence failures.
 - Correlate document operation protocol errors with pending updates/transfers so failed sends settle immediately instead of waiting for the ACK timeout.
 - Preserve gateway replica updates and peer fan-out when a sender disconnects after durable transfer persistence has started.
+- Retry pending document operations automatically with bounded exponential backoff while preserving idempotency IDs; pause stale/read-only operations until synchronization or permission is restored.
 - Pin the VSIX packaging CLI; complete dependency lockfile and clean-package verification.
 - Continue hardening session authorization, durable document synchronization, reconnect recovery, and multi-gateway behavior.
 - Improve VSIX packaging validation and localization coverage.
