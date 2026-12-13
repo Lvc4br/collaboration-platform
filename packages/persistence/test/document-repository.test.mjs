@@ -349,6 +349,35 @@ test("Postgres transferred snapshots advance the durable revision and reject a c
   assert.equal(sequence, 1, "the competing stale snapshot must not overwrite the committed snapshot");
 });
 
+
+test("Postgres transferred snapshots accept global sequence gaps without assuming per-document contiguity", async () => {
+  const calls = [];
+  const client = {
+    async query(sql, values = []) {
+      calls.push({ sql, values });
+      if (sql.includes("SELECT GREATEST(snapshot_sequence")) return { rows: [{ latest_sequence: "0" }] };
+      if (sql.includes("nextval(pg_get_serial_sequence")) return { rows: [{ sequence: "41" }] };
+      if (sql.includes("SELECT payload_hash, hash_algorithm, sequence")) return { rows: [] };
+      if (sql.includes("INSERT INTO collaboration_event_aggregate_sequences")) return { rows: [{ last_sequence: "1" }] };
+      return { rows: [], rowCount: 1 };
+    },
+    release() {}
+  };
+  const repository = new PostgresDocumentRepository({ async connect() { return client; } });
+  const result = await repository.storeSnapshot({
+    sessionId: "session-a", documentId: "new-doc",
+    transferId: "123e4567-e89b-42d3-a456-426614174042",
+    update: new Uint8Array([4]), snapshot: new Uint8Array([9]), expectedSequence: 0
+  });
+  assert.deepEqual(result, { stored: true, duplicate: false, sequence: 41 });
+  const update = calls.find((call) => call.sql.includes("UPDATE collaboration_documents SET snapshot_data"));
+  assert.equal(update.values[3], 41);
+  const notification = calls.find((call) => call.sql.includes("pg_notify('collaboration_document_events'"));
+  assert.deepEqual(JSON.parse(notification.values[0]), {
+    sessionId: "session-a", documentId: "new-doc", sequence: 41
+  });
+});
+
 test("Postgres transferred snapshot writes an outbox event atomically", async () => {
   const calls = [];
   const client = {
