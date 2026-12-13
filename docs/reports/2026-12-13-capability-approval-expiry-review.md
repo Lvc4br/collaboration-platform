@@ -1,0 +1,20 @@
+# Capability approval expiry review — 2026-12-13
+
+## Finding
+
+The host approval prompt can remain open while a grant's requested TTL elapses. The authority previously computed expiry before showing the prompt and then constructed the grant using that earlier timestamp without checking the current clock after consent. A slow or unattended approval prompt could therefore return a grant that was already expired.
+
+## Change
+
+- Re-checks the authority clock after the local consent prompt and after re-resolving the participant's role.
+- Rejects approval with `GRANT_EXPIRED` when the requested expiry has passed.
+- Records an expired denial in the audit log.
+- Uses the post-consent timestamp as the grant creation time, preserving the originally requested expiry rather than silently extending the requested TTL.
+- Updated the VS Code-bundled authority from the shared capability package source.
+- Added a regression test with a deferred approval prompt and a controllable clock that advances beyond the requested TTL.
+
+## Verification
+
+Static inspection confirms the expiry check occurs after the consent prompt and that the VS Code bundle is byte-for-byte identical to the shared source. The regression test is authored but **has not been executed**.
+
+No test suite, build, package, or deployment was run. CI resource limitations remain in effect.
