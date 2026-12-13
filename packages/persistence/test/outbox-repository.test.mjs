@@ -183,7 +183,7 @@ test("dead-letter inspection returns bounded metadata without payloads", async (
   const repository = new PostgresOutboxRepository({
     async query(sql, values) {
       query = { sql, values };
-      return { rows: [{ event_id: "event-dead", event_type: "document.updated", aggregate_id: "doc:1", aggregate_sequence: "4", attempts: 12, dead_lettered_at: new Date(0), last_error: "unavailable", created_at: new Date(0) }] };
+      return { rows: [{ event_id: "event-dead", event_type: "document.updated", aggregate_id: "doc:1", aggregate_sequence: "4", attempts: 12, dead_lettered_at: new Date(0), created_at: new Date(0) }] };
     }
   });
   const result = await repository.listDeadLetters({ limit: 500 });
