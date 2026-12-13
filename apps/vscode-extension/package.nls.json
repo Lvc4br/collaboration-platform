@@ -38,5 +38,19 @@
   "No local recovery journals were found.": "No local recovery journals were found.",
   "Export Recovery": "Export Recovery",
   "Exported {0} recovery journals.": "Exported {0} recovery journals.",
-  "Could not export local recovery journals: {0}": "Could not export local recovery journals: {0}"
+  "Could not export local recovery journals: {0}": "Could not export local recovery journals: {0}",
+  "importRecoveryCommand": "Collaboration: Import Local Recovery",
+  "Join the original collaboration session before importing its recovery journal.": "Join the original collaboration session before importing its recovery journal.",
+  "Select Recovery Archive": "Select Recovery Archive",
+  "The selected recovery archive is not valid JSON.": "The selected recovery archive is not valid JSON.",
+  "The selected recovery archive has an unsupported format.": "The selected recovery archive has an unsupported format.",
+  "The archive does not contain recovery data for the current session.": "The archive does not contain recovery data for the current session.",
+  "{0} pending operations": "{0} pending operations",
+  "Choose the document journal to import": "Choose the document journal to import",
+  "Close the selected shared document before importing its recovery journal.": "Close the selected shared document before importing its recovery journal.",
+  "Import pending edits for document {0} into the current session? Existing local recovery data will never be overwritten.": "Import pending edits for document {0} into the current session? Existing local recovery data will never be overwritten.",
+  "Import Recovery": "Import Recovery",
+  "Imported {0} pending operations. Reload the VS Code window to apply the recovered edits.": "Imported {0} pending operations. Reload the VS Code window to apply the recovered edits.",
+  "Reload Window": "Reload Window",
+  "Could not import local recovery journal: {0}": "Could not import local recovery journal: {0}"
 }
