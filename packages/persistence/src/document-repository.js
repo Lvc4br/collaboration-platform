@@ -498,7 +498,6 @@ export class InMemoryDocumentRepository {
   }
 
   async getDocumentSnapshot({ sessionId, documentId }) {
-
     return this.#operationCoordinator.run(sessionId, async () => {
       const document = this.#documents.get(this.#key(sessionId, documentId));
       if (!document) return null;
@@ -510,7 +509,6 @@ export class InMemoryDocumentRepository {
   }
 
   async getDocumentState({ sessionId, documentId }) {
-
     return this.#operationCoordinator.run(sessionId, async () => {
       const document = this.#documents.get(this.#key(sessionId, documentId));
       if (!document) return null;
@@ -557,12 +555,10 @@ export class InMemoryDocumentRepository {
       document.journal.set(updateId, { update: new Uint8Array(update), sequence });
       document.receipts.set(updateId, { payloadHash: hashUpdate(update), sequence });
       return { stored: true, duplicate: false, sequence };
-
     });
   }
 
   async getUpdates({ sessionId, documentId }) {
-
     return this.#operationCoordinator.run(sessionId, async () => {
       const document = this.#documents.get(this.#key(sessionId, documentId));
       if (!document) return [];
@@ -573,7 +569,6 @@ export class InMemoryDocumentRepository {
   }
 
   async compactDocument({ sessionId, documentId, snapshot, throughSequence }) {
-
     return this.#operationCoordinator.run(sessionId, async () => {
       validateSnapshot(snapshot, throughSequence);
       const document = this.#documents.get(this.#key(sessionId, documentId));
@@ -633,11 +628,9 @@ export class InMemoryDocumentRepository {
       document.journal.clear();
       document.receipts.set(transferId, { payloadHash: hashUpdate(update), sequence: committedSequence });
       return { stored: true, duplicate: false, sequence: committedSequence };
-
     });
   }
   async deleteDocument({ sessionId, documentId }) {
-
     return this.#operationCoordinator.run(sessionId, async () => {
       return this.#documents.delete(this.#key(sessionId, documentId));
     });
