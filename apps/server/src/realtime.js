@@ -504,9 +504,11 @@ export function attachRealtime(server, {
       // serving potentially divergent state.
       process.stderr.write("Realtime document fan-out failed: " +
         (error instanceof Error ? error.message : "unknown error") + String.fromCharCode(10));
-      for (const peer of entry.subscribers) {
-        if (peer.readyState === WebSocket.OPEN) peer.close(1011, "Document replica synchronization failed.");
-      }
+      // The cached replica is no longer trustworthy. Closing only its current
+      // subscribers would leave it in the document cache, allowing a reconnect
+      // to receive stale state. Evict all gateway replicas and force clients to
+      // rebuild from the authoritative repository on their next connection.
+      closeRealtimeClientsForEventLoss();
     });
     await entry.writeQueue;
   }
