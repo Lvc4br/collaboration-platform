@@ -45,6 +45,9 @@ export class DocumentTransferAssembler {
     totalChunks: number;
     chunkSize: number;
     totalBytes: number;
+    resumed: boolean;
+    receivedChunks: number;
+    completed: boolean;
   }>;
   addChunk(input: DocumentTransferChunk): Readonly<{
     accepted: true;
