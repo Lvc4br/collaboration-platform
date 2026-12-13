@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile, mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { readFile, mkdtemp, mkdir, rm, symlink, link, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -56,7 +56,29 @@ test("self-host secret rotation refuses symlinked secret files", async () => {
     });
 
     assert.notEqual(result.status, 0, "secret rotation must fail closed on symlinked paths");
-    assert.match(result.stderr, /Refusing to use a non-regular secret path/);
+    assert.match(result.stderr, /Refusing to use an unsafe secret path/);
+    assert.equal(await readFile(target, "utf8"), "must remain unchanged\\n");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("self-host secret rotation refuses multiply linked secret files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "collaboration-secret-hardlink-"));
+  const secrets = join(root, "secrets");
+  const target = join(root, "outside-secret-target");
+  try {
+    await mkdir(secrets, { mode: 0o700 });
+    await writeFile(target, "must remain unchanged\\n", { mode: 0o600 });
+    await link(target, join(secrets, "postgres_password"));
+
+    const result = spawnSync(process.execPath, [
+      fileURLToPath(new URL("../scripts/init-selfhost-secrets.mjs", import.meta.url)),
+      "--force"
+    ], { cwd: root, encoding: "utf8" });
+
+    assert.notEqual(result.status, 0, "secret rotation must fail closed on hard-linked paths");
+    assert.match(result.stderr, /Refusing to use an unsafe secret path/);
     assert.equal(await readFile(target, "utf8"), "must remain unchanged\\n");
   } finally {
     await rm(root, { recursive: true, force: true });
