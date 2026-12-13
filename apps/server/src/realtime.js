@@ -695,7 +695,8 @@ export function attachRealtime(server, {
             documentId,
             updateId,
             update,
-            expectedSequence: entry.lastSequence
+            expectedSequence: entry.lastSequence,
+            participantId: participant.id
           });
         } catch (error) {
           if (operationId) {
