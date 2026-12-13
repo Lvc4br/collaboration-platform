@@ -3228,11 +3228,14 @@ test("socket close removes document awareness before releasing its presence leas
 test("socket close during initial presence snapshot releases its lease", { timeout: 20000 }, async () => {
   const presenceRepository = new InMemoryPresenceRepository();
   const originalListActive = presenceRepository.listActive.bind(presenceRepository);
+  const originalLeavePresence = presenceRepository.leavePresence.bind(presenceRepository);
   let blockNextRead = true;
   let signalReadStarted;
   const readStarted = new Promise((resolve) => { signalReadStarted = resolve; });
   let releaseRead;
   const readGate = new Promise((resolve) => { releaseRead = resolve; });
+  let signalLeaseReleased;
+  const leaseReleased = new Promise((resolve) => { signalLeaseReleased = resolve; });
   presenceRepository.listActive = async (input) => {
     const participants = await originalListActive(input);
     if (blockNextRead) {
@@ -3241,6 +3244,11 @@ test("socket close during initial presence snapshot releases its lease", { timeo
       await readGate;
     }
     return participants;
+  };
+  presenceRepository.leavePresence = async (input) => {
+    const result = await originalLeavePresence(input);
+    signalLeaseReleased();
+    return result;
   };
 
   const env = await setup({ presenceRepository });
@@ -3255,13 +3263,8 @@ test("socket close during initial presence snapshot releases its lease", { timeo
     socket.close();
     await closed;
     releaseRead();
-
-    let active = await originalListActive({ sessionId: host.sessionId });
-    for (let attempt = 0; active.length > 0 && attempt < 20; attempt += 1) {
-      await new Promise((resolve) => setImmediate(resolve));
-      active = await originalListActive({ sessionId: host.sessionId });
-    }
-    assert.deepEqual(active, [],
+    await leaseReleased;
+    assert.deepEqual(await originalListActive({ sessionId: host.sessionId }), [],
       "a socket closed before initialization completes must not retain a presence lease");
   } finally {
     releaseRead();
