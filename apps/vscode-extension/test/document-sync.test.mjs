@@ -885,7 +885,7 @@ test("automatically retries a transient send failure with the same operation ID"
   empty.destroy();
 });
 
-test("stale transfer errors block automatic retry until a fresh document sync", async () => {
+test("stale operation errors block automatic retry until a fresh document sync", async () => {
   const env = fixture();
   env.manager.retryBaseMs = 10;
   env.manager.retryMaxMs = 20;
@@ -907,7 +907,7 @@ test("stale transfer errors block automatic retry until a fresh document sync", 
   await entry.flushPromise;
   const operationId = entry.pendingUpdates[0].operationId;
   await env.manager.handleMessage({ type: "protocol.error", payload: {
-    code: "DOCUMENT_STALE", message: "A newer document version exists.", transferId: operationId
+    code: "DOCUMENT_STALE", message: "A newer document version exists.", operationId
   } });
   assert.equal(entry.retryBlocked, true);
   assert.equal(entry.synced, false);
