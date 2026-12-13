@@ -96,3 +96,12 @@ test("document sync exposes an awaited recovery persistence barrier", async () =
   assert.match(syncSource, /await entry\.persistenceQueue/);
   assert.match(syncSource, /if \(entry\.persistenceError\) throw entry\.persistenceError/);
 });
+
+
+test("server-confirmed leave with a failed local flush retains an offline recovery session", () => {
+  assert.match(extensionSource, /LEAVE_RECOVERY_KEY = "collaborationPlatform\.leaveRecoveryPending"/);
+  assert.match(extensionSource, /stopRealtime\(\{ preserveDocumentSync: true \}\)/);
+  assert.match(extensionSource, /if \(session && pendingLeave\?\.sessionId === session\.sessionId\)/);
+  assert.match(extensionSource, /const recoveryOnly = pendingLeave\?\.sessionId === session\?\.sessionId/);
+  assert.match(extensionSource, /Local recovery is saved and session cleanup is complete/);
+});
