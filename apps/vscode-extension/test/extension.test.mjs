@@ -140,6 +140,8 @@ test("local recovery import command is contributed and restricted to the current
   assert.ok(commands.includes("collaborationPlatform.importRecovery"));
   assert.ok(manifest.activationEvents.includes("onCommand:collaborationPlatform.importRecovery"));
   assert.match(extensionSource, /recoveryStore\.importJournal\(archive, session\.sessionId, selected\.label\)/);
+  assert.match(extensionSource, /pendingLeave\?\.sessionId === session\.sessionId/);
+  assert.match(extensionSource, /This session has already ended/);
   assert.match(extensionSource, /Existing local recovery data will never be overwritten/);
   assert.match(extensionSource, /workbench\.action\.reloadWindow/);
 });
