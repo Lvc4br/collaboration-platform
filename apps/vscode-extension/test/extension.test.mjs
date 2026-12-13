@@ -133,3 +133,13 @@ test("leave recovery always stops realtime if the persistent recovery marker wri
   assert.ok(stopPreservingJournal > finallyBlock);
   assert.match(extensionSource, /automatic offline recovery after restart cannot be guaranteed/);
 });
+
+
+test("local recovery import command is contributed and restricted to the current session", () => {
+  const commands = manifest.contributes.commands.map(command => command.command);
+  assert.ok(commands.includes("collaborationPlatform.importRecovery"));
+  assert.ok(manifest.activationEvents.includes("onCommand:collaborationPlatform.importRecovery"));
+  assert.match(extensionSource, /recoveryStore\.importJournal\(archive, session\.sessionId, selected\.label\)/);
+  assert.match(extensionSource, /Existing local recovery data will never be overwritten/);
+  assert.match(extensionSource, /workbench\.action\.reloadWindow/);
+});
