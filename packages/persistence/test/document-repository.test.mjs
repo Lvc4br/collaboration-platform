@@ -604,7 +604,7 @@ test("Postgres journal can disable outbox inserts for LISTEN/NOTIFY-only deploym
 });
 
 
-async function createAuthorizedMemoryRepositories() {
+async function createAuthorizedMemoryRepositories({ beforeAuthorization = async () => {} } = {}) {
   const coordinator = new SessionOperationCoordinator();
   const sessions = new InMemorySessionRepository({ operationCoordinator: coordinator });
   const session = createSession({
@@ -625,6 +625,7 @@ async function createAuthorizedMemoryRepositories() {
   const documents = new InMemoryDocumentRepository({
     operationCoordinator: coordinator,
     authorizeWrite: async ({ sessionId, participantId }) => {
+      await beforeAuthorization();
       const current = await sessions.getSession(sessionId);
       return current?.status === "active" &&
         current.participants.some((participant) =>
@@ -637,25 +638,32 @@ async function createAuthorizedMemoryRepositories() {
 }
 
 test("shared session coordinator orders in-memory writes before role revocation", async () => {
-  const { sessions, documents } = await createAuthorizedMemoryRepositories();
   let releaseAuthorization;
   let authorizationStarted;
   const started = new Promise((resolve) => { authorizationStarted = resolve; });
   const blocked = new Promise((resolve) => { releaseAuthorization = resolve; });
-  const originalAuthorize = documents;
-  void originalAuthorize;
+  const { sessions, documents } = await createAuthorizedMemoryRepositories({
+    beforeAuthorization: async () => {
+      authorizationStarted();
+      await blocked;
+    }
+  });
 
   const write = documents.appendUpdate({
     sessionId: "session-race", documentId: "doc", updateId: "before-revoke",
     update: new Uint8Array([1]), participantId: "participant-a"
   });
-  assert.deepEqual(await write, { stored: true, duplicate: false, sequence: 1 });
+  await started;
 
-  // The session repository uses the same queue as document persistence.
   let revocationFinished = false;
   const revocation = sessions.changeParticipantRole({
     sessionId: "session-race", actorId: "owner-a", targetId: "participant-a", role: "viewer"
   }).then((result) => { revocationFinished = true; return result; });
+  await Promise.resolve();
+  assert.equal(revocationFinished, false, "role revocation must wait for the authorized write");
+
+  releaseAuthorization();
+  assert.deepEqual(await write, { stored: true, duplicate: false, sequence: 1 });
   await revocation;
   assert.equal(revocationFinished, true);
   await assert.rejects(documents.appendUpdate({
