@@ -226,7 +226,14 @@ test("Postgres presence repository writes lease changes and publishes transactio
   assert.ok(calls.some((call) => call.sql.includes("pg_advisory_xact_lock($1, 1)")));
   assert.ok(calls.some((call) => call.sql.includes("pg_advisory_xact_lock_shared($1, 1)")));
   assert.ok(calls.filter((call) => call.sql.includes("pg_notify('collaboration_presence_events'")).length >= 1);
-  assert.ok(calls.some((call) => call.sql.includes("pg_notify('collaboration_awareness_events'")));
+  const awarenessNotifications = calls.filter((call) =>
+    call.sql.includes("pg_notify('collaboration_awareness_events'")
+  );
+  assert.equal(awarenessNotifications.length, 2,
+    "both awareness publication and removal must notify every subscribed gateway");
+  assert.deepEqual(JSON.parse(awarenessNotifications[1].values[0]), {
+    sessionId, documentId: "src-main.ts", participantId, gatewayId: gatewayA
+  });
   assert.ok(calls.some((call) => call.sql === "COMMIT"));
   assert.ok(calls.some((call) => call.sql === "RELEASE"));
 });
