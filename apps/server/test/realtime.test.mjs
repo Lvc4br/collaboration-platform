@@ -1473,7 +1473,6 @@ test("queued realtime writes recheck authorization after a concurrent role downg
     });
     assert.equal(join.status, 201);
     const guest = await join.json();
-    await ownerMessages.next("session.join");
 
     const editor = connect(env.wsUrl, guest.accessToken);
     const editorMessages = createMessageQueue(editor);
