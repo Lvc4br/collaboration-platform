@@ -113,3 +113,5 @@ This file records the current feature-line state. The current collaborative edit
 - Follow-up integration fix: realtime lifecycle now calls `setConnectionAvailable(false)` on every non-connected state and `true` before reopening documents after connect; permission changes use `DocumentSyncManager.setSession()` so role transitions execute retry-resume logic.
 
 - All extension session refresh/replacement/role-change paths now call `DocumentSyncManager.setSession()`; no direct writes to `documentSync.session` remain.
+
+- Added a realtime regression test for full session closure: an already-connected guest socket must be rejected on its next message after the owner closes the session and all credentials are revoked. Authored, not executed.
