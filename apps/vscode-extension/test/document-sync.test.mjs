@@ -556,6 +556,67 @@ test("replays the same operation idempotently when the server committed an updat
   }
 });
 
+test("imports an exported journal, restores its Yjs update, and replays the original operation ID until ACK", async () => {
+  const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "collaboration-import-replay-"));
+  const recoveryStore = new DocumentRecoveryStore({ storagePath });
+  const sourceDoc = new Y.Doc();
+  let env;
+  try {
+    sourceDoc.getText("content").insert(0, "recovered from archive");
+    const update = Y.encodeStateAsUpdate(sourceDoc);
+    const operationId = randomUUID();
+    const archive = {
+      schemaVersion: 1,
+      journals: [{
+        sessionId: "session-1",
+        documentId: "src/shared.js",
+        operations: [{ operationId, updateBase64: Buffer.from(update).toString("base64") }]
+      }]
+    };
+    await recoveryStore.importJournal(archive, "session-1", "src/shared.js");
+
+    env = fixture({ text: "", recoveryStore });
+    env.setConnected(true);
+    env.manager.start();
+    env.manager.openAll();
+    const entry = [...env.manager.entries.values()][0];
+    await entry.recoveryReady;
+    assert.equal(entry.text.toString(), "recovered from archive");
+    assert.equal(entry.pendingUpdates.length, 1);
+    assert.equal(entry.pendingUpdates[0].operationId, operationId);
+
+    const serverDoc = new Y.Doc();
+    const attempts = [];
+    env.manager.sendDocumentUpdate = async (documentId, bytes, sequence, sentOperationId) => {
+      attempts.push({ documentId, bytes: new Uint8Array(bytes), sequence, operationId: sentOperationId });
+      Y.applyUpdate(serverDoc, bytes);
+      return attempts.length > 1;
+    };
+    await env.manager.handleMessage({
+      type: "document.sync.response",
+      payload: {
+        documentId: entry.documentId,
+        stateVectorBase64: Buffer.from(Y.encodeStateVector(serverDoc)).toString("base64"),
+        updateBase64: Buffer.from(Y.encodeStateAsUpdate(serverDoc)).toString("base64")
+      }
+    });
+    await entry.flushPromise;
+    assert.equal(entry.pendingUpdates.length, 1, "a lost ACK must retain the imported operation");
+    assert.equal(attempts[0].operationId, operationId);
+
+    await env.manager.flushPending(entry);
+    assert.equal(attempts.length, 2);
+    assert.equal(attempts[1].operationId, operationId, "replay must preserve the archive's idempotency key");
+    assert.equal(serverDoc.getText("content").toString(), "recovered from archive");
+    assert.deepEqual(await recoveryStore.load("session-1", entry.documentId), []);
+    serverDoc.destroy();
+  } finally {
+    env?.manager.stop();
+    sourceDoc.destroy();
+    await fs.rm(storagePath, { recursive: true, force: true });
+  }
+});
+
 test("restores pending Yjs updates after Extension Host restart and clears the journal only after ACK", async () => {
   const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "collaboration-sync-recovery-"));
   const recoveryStore = new DocumentRecoveryStore({ storagePath });
