@@ -121,6 +121,9 @@ class RealtimeConnection {
       this.onState("connected");
     });
     socket.on("message", (raw) => {
+      // Ignore frames from superseded connections; they must not mutate the
+      // current session state or resolve operations sent on a newer socket.
+      if (this.socket !== socket) return;
       let event;
       try { event = JSON.parse(raw.toString()); } catch { return; }
       if (event.type === "session.snapshot" && Array.isArray(event.participants)) {
@@ -189,7 +192,7 @@ class RealtimeConnection {
       } else if (event.type === "document.update.ack" || event.type === "document.transfer.ack") {
         const operationId = event.payload?.operationId ?? event.payload?.transferId;
         const pending = this.pendingDocumentAcks.get(operationId);
-        if (pending) {
+        if (pending?.socket === socket) {
           clearTimeout(pending.timer);
           this.pendingDocumentAcks.delete(operationId);
           pending.resolve(true);
@@ -200,7 +203,7 @@ class RealtimeConnection {
         } catch (error) { this.onTransferError?.(error); }
       } else if (event.type === "document.update.rejected") {
         const pending = this.pendingDocumentAcks.get(event.payload?.operationId);
-        if (pending) {
+        if (pending?.socket === socket) {
           clearTimeout(pending.timer);
           this.pendingDocumentAcks.delete(event.payload.operationId);
           pending.resolve(false);
@@ -218,11 +221,15 @@ class RealtimeConnection {
     });
     socket.on("error", () => {});
     socket.on("close", () => {
+      // A superseded socket can close after a replacement has connected.
+      // Only the current socket owns the receiver, pending ACKs and retry loop.
+      if (this.socket !== socket) return;
       this.transferReceiver.close();
       for (const [operationId, pending] of this.pendingDocumentAcks) {
+        if (pending.socket !== socket) continue;
         clearTimeout(pending.timer);
-        pending.resolve(false);
         this.pendingDocumentAcks.delete(operationId);
+        pending.resolve(false);
       }
       if (this.stopped) return;
       this.onState("reconnecting");
@@ -268,28 +275,24 @@ class RealtimeConnection {
   waitForDocumentAck(operationId, socket, send) {
     if (this.pendingDocumentAcks.has(operationId)) return Promise.resolve(false);
     return new Promise((resolve) => {
-      const timer = setTimeout(() => {
+      const pending = { resolve, timer: null, socket };
+      pending.timer = setTimeout(() => {
+        if (this.pendingDocumentAcks.get(operationId) !== pending) return;
         this.pendingDocumentAcks.delete(operationId);
         resolve(false);
       }, 15000);
-      this.pendingDocumentAcks.set(operationId, { resolve, timer });
+      this.pendingDocumentAcks.set(operationId, pending);
+      const settleAsNotSent = () => {
+        // Never let a delayed send callback from an old socket remove a newer
+        // retry that happens to reuse the same idempotency operation ID.
+        if (this.pendingDocumentAcks.get(operationId) !== pending) return;
+        clearTimeout(pending.timer);
+        this.pendingDocumentAcks.delete(operationId);
+        pending.resolve(false);
+      };
       Promise.resolve(send()).then((sent) => {
-        if (!sent) {
-          const pending = this.pendingDocumentAcks.get(operationId);
-          if (pending) {
-            clearTimeout(pending.timer);
-            this.pendingDocumentAcks.delete(operationId);
-            pending.resolve(false);
-          }
-        }
-      }).catch(() => {
-        const pending = this.pendingDocumentAcks.get(operationId);
-        if (pending) {
-          clearTimeout(pending.timer);
-          this.pendingDocumentAcks.delete(operationId);
-          pending.resolve(false);
-        }
-      });
+        if (!sent) settleAsNotSent();
+      }).catch(settleAsNotSent);
     });
   }
 
