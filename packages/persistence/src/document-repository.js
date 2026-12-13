@@ -585,34 +585,34 @@ export class InMemoryDocumentRepository {
 
   async storeSnapshot({ sessionId, documentId, transferId, update, snapshot, expectedSequence, participantId }) {
     return this.#operationCoordinator.run(sessionId, async () => {
-  const key = this.#key(sessionId, documentId);
-  validateUpdate(transferId, new Uint8Array([1]));
-  validateTransferUpdate(update);
-  validateSnapshot(snapshot, expectedSequence);
-  if (participantId !== undefined) {
-    if (typeof participantId !== "string" || !SAFE_ID.test(participantId)) {
-      throw new TypeError("participantId must be a safe identifier.");
-    }
-    if (this.#authorizeWrite && !(await this.#authorizeWrite({ sessionId, participantId }))) {
-      throw new Error("Participant is not authorized to modify this document.");
-    }
-  }
-  const document = this.#documents.get(key);
-  if (!document) throw new Error("Document has not been initialized for this session.");
-  if (document.receipts.has(transferId)) {
-    const receipt = document.receipts.get(transferId);
-    assertSameHash(receipt.payloadHash, "sha256", update);
-    return { stored: false, duplicate: true, sequence: receipt.sequence };
-  }
-  if (document.sequence !== expectedSequence) throw new Error("Document replica is stale; reopen and synchronize before writing.");
-  const committedSequence = expectedSequence + 1;
-  if (!Number.isSafeInteger(committedSequence)) throw new RangeError("Document sequence limit reached.");
-  document.snapshot = new Uint8Array(snapshot);
-  document.snapshotSequence = committedSequence;
-  document.sequence = committedSequence;
-  document.journal.clear();
-  document.receipts.set(transferId, { payloadHash: hashUpdate(update), sequence: committedSequence });
-  return { stored: true, duplicate: false, sequence: committedSequence };
+      const key = this.#key(sessionId, documentId);
+      validateUpdate(transferId, new Uint8Array([1]));
+      validateTransferUpdate(update);
+      validateSnapshot(snapshot, expectedSequence);
+      if (participantId !== undefined) {
+        if (typeof participantId !== "string" || !SAFE_ID.test(participantId)) {
+          throw new TypeError("participantId must be a safe identifier.");
+        }
+        if (this.#authorizeWrite && !(await this.#authorizeWrite({ sessionId, participantId }))) {
+          throw new Error("Participant is not authorized to modify this document.");
+        }
+      }
+      const document = this.#documents.get(key);
+      if (!document) throw new Error("Document has not been initialized for this session.");
+      if (document.receipts.has(transferId)) {
+        const receipt = document.receipts.get(transferId);
+        assertSameHash(receipt.payloadHash, "sha256", update);
+        return { stored: false, duplicate: true, sequence: receipt.sequence };
+      }
+      if (document.sequence !== expectedSequence) throw new Error("Document replica is stale; reopen and synchronize before writing.");
+      const committedSequence = expectedSequence + 1;
+      if (!Number.isSafeInteger(committedSequence)) throw new RangeError("Document sequence limit reached.");
+      document.snapshot = new Uint8Array(snapshot);
+      document.snapshotSequence = committedSequence;
+      document.sequence = committedSequence;
+      document.journal.clear();
+      document.receipts.set(transferId, { payloadHash: hashUpdate(update), sequence: committedSequence });
+      return { stored: true, duplicate: false, sequence: committedSequence };
 
     });
   }
