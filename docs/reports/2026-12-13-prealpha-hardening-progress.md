@@ -3,7 +3,7 @@
 **Assessment:** 2026-12-13  
 **Repository:** Lvc4br/collaboration-platform  
 **Branch:** prep/marketplace-package-fixes  
-**HEAD:** a92d4011336112e283dbd6d44a22c5052b0f8cac  
+**Starting HEAD verified for this continuation:** `633d41e968d1a0ff83f26483e94b4fb11ee55f7a` (the branch advances as subsequent commits are added; consult GitHub for its live HEAD).  
 **Release line:** 0.1.0 development preview  
 **Tests executed in this session:** none
 
@@ -29,6 +29,11 @@
 - The VSIX CLI is pinned to @vscode/vsce@4.1.1; dependency lockfiles and a clean package inspection remain outstanding.
 - Corrected the malformed root .gitignore secrets rule and added regression coverage.
 - Updated stale architecture/ADR documents to distinguish historical proposals from the current implementation.
+
+### Reconnect lifecycle integration correction
+- The extension lifecycle callback now explicitly pauses the document-sync manager whenever realtime is not connected and resumes it before reopening documents after a successful connection.
+- Role changes now flow through `DocumentSyncManager.setSession()` instead of directly mutating its session property, ensuring permission downgrade/upgrade behavior is applied.
+- Added source-level regression assertions for connected/disconnected transitions and the session setter. These tests have not been executed.
 
 ## Regression coverage authored, not executed
 
