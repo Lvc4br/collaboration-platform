@@ -8,3 +8,5 @@ export { createInMemoryEventTransport } from "./event-transport.js";
 export { PostgresOutboxRepository, dispatchOutboxBatch } from "./outbox-repository.js";
 
 export { createUpstashStreamsTransport } from "./upstash-stream-transport.js";
+
+export { SessionOperationCoordinator } from "./session-operation-coordinator.js";
