@@ -54,7 +54,7 @@ The repository is a modular monorepo:
 - `packages/sessions` — session lifecycle and authorization domain.
 - `packages/persistence` — in-memory and PostgreSQL repository adapters.
 - `packages/documents` — Yjs document engine and durable document state.
-- `packages/permissions` — scoped local capability-grant domain.
+- `packages/capabilities` — scoped local capability-grant domain.
 - `docs/architecture`, `docs/security`, `docs/decisions`, and `docs/roadmap` — design and project status.
 
 See [the architecture overview](docs/architecture/overview.md), [the roadmap](docs/roadmap/README.md), and [the security policy](SECURITY.md).
