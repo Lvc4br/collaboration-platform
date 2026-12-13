@@ -501,7 +501,16 @@ export class PostgresPresenceRepository {
          RETURNING session_id, participant_id`,
         [gatewayId, connectionId, documentId]
       );
-      return Boolean(result.rows[0]);
+      const row = result.rows[0];
+      if (!row) return false;
+      await client.query(
+        "SELECT pg_notify('collaboration_awareness_events', $1)",
+        [JSON.stringify({
+          sessionId: row.session_id, documentId,
+          participantId: row.participant_id, gatewayId
+        })]
+      );
+      return true;
     });
   }
 
