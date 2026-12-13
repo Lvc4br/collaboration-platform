@@ -1047,13 +1047,14 @@ function activate(context) {
     }),
     vscode.commands.registerCommand("collaborationPlatform.leaveSession", async () => {
       const session = context.globalState.get(SESSION_KEY);
-      const token = await getCurrentAccessToken();
-      if (!session || !token) {
+      const pendingLeave = context.globalState.get(LEAVE_RECOVERY_KEY);
+      const recoveryOnly = pendingLeave?.sessionId === session?.sessionId;
+      const token = recoveryOnly ? null : await getCurrentAccessToken();
+      if (!session || (!token && !recoveryOnly)) {
         void vscode.window.showInformationMessage(vscode.l10n.t("You are not in a session."));
         return;
       }
       try {
-        const pendingLeave = context.globalState.get(LEAVE_RECOVERY_KEY);
         if (pendingLeave?.sessionId === session.sessionId) {
           // The server already revoked membership in a previous attempt. Finish
           // only after the local journal can be durably flushed.
