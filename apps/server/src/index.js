@@ -78,6 +78,8 @@ export function createCollaborationServer({
   now = () => Date.now(),
   onParticipantRoleChanged,
   onOutboxDispatch,
+  onOutboxListDeadLetters,
+  onOutboxReplayDeadLetter,
   outboxDispatchSecret
 } = {}) {
   if (!Number.isSafeInteger(invitationLifetimeMs) ||
@@ -103,11 +105,19 @@ export function createCollaborationServer({
     throw new RangeError("accessTokenLifetimeMs must be at least 1 minute and no greater than refreshAbsoluteLifetimeMs.");
   }
   if (typeof now !== "function") throw new TypeError("now must be a function.");
-  if ((onOutboxDispatch === undefined) !== (outboxDispatchSecret === undefined)) {
-    throw new TypeError("onOutboxDispatch and outboxDispatchSecret must be configured together.");
+  const outboxOperatorConfigured = onOutboxListDeadLetters !== undefined || onOutboxReplayDeadLetter !== undefined;
+  if ((onOutboxDispatch === undefined) !== (outboxDispatchSecret === undefined) ||
+      (outboxOperatorConfigured && (!onOutboxListDeadLetters || !onOutboxReplayDeadLetter || !outboxDispatchSecret))) {
+    throw new TypeError("Outbox callbacks and outboxDispatchSecret must be configured together.");
   }
   if (onOutboxDispatch !== undefined && typeof onOutboxDispatch !== "function") {
     throw new TypeError("onOutboxDispatch must be a function.");
+  }
+  if (onOutboxListDeadLetters !== undefined && typeof onOutboxListDeadLetters !== "function") {
+    throw new TypeError("onOutboxListDeadLetters must be a function.");
+  }
+  if (onOutboxReplayDeadLetter !== undefined && typeof onOutboxReplayDeadLetter !== "function") {
+    throw new TypeError("onOutboxReplayDeadLetter must be a function.");
   }
   if (outboxDispatchSecret !== undefined &&
       (typeof outboxDispatchSecret !== "string" || Buffer.byteLength(outboxDispatchSecret) < 32)) {
@@ -163,6 +173,49 @@ export function createCollaborationServer({
 
       if (request.method === "GET" && path === "/health") {
         return send(response, 200, { status: "ok", service: "collaboration-platform-server" });
+      }
+
+      if ((request.method === "GET" || request.method === "POST") &&
+          path.startsWith("/internal/outbox/dead-letters")) {
+        if (!onOutboxListDeadLetters || !onOutboxReplayDeadLetter || !outboxDispatchSecret) {
+          throw new HttpError(404, "Route not found.");
+        }
+        const match = /^Bearer (.+)$/.exec(request.headers.authorization ?? "");
+        const supplied = match ? Buffer.from(match[1]) : Buffer.alloc(0);
+        const expected = Buffer.from(outboxDispatchSecret);
+        if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+          throw new HttpError(401, "A valid outbox operator credential is required.");
+        }
+        if (request.method === "GET" && path === "/internal/outbox/dead-letters") {
+          const rawLimit = url.searchParams.get("limit");
+          const limit = rawLimit === null ? 50 : Number(rawLimit);
+          if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+            throw new HttpError(400, "limit must be an integer between 1 and 100.");
+          }
+          const events = await onOutboxListDeadLetters({ limit });
+          return send(response, 200, { events });
+        }
+        const replayMatch = /^\/internal\/outbox\/dead-letters\/([^/]+)\/replay$/.exec(path);
+        if (request.method === "POST" && replayMatch) {
+          let eventId;
+          try { eventId = decodeURIComponent(replayMatch[1]); }
+          catch { throw new HttpError(400, "eventId is invalid."); }
+          const body = await readJson(request);
+          try {
+            const result = await onOutboxReplayDeadLetter({
+              eventId,
+              operatorLabel: body.operatorLabel,
+              reason: body.reason
+            });
+            if (!result.replayed) throw new HttpError(409, "Event is no longer dead-lettered.");
+            return send(response, 200, result);
+          } catch (error) {
+            if (error instanceof HttpError) throw error;
+            if (error instanceof TypeError) throw new HttpError(400, error.message);
+            throw error;
+          }
+        }
+        throw new HttpError(404, "Route not found.");
       }
 
       if ((request.method === "GET" || request.method === "POST") &&
