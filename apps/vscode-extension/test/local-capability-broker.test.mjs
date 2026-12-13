@@ -4,9 +4,10 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { EventEmitter } from "node:events";
 import { LocalCapabilityBroker } from "../src/local-capability-broker.mjs";
 
-function setupBroker(workspaceDirectory) {
+function setupBroker(workspaceDirectory, { authorizeGate } = {}) {
   const resourceId = createHash("sha256").update(realpathSync(workspaceDirectory)).digest("hex");
   const grant = {
     id: randomUUID(),
@@ -20,17 +21,19 @@ function setupBroker(workspaceDirectory) {
     expiresAt: new Date(Date.now() + 10 * 60_000).toISOString()
   };
   const calls = [];
+  let grantActive = true;
   const authority = {
     async requestGrant() { return grant; },
-    async authorize(request) { calls.push(["authorize", request]); return true; },
-    getActiveGrants() { return [grant]; },
-    revoke() { return true; },
+    async authorize(request) { calls.push(["authorize", request]); if (authorizeGate) await authorizeGate; return true; },
+    getActiveGrants() { return grantActive ? [grant] : []; },
+    revoke() { grantActive = false; return true; },
     revokeParticipant() { return 0; },
     revokeSession() { return 0; },
     emergencyStop() {},
     resetEmergencyStop() {}
   };
-  const agent = {
+  const agent = new EventEmitter();
+  Object.assign(agent, {
     ready: true,
     async registerGrant(value) { calls.push(["registerGrant", value]); },
     async authorize(value) { calls.push(["agentAuthorize", value]); },
@@ -40,8 +43,8 @@ function setupBroker(workspaceDirectory) {
     async sendTerminalInput(value) { calls.push(["sendTerminalInput", value]); return value; },
     async closeTerminal(value) { calls.push(["closeTerminal", value]); return value; },
     forceTerminate() {}
-  };
-  return { broker: new LocalCapabilityBroker({ authority, agent, hostParticipantId: grant.hostParticipantId }), grant, calls };
+  });
+  return { broker: new LocalCapabilityBroker({ authority, agent, hostParticipantId: grant.hostParticipantId }), grant, calls, agent };
 }
 
 test("terminal broker binds a grant to the canonical workspace directory", async () => {
@@ -82,6 +85,38 @@ test("terminal input authorization uses the grant's workspace scope", async () =
     assert.equal(authorization[1].resourceId, grant.resourceId);
     assert.equal(authorization[1].action, "input");
   } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test("terminal output is discarded when its grant is revoked during authorization", async () => {
+  const root = mkdtempSync(join(tmpdir(), "collaboration-terminal-revoke-race-"));
+  const workspace = join(root, "workspace");
+  mkdirSync(workspace);
+  let releaseAuthorization;
+  const authorizeGate = new Promise((resolve) => { releaseAuthorization = resolve; });
+  const { broker, grant, agent, calls } = setupBroker(workspace, { authorizeGate });
+  let forwarded = false;
+  broker.on("terminalOutput", () => { forwarded = true; });
+
+  try {
+    await broker.requestGrant({});
+    agent.emit("terminalOutput", {
+      terminalId: "terminal-race",
+      grantId: grant.id,
+      recipientParticipantId: grant.granteeParticipantId,
+      sequence: 0,
+      dataBase64: Buffer.from("private output").toString("base64")
+    });
+    assert.ok(calls.some(([name]) => name === "authorize"));
+
+    await broker.revokeGrant(grant.id);
+    releaseAuthorization();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(forwarded, false, "output must not be forwarded after grant revocation");
+  } finally {
+    releaseAuthorization();
     rmSync(root, { recursive: true, force: true });
   }
 });
