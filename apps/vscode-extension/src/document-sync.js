@@ -516,8 +516,9 @@ class DocumentSyncManager {
     if (message.type === "protocol.error") {
       this.output?.appendLine("Server protocol error: " + payload.code + " — " + payload.message);
       if (payload.code === "DOCUMENT_STALE" || payload.code === "READ_ONLY") {
-        const entry = typeof payload.transferId === "string"
-          ? [...this.entries.values()].find((candidate) => candidate.pendingUpdates.some((item) => item.operationId === payload.transferId))
+        const operationId = payload.transferId ?? payload.operationId;
+        const entry = typeof operationId === "string"
+          ? [...this.entries.values()].find((candidate) => candidate.pendingUpdates.some((item) => item.operationId === operationId))
           : null;
         if (entry) {
           entry.retryBlocked = true;
