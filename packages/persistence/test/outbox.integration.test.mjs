@@ -178,11 +178,11 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     assert.equal(deadLetter.rows[0].last_error, "permanent failure");
     await pool.query(`
       CREATE FUNCTION reject_outbox_audit_insert() RETURNS trigger
-      LANGUAGE plpgsql AS $
+      LANGUAGE plpgsql AS $$
       BEGIN
         RAISE EXCEPTION 'audit insert intentionally rejected';
       END;
-      $;
+      $$;
       CREATE TRIGGER reject_outbox_audit_insert
       BEFORE INSERT ON collaboration_event_outbox_audit
       FOR EACH ROW EXECUTE FUNCTION reject_outbox_audit_insert();
