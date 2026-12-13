@@ -1,0 +1,203 @@
+{
+  "name": "collaboration-platform-vscode",
+  "displayName": "%extensionDisplayName%",
+  "description": "%extensionDescription%",
+  "version": "0.1.0",
+  "publisher": "lvc4br",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Lvc4br/collaboration-platform.git",
+    "directory": "apps/vscode-extension"
+  },
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Other",
+    "Programming Languages"
+  ],
+  "keywords": [
+    "collaboration",
+    "live-share",
+    "pair-programming",
+    "realtime"
+  ],
+  "main": "./src/extension.js",
+  "activationEvents": [
+    "onView:collaborationPlatform.sessions",
+    "onCommand:collaborationPlatform.startSession",
+    "onCommand:collaborationPlatform.joinSession",
+    "onCommand:collaborationPlatform.enableWorkspaceSync",
+    "onCommand:collaborationPlatform.disableWorkspaceSync",
+    "onCommand:collaborationPlatform.changeParticipantRole",
+    "onCommand:collaborationPlatform.copyInvitation",
+    "onCommand:collaborationPlatform.revokeInvitation",
+    "onCommand:collaborationPlatform.requestTerminal",
+    "onCommand:collaborationPlatform.emergencyStopSharedTerminal"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "collaborationPlatform",
+          "title": "%activityBarTitle%",
+          "icon": "resources/collaboration.svg"
+        }
+      ]
+    },
+    "views": {
+      "collaborationPlatform": [
+        {
+          "id": "collaborationPlatform.sessions",
+          "name": "%sessionsViewName%",
+          "icon": "resources/collaboration.svg"
+        },
+        {
+          "id": "collaborationPlatform.participants",
+          "name": "%participantsViewName%"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "collaborationPlatform.startSession",
+        "title": "%startSessionCommand%",
+        "icon": "$(radio-tower)"
+      },
+      {
+        "command": "collaborationPlatform.joinSession",
+        "title": "%joinSessionCommand%",
+        "icon": "$(link)"
+      },
+      {
+        "command": "collaborationPlatform.refresh",
+        "title": "%refreshCommand%",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "collaborationPlatform.openSettings",
+        "title": "%openSettingsCommand%",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "collaborationPlatform.leaveSession",
+        "title": "%leaveSessionCommand%",
+        "icon": "$(sign-out)"
+      },
+      {
+        "command": "collaborationPlatform.enableWorkspaceSync",
+        "title": "%shareWorkspaceFilesCommand%",
+        "icon": "$(file-code)"
+      },
+      {
+        "command": "collaborationPlatform.disableWorkspaceSync",
+        "title": "%stopSharingWorkspaceFilesCommand%",
+        "icon": "$(lock)"
+      },
+      {
+        "command": "collaborationPlatform.changeParticipantRole",
+        "title": "%changeParticipantRoleCommand%",
+        "icon": "$(shield)"
+      },
+      {
+        "command": "collaborationPlatform.copyInvitation",
+        "title": "%copyInvitationCommand%",
+        "icon": "$(link)"
+      },
+      {
+        "command": "collaborationPlatform.revokeInvitation",
+        "title": "%revokeInvitationCommand%",
+        "icon": "$(circle-slash)"
+      },
+      {
+        "command": "collaborationPlatform.requestTerminal",
+        "title": "%requestSharedTerminalCommand%"
+      },
+      {
+        "command": "collaborationPlatform.emergencyStopSharedTerminal",
+        "title": "%emergencyStopSharedTerminalCommand%"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "collaborationPlatform.startSession",
+          "when": "view == collaborationPlatform.sessions",
+          "group": "navigation"
+        },
+        {
+          "command": "collaborationPlatform.joinSession",
+          "when": "view == collaborationPlatform.sessions",
+          "group": "navigation"
+        },
+        {
+          "command": "collaborationPlatform.refresh",
+          "when": "view == collaborationPlatform.sessions",
+          "group": "navigation"
+        },
+        {
+          "command": "collaborationPlatform.leaveSession",
+          "when": "view == collaborationPlatform.sessions",
+          "group": "navigation"
+        },
+        {
+          "command": "collaborationPlatform.enableWorkspaceSync",
+          "when": "view == collaborationPlatform.sessions",
+          "group": "navigation"
+        },
+        {
+          "command": "collaborationPlatform.disableWorkspaceSync",
+          "when": "view == collaborationPlatform.sessions",
+          "group": "navigation"
+        },
+        {
+          "command": "collaborationPlatform.copyInvitation",
+          "when": "view == collaborationPlatform.sessions",
+          "group": "navigation"
+        },
+        {
+          "command": "collaborationPlatform.revokeInvitation",
+          "when": "view == collaborationPlatform.sessions",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "collaborationPlatform.refresh"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "collaborationPlatform.changeParticipantRole",
+          "when": "view == collaborationPlatform.participants && viewItem == collaborationManagedParticipant",
+          "group": "1_manage"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "%configurationTitle%",
+      "properties": {
+        "collaborationPlatform.serverUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:4317",
+          "description": "%serverUrlDescription%"
+        },
+        "collaborationPlatform.displayName": {
+          "type": "string",
+          "default": "",
+          "description": "%displayNameDescription%"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "lint": "node --check agent/agent.mjs && node --check src/shared-terminal-manager.js && node --check src/local-capability-authority.mjs && node --check src/local-agent-client.mjs && node --check src/local-capability-broker.mjs && node --check src/extension.js && node --check src/server-url.js && node --check src/participant-roles.js && node --check src/session-summary.js && node --check src/document-transfer.js && node --check src/document-sync.js",
+    "test": "node --test test/*.test.mjs",
+    "package:vsix": "node ../../scripts/package-vsix.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.3",
+    "yjs": "^13.6.27"
+  }
+}

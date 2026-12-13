@@ -1,0 +1,278 @@
+import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { EventEmitter } from "node:events";
+
+export class LocalCapabilityBroker extends EventEmitter {
+  #authority;
+  #agent;
+  #hostParticipantId;
+  #knownGrants = new Map();
+  #stopped = false;
+  #stoppedReason = null;
+
+  constructor({ authority, agent, hostParticipantId }) {
+    super();
+    if (!authority || typeof authority.requestGrant !== "function" ||
+        typeof authority.authorize !== "function" ||
+        typeof authority.getActiveGrants !== "function") {
+      throw new TypeError("A LocalCapabilityAuthority instance is required.");
+    }
+    if (!agent || typeof agent.registerGrant !== "function" ||
+        typeof agent.authorize !== "function" ||
+        typeof agent.revokeGrant !== "function" ||
+        typeof agent.emergencyStop !== "function") {
+      throw new TypeError("A connected LocalAgentClient is required.");
+    }
+    if (typeof hostParticipantId !== "string" || hostParticipantId.length === 0) {
+      throw new TypeError("hostParticipantId is required.");
+    }
+    this.#authority = authority;
+    this.#agent = agent;
+    this.#hostParticipantId = hostParticipantId;
+    this.#agent.on?.("agentError", () => {
+      this.#forceStop();
+    });
+    this.#agent.on?.("exit", () => {
+      this.#forceStop();
+    });
+    this.#agent.on?.("terminalOutput", (event) => {
+      this.#forwardTerminalEvent("terminalOutput", event);
+    });
+    this.#agent.on?.("terminalExit", (event) => {
+      this.#forwardTerminalEvent("terminalExit", event);
+    });
+    this.#agent.on?.("terminalError", (event) => {
+      this.#forwardTerminalEvent("terminalError", event);
+    });
+  }
+
+  #forwardTerminalEvent(eventName, event) {
+    if (this.#stopped) return;
+    const grant = this.#knownGrants.get(event.grantId);
+    if (!grant) return;
+    this.#authority.authorize({
+      grantId: event.grantId,
+      participantId: event.recipientParticipantId,
+      capability: "terminal.session",
+      resourceId: grant.resourceId,
+      action: "readOutput"
+    }).then(() => {
+      if (!this.#stopped) this.emit(eventName, event);
+    }).catch(() => {
+      this.revokeGrant(event.grantId).catch(() => this.#forceStop());
+    });
+  }
+
+  #assertAvailable() {
+    if (this.#stopped) {
+      const error = new Error("Local capability broker is stopped.");
+      error.code = this.#stoppedReason ?? "BROKER_STOPPED";
+      throw error;
+    }
+    if (this.#agent.ready === false) {
+      this.#forceStop();
+      const error = new Error("Local agent is unavailable; all local grants were revoked.");
+      error.code = "AGENT_UNAVAILABLE";
+      throw error;
+    }
+  }
+
+  #forceStop() {
+    if (this.#stopped) return;
+    this.#stopped = true;
+    this.#stoppedReason = "AGENT_UNAVAILABLE";
+    try {
+      this.#authority.revokeSession({
+        actorParticipantId: this.#hostParticipantId,
+        reasonCode: "host-revoked"
+      });
+    } catch {}
+    this.#knownGrants.clear();
+    this.#agent.forceTerminate?.();
+    this.emit("stopped", { reasonCode: "agent-unavailable" });
+  }
+
+  async requestGrant(request) {
+    this.#assertAvailable();
+    const grant = await this.#authority.requestGrant(request);
+    try {
+      await this.#agent.registerGrant(grant);
+      this.#knownGrants.set(grant.id, grant);
+    } catch (error) {
+      try {
+        this.#authority.revoke({
+          grantId: grant.id,
+          actorParticipantId: this.#hostParticipantId,
+          reasonCode: "host-revoked"
+        });
+      } finally {
+        this.#forceStop();
+      }
+      throw error;
+    }
+    return grant;
+  }
+
+  async authorize(request) {
+    this.#assertAvailable();
+    await this.#authority.authorize(request);
+    try {
+      return await this.#agent.authorize(request);
+    } catch (error) {
+      try {
+        this.#authority.revoke({
+          grantId: request.grantId,
+          actorParticipantId: this.#hostParticipantId,
+          reasonCode: "host-revoked"
+        });
+        await this.#agent.revokeGrant(request.grantId);
+      } catch {
+        this.#forceStop();
+      }
+      throw error;
+    }
+  }
+
+  async revokeGrant(grantId) {
+    const grant = this.#knownGrants.get(grantId);
+    if (!grant) return false;
+    this.#authority.revoke({
+      grantId,
+      actorParticipantId: this.#hostParticipantId,
+      reasonCode: "host-revoked"
+    });
+    try {
+      await this.#agent.revokeGrant(grantId);
+      this.#knownGrants.delete(grantId);
+    } catch (error) {
+      this.#forceStop();
+      throw error;
+    }
+    return true;
+  }
+
+  async revokeParticipant(participantId, reasonCode = "participant-left") {
+    const affected = [...this.#knownGrants.values()]
+      .filter((grant) => grant.granteeParticipantId === participantId);
+    const count = this.#authority.revokeParticipant({
+      participantId,
+      actorParticipantId: this.#hostParticipantId,
+      reasonCode
+    });
+    try {
+      for (const grant of affected) {
+        await this.#agent.revokeGrant(grant.id);
+        this.#knownGrants.delete(grant.id);
+      }
+    } catch (error) {
+      this.#forceStop();
+      throw error;
+    }
+    return count;
+  }
+
+  async revokeSession(reasonCode = "session-ended") {
+    const affected = [...this.#knownGrants.values()];
+    const count = this.#authority.revokeSession({
+      actorParticipantId: this.#hostParticipantId,
+      reasonCode
+    });
+    try {
+      for (const grant of affected) {
+        await this.#agent.revokeGrant(grant.id);
+        this.#knownGrants.delete(grant.id);
+      }
+    } catch (error) {
+      this.#forceStop();
+      throw error;
+    }
+    return count;
+  }
+
+  async startTerminal({ grantId, terminalId, cwd }) {
+    this.#assertAvailable();
+    let canonicalWorkingDirectory;
+    try { canonicalWorkingDirectory = realpathSync(cwd); }
+    catch { throw new Error("The selected terminal working directory is unavailable."); }
+    const resourceId = createHash("sha256").update(canonicalWorkingDirectory).digest("hex");
+    const grant = this.#authority.getActiveGrants().find((item) =>
+      item.id === grantId && item.capability === "terminal.session" &&
+      item.resourceId === resourceId && item.actions.includes("start") &&
+      item.actions.includes("input") && item.actions.includes("readOutput")
+    );
+    if (!grant) {
+      throw new Error("An active host-approved grant for this exact workspace directory is required.");
+    }
+    return this.#agent.startTerminal({ grantId, terminalId, cwd: canonicalWorkingDirectory });
+  }
+
+  async sendTerminalInput({ grantId, terminalId, participantId, dataBase64 }) {
+    const grant = this.#knownGrants.get(grantId);
+    if (!grant) throw new Error("Terminal grant is not registered on this host.");
+    await this.authorize({
+      grantId, participantId, capability: "terminal.session",
+      resourceId: grant.resourceId, action: "input"
+    });
+    return this.#agent.sendTerminalInput({ grantId, terminalId, participantId, dataBase64 });
+  }
+
+  async sendHostTerminalInput({ grantId, terminalId, dataBase64 }) {
+    this.#assertAvailable();
+    const grant = this.#knownGrants.get(grantId);
+    if (!grant || grant.hostParticipantId !== this.#hostParticipantId ||
+        grant.capability !== "terminal.session" || !grant.actions.includes("input") ||
+        Date.parse(grant.expiresAt) <= Date.now()) {
+      throw new Error("Local host input is outside an active terminal grant.");
+    }
+    return this.#agent.sendHostTerminalInput({ grantId, terminalId, dataBase64 });
+  }
+
+  async closeTerminal({ grantId, terminalId }) {
+    this.#assertAvailable();
+    try {
+      return await this.#agent.closeTerminal({ grantId, terminalId });
+    } finally {
+      await this.revokeGrant(grantId);
+    }
+  }
+
+  async emergencyStop() {
+    if (this.#stopped) return false;
+    await this.#authority.emergencyStop({ actorParticipantId: this.#hostParticipantId });
+    try {
+      await this.#agent.emergencyStop();
+      this.#stopped = true;
+      this.#stoppedReason = "EMERGENCY_STOP";
+      this.emit("stopped", { reasonCode: "emergency-stop" });
+    } catch {
+      this.#forceStop();
+    }
+    return true;
+  }
+
+  async resetEmergencyStop() {
+    if (!this.#agent.ready) {
+      throw new Error("The local agent must be restarted before capabilities can resume.");
+    }
+    await this.#authority.resetEmergencyStop({
+      actorParticipantId: this.#hostParticipantId
+    });
+    try {
+      await this.#agent.resetEmergencyStop({ locallyApproved: true });
+    } catch (error) {
+      this.#agent.forceTerminate?.();
+      throw error;
+    }
+    this.#stopped = false;
+    this.#stoppedReason = null;
+    return true;
+  }
+
+  getActiveGrants() {
+    return this.#authority.getActiveGrants();
+  }
+
+  get stopped() {
+    return this.#stopped;
+  }
+}

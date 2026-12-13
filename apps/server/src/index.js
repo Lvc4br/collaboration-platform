@@ -4,21 +4,34 @@ import { createSession } from "../../../packages/sessions/src/index.js";
 import { InMemorySessionRepository } from "../../../packages/persistence/src/index.js";
 
 const BODY_LIMIT = 8 * 1024;
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const DEFAULT_RATE_LIMITS = Object.freeze({
+  createSession: 10,
+  joinSession: 20,
+  readSession: 120,
+  changeRole: 30,
+  leaveSession: 20,
+  rotateInvitation: 10,
+  revokeInvitation: 10,
+  refreshCredential: 30
+});
 const tokenHash = (token) => createHash("sha256").update(token).digest("hex");
 const newToken = () => randomBytes(32).toString("base64url");
 
 class HttpError extends Error {
-  constructor(status, message) {
+  constructor(status, message, headers = {}) {
     super(message);
     this.status = status;
+    this.headers = headers;
   }
 }
 
-function send(response, status, data) {
+function send(response, status, data, headers = {}) {
   response.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store",
-    "x-content-type-options": "nosniff"
+    "x-content-type-options": "nosniff",
+    ...headers
   });
   response.end(JSON.stringify(data));
 }
@@ -55,7 +68,82 @@ function bearerToken(request) {
   return match[1];
 }
 
-export function createCollaborationServer({ repository = new InMemorySessionRepository() } = {}) {
+export function createCollaborationServer({
+  repository = new InMemorySessionRepository(),
+  rateLimits = {},
+  invitationLifetimeMs = 24 * 60 * 60 * 1000,
+  accessTokenLifetimeMs = 10 * 60 * 1000,
+  refreshIdleLifetimeMs = 30 * 24 * 60 * 60 * 1000,
+  refreshAbsoluteLifetimeMs = 90 * 24 * 60 * 60 * 1000,
+  now = () => Date.now(),
+  onParticipantRoleChanged
+} = {}) {
+  if (!Number.isSafeInteger(invitationLifetimeMs) ||
+      invitationLifetimeMs < 5 * 60 * 1000 ||
+      invitationLifetimeMs > 7 * 24 * 60 * 60 * 1000) {
+    throw new RangeError("invitationLifetimeMs must be between 5 minutes and 7 days.");
+  }
+  if (!Number.isSafeInteger(refreshIdleLifetimeMs) || refreshIdleLifetimeMs < 24 * 60 * 60 * 1000 ||
+      refreshIdleLifetimeMs > 30 * 24 * 60 * 60 * 1000) {
+    throw new RangeError("refreshIdleLifetimeMs must be between 1 and 30 days.");
+  }
+  if (!Number.isSafeInteger(refreshAbsoluteLifetimeMs) ||
+      refreshAbsoluteLifetimeMs < refreshIdleLifetimeMs ||
+      refreshAbsoluteLifetimeMs > 90 * 24 * 60 * 60 * 1000) {
+    throw new RangeError("refreshAbsoluteLifetimeMs must be at least the inactivity lifetime and no more than 90 days.");
+  }
+  // During the legacy-client compatibility window, access tokens intentionally
+  // remain valid until the credential family's absolute expiry. Once refresh is
+  // enabled, the entrypoint supplies the configured short access-token lifetime.
+  if (!Number.isSafeInteger(accessTokenLifetimeMs) ||
+      accessTokenLifetimeMs < 60_000 ||
+      accessTokenLifetimeMs > refreshAbsoluteLifetimeMs) {
+    throw new RangeError("accessTokenLifetimeMs must be at least 1 minute and no greater than refreshAbsoluteLifetimeMs.");
+  }
+  if (typeof now !== "function") throw new TypeError("now must be a function.");
+  const limits = { ...DEFAULT_RATE_LIMITS, ...rateLimits };
+  for (const [name, limit] of Object.entries(limits)) {
+    if (!Number.isSafeInteger(limit) || limit < 1) {
+      throw new RangeError(`Rate limit ${name} must be a positive safe integer.`);
+    }
+  }
+  const rateLimitBuckets = new Map();
+  let rateLimitOperations = 0;
+
+  function enforceRateLimit(request, key) {
+    const limit = limits[key];
+    if (limit === undefined) throw new TypeError(`Unknown rate limit: ${key}`);
+    const currentTime = now();
+    const address = request.socket.remoteAddress ?? "unknown";
+    const bucketKey = `${address}:${key}`;
+    let bucket = rateLimitBuckets.get(bucketKey);
+    if (!bucket) {
+      if (rateLimitBuckets.size >= 10_000) {
+        for (const [existingKey, item] of rateLimitBuckets) {
+          if (currentTime - item.startedAt >= RATE_LIMIT_WINDOW_MS) rateLimitBuckets.delete(existingKey);
+        }
+        if (rateLimitBuckets.size >= 10_000) {
+          throw new HttpError(429, "Rate-limit capacity is temporarily exhausted.", { "retry-after": "60" });
+        }
+      }
+      bucket = { startedAt: currentTime, count: 0 };
+      rateLimitBuckets.set(bucketKey, bucket);
+    } else if (currentTime - bucket.startedAt >= RATE_LIMIT_WINDOW_MS) {
+      bucket.startedAt = currentTime;
+      bucket.count = 0;
+    }
+    if (bucket.count >= limit) {
+      const retryAfter = Math.max(1, Math.ceil((RATE_LIMIT_WINDOW_MS - (currentTime - bucket.startedAt)) / 1000));
+      throw new HttpError(429, "Too many requests. Retry after the rate-limit window.", { "retry-after": String(retryAfter) });
+    }
+    bucket.count += 1;
+    if (++rateLimitOperations % 256 === 0) {
+      for (const [key, item] of rateLimitBuckets) {
+        if (currentTime - item.startedAt >= RATE_LIMIT_WINDOW_MS) rateLimitBuckets.delete(key);
+      }
+    }
+  }
+
   const server = createServer(async (request, response) => {
     try {
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
@@ -65,7 +153,41 @@ export function createCollaborationServer({ repository = new InMemorySessionRepo
         return send(response, 200, { status: "ok", service: "collaboration-platform-server" });
       }
 
+      if (request.method === "POST" && path === "/v1/credentials/refresh") {
+        enforceRateLimit(request, "refreshCredential");
+        const body = await readJson(request);
+        if (typeof body.refreshToken !== "string" || !/^[A-Za-z0-9_-]{40,100}$/.test(body.refreshToken) ||
+            typeof body.operationId !== "string" ||
+            !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.operationId)) {
+          throw new HttpError(400, "A valid refresh token and operation ID are required.");
+        }
+        const accessToken = newToken();
+        const refreshToken = newToken();
+        const result = await repository.rotateRefreshToken({
+          refreshTokenHash: tokenHash(body.refreshToken),
+          operationId: body.operationId,
+          accessTokenHash: tokenHash(accessToken),
+          nextRefreshTokenHash: tokenHash(refreshToken),
+          accessLifetimeMs: accessTokenLifetimeMs,
+          refreshIdleLifetimeMs
+        });
+        if (result.status === "already_rotated") {
+          throw new HttpError(409, "This refresh operation already completed. Rejoin the session if the new credentials were not saved.");
+        }
+        if (result.status !== "rotated") {
+          throw new HttpError(401, "Session credentials are invalid, expired, or revoked.");
+        }
+        return send(response, 200, {
+          accessToken,
+          refreshToken,
+          accessExpiresAt: result.credentials.accessExpiresAt,
+          refreshExpiresAt: result.credentials.refreshExpiresAt,
+          refreshAbsoluteExpiresAt: result.credentials.refreshAbsoluteExpiresAt
+        });
+      }
+
       if (request.method === "POST" && path === "/v1/sessions") {
+        enforceRateLimit(request, "createSession");
         const body = await readJson(request);
         const sessionId = randomUUID();
         const ownerParticipantId = randomUUID();
@@ -75,12 +197,21 @@ export function createCollaborationServer({ repository = new InMemorySessionRepo
           ownerDisplayName: body.displayName
         });
         const accessToken = newToken();
+        const refreshToken = newToken();
+        const credentialFamilyId = randomUUID();
         const inviteToken = newToken();
+        const inviteExpiresAt = new Date(now() + invitationLifetimeMs).toISOString();
 
-        await repository.createSession({
+        const credentials = await repository.createSession({
           session,
           accessTokenHash: tokenHash(accessToken),
-          inviteTokenHash: tokenHash(inviteToken)
+          refreshTokenHash: tokenHash(refreshToken),
+          familyId: credentialFamilyId,
+          accessLifetimeMs: accessTokenLifetimeMs,
+          refreshIdleLifetimeMs,
+          refreshAbsoluteLifetimeMs,
+          inviteTokenHash: tokenHash(inviteToken),
+          inviteExpiresAt
         });
 
         return send(response, 201, {
@@ -88,19 +219,27 @@ export function createCollaborationServer({ repository = new InMemorySessionRepo
           participantId: ownerParticipantId,
           role: "owner",
           accessToken,
+          refreshToken,
+          accessExpiresAt: credentials.accessExpiresAt,
+          refreshExpiresAt: credentials.refreshExpiresAt,
+          refreshAbsoluteExpiresAt: credentials.refreshAbsoluteExpiresAt,
           inviteToken,
+          inviteExpiresAt,
           session
         });
       }
 
       const joinMatch = /^\/v1\/sessions\/([0-9a-f-]+)\/join$/.exec(path);
       if (request.method === "POST" && joinMatch) {
+        enforceRateLimit(request, "joinSession");
         const sessionId = joinMatch[1];
         const body = await readJson(request);
         const accessToken = newToken();
+        const refreshToken = newToken();
+        const credentialFamilyId = randomUUID();
         const joinedAt = new Date().toISOString();
         const participantId = randomUUID();
-        const session = await repository.joinSession({
+        const joined = await repository.joinSession({
           sessionId,
           inviteTokenHash: typeof body.inviteToken === "string" ? tokenHash(body.inviteToken) : "",
           participant: {
@@ -108,20 +247,71 @@ export function createCollaborationServer({ repository = new InMemorySessionRepo
             displayName: body.displayName,
             joinedAt
           },
-          accessTokenHash: tokenHash(accessToken)
+          accessTokenHash: tokenHash(accessToken),
+          refreshTokenHash: tokenHash(refreshToken),
+          familyId: credentialFamilyId,
+          accessLifetimeMs: accessTokenLifetimeMs,
+          refreshIdleLifetimeMs,
+          refreshAbsoluteLifetimeMs
         });
-        if (!session) throw new HttpError(404, "Session or invitation not found.");
+        if (!joined) throw new HttpError(404, "Session or invitation not found.");
 
         return send(response, 201, {
           sessionId,
           participantId,
           role: "viewer",
-          accessToken
+          accessToken,
+          refreshToken,
+          accessExpiresAt: joined.credentials.accessExpiresAt,
+          refreshExpiresAt: joined.credentials.refreshExpiresAt,
+          refreshAbsoluteExpiresAt: joined.credentials.refreshAbsoluteExpiresAt
         });
+      }
+
+      const invitationMatch = /^\/v1\/sessions\/([0-9a-f-]+)\/invitation(?:\/(rotate))?$/.exec(path);
+      if (invitationMatch && (request.method === "POST" || request.method === "DELETE")) {
+        const [, sessionId, rotatePath] = invitationMatch;
+        const rotate = request.method === "POST" && rotatePath === "rotate";
+        const revoke = request.method === "DELETE" && rotatePath === undefined;
+        if (!rotate && !revoke) throw new HttpError(404, "Route not found.");
+        enforceRateLimit(request, rotate ? "rotateInvitation" : "revokeInvitation");
+
+        const identity = await repository.getAccessIdentity(tokenHash(bearerToken(request)));
+        if (!identity || identity.sessionId !== sessionId) {
+          throw new HttpError(401, "Invalid session credentials.");
+        }
+
+        try {
+          if (rotate) {
+            const inviteToken = newToken();
+            const inviteExpiresAt = new Date(now() + invitationLifetimeMs).toISOString();
+            const rotated = await repository.rotateInvitation({
+              sessionId,
+              actorId: identity.participantId,
+              inviteTokenHash: tokenHash(inviteToken),
+              inviteExpiresAt
+            });
+            if (!rotated) throw new HttpError(404, "Session invitation not found.");
+            return send(response, 200, { inviteToken, inviteExpiresAt });
+          }
+
+          const revoked = await repository.revokeInvitation({
+            sessionId,
+            actorId: identity.participantId
+          });
+          return send(response, 200, { revoked });
+        } catch (error) {
+          if (error instanceof HttpError) throw error;
+          if (/Only the session owner/.test(error.message)) {
+            throw new HttpError(403, "Only the session owner can manage its invitation.");
+          }
+          throw error;
+        }
       }
 
       const sessionMatch = /^\/v1\/sessions\/([0-9a-f-]+)$/.exec(path);
       if (request.method === "GET" && sessionMatch) {
+        enforceRateLimit(request, "readSession");
         const sessionId = sessionMatch[1];
         const identity = await repository.getAccessIdentity(tokenHash(bearerToken(request)));
         if (!identity || identity.sessionId !== sessionId) {
@@ -134,6 +324,7 @@ export function createCollaborationServer({ repository = new InMemorySessionRepo
 
       const roleMatch = /^\/v1\/sessions\/([0-9a-f-]+)\/participants\/([0-9a-f-]+)$/.exec(path);
       if (request.method === "PATCH" && roleMatch) {
+        enforceRateLimit(request, "changeRole");
         const [, sessionId, targetId] = roleMatch;
         const identity = await repository.getAccessIdentity(tokenHash(bearerToken(request)));
         if (!identity || identity.sessionId !== sessionId) {
@@ -153,11 +344,18 @@ export function createCollaborationServer({ repository = new InMemorySessionRepo
           throw new HttpError(status, error.message);
         }
         if (!session) throw new HttpError(404, "Session not found.");
+        try {
+          await onParticipantRoleChanged?.({ sessionId, participantId: targetId, role: body.role });
+        } catch {
+          // The role is already committed. Notifications are best-effort; clients
+          // also reconcile permissions from the authoritative session API.
+        }
         return send(response, 200, { session });
       }
 
       const leaveMatch = /^\/v1\/sessions\/([0-9a-f-]+)\/participants\/me$/.exec(path);
       if (request.method === "DELETE" && leaveMatch) {
+        enforceRateLimit(request, "leaveSession");
         const sessionId = leaveMatch[1];
         const accessToken = bearerToken(request);
         const accessTokenHash = tokenHash(accessToken);
@@ -182,7 +380,7 @@ export function createCollaborationServer({ repository = new InMemorySessionRepo
         return;
       }
       const status = error instanceof HttpError ? error.status : 500;
-      send(response, status, { error: error.message || "Request failed." });
+      send(response, status, { error: error.message || "Request failed." }, error.headers ?? {});
     }
   });
 

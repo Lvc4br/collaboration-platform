@@ -2,9 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/yjs-snapshot-compaction]
   pull_request:
-    branches: [main]
 
 permissions:
   contents: read
@@ -13,6 +12,22 @@ jobs:
   foundation:
     name: Validate foundation
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: collaboration_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d collaboration_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      COLLABORATION_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/collaboration_test
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -20,7 +35,93 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Install workspace dependencies
+        run: npm install
       - name: Validate repository foundation
         run: npm run validate
+      - name: Initialize deployment test secrets
+        run: npm run selfhost:init
+      - name: Validate Docker Compose configuration
+        run: |
+          docker compose config --quiet
+          COLLABORATION_DOMAIN=collaboration.example.com docker compose -f compose.yaml -f compose.proxy.yaml config --quiet
+      - name: Build production container image
+        run: docker build --tag collaboration-platform:ci .
+      - name: Start self-hosted stack
+        run: docker compose up -d --build
+      - name: Verify health and PostgreSQL persistence across restart
+        shell: bash
+        run: |
+          set -euo pipefail
+          wait_for_health() {
+            for attempt in {1..30}; do
+              if curl --fail --silent --max-time 3 http://127.0.0.1:4317/health >/dev/null; then
+                return 0
+              fi
+              sleep 2
+            done
+            docker compose logs
+            return 1
+          }
+          wait_for_health
+          response="$(curl --fail --silent --show-error --max-time 10 \
+            -H 'content-type: application/json' \
+            -d '{"displayName":"CI Self-host Test"}' \
+            http://127.0.0.1:4317/v1/sessions)"
+          session_id="$(jq -r '.sessionId' <<< "$response")"
+          access_token="$(jq -r '.accessToken' <<< "$response")"
+          test -n "$session_id"
+          test -n "$access_token"
+          docker compose restart server
+          wait_for_health
+          curl --fail --silent --show-error --max-time 10 \
+            -H "Authorization: Bearer $access_token" \
+            "http://127.0.0.1:4317/v1/sessions/$session_id" \
+            | jq -e --arg id "$session_id" '.session.id == $id'
+          npm run selfhost:backup -- ./backups/ci-roundtrip.dump
+          later_response="$(curl --fail --silent --show-error --max-time 10 \
+            -H 'content-type: application/json' \
+            -d '{"displayName":"CI Post Backup Session"}' \
+            http://127.0.0.1:4317/v1/sessions)"
+          later_session_id="$(jq -r '.sessionId' <<< "$later_response")"
+          later_access_token="$(jq -r '.accessToken' <<< "$later_response")"
+          test -n "$later_session_id"
+          test -n "$later_access_token"
+          docker compose stop server
+          npm run selfhost:restore -- ./backups/ci-roundtrip.dump --confirm-replace --server-stopped
+          docker compose start server
+          wait_for_health
+          curl --fail --silent --show-error --max-time 10 \
+            -H "Authorization: Bearer $access_token" \
+            "http://127.0.0.1:4317/v1/sessions/$session_id" \
+            | jq -e --arg id "$session_id" '.session.id == $id'
+          if curl --fail --silent --show-error --max-time 10 \
+            -H "Authorization: Bearer $later_access_token" \
+            "http://127.0.0.1:4317/v1/sessions/$later_session_id"; then
+            echo "Post-backup session unexpectedly survived database restore."
+            exit 1
+          fi
+      - name: Stop self-hosted stack
+        if: always()
+        run: docker compose down -v
       - name: Run tests
         run: npm test
+      - name: Validate VS Code extension
+        run: npm run lint:extension && npm run test:extension
+
+  vscode-extension-windows:
+    name: Validate VS Code extension on Windows
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install workspace dependencies
+        run: npm install
+      - name: Lint VS Code extension
+        run: npm run lint:extension
+      - name: Test VS Code extension and local shell agent
+        run: npm run test:extension

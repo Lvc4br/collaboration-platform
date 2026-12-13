@@ -1,0 +1,339 @@
+import test from "node:test";
+import { EventEmitter } from "node:events";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { InMemoryDocumentRepository, PostgresDocumentRepository } from "../src/document-repository.js";
+
+test("in-memory document journal isolates sessions and deduplicates updates", async () => {
+  const repository = new InMemoryDocumentRepository();
+  await repository.ensureDocument({ sessionId: "session-a", documentId: "src-main" });
+  await repository.ensureDocument({ sessionId: "session-b", documentId: "src-main" });
+
+  const update = new Uint8Array([1, 2, 3]);
+  assert.deepEqual(await repository.appendUpdate({
+    sessionId: "session-a", documentId: "src-main", updateId: "message-1", update
+  }), { stored: true, duplicate: false, sequence: 1 });
+  assert.deepEqual(await repository.appendUpdate({
+    sessionId: "session-a", documentId: "src-main", updateId: "message-1", update
+  }), { stored: false, duplicate: true, sequence: 1 });
+
+  const stored = await repository.getUpdates({ sessionId: "session-a", documentId: "src-main" });
+  assert.equal(stored.length, 1);
+  assert.deepEqual([...stored[0].update], [1, 2, 3]);
+  assert.deepEqual(await repository.getUpdates({ sessionId: "session-b", documentId: "src-main" }), []);
+});
+
+test("in-memory journal rejects reuse of an update ID with different bytes", async () => {
+  const repository = new InMemoryDocumentRepository();
+  await repository.ensureDocument({ sessionId: "session-a", documentId: "doc" });
+  await repository.appendUpdate({
+    sessionId: "session-a", documentId: "doc", updateId: "same-id", update: new Uint8Array([1, 2])
+  });
+  await assert.rejects(repository.appendUpdate({
+    sessionId: "session-a", documentId: "doc", updateId: "same-id", update: new Uint8Array([1, 3])
+  }), /different payload/);
+  const updates = await repository.getUpdates({ sessionId: "session-a", documentId: "doc" });
+  assert.equal(updates.length, 1);
+  assert.deepEqual([...updates[0].update], [1, 2]);
+});
+
+test("in-memory document journal rejects invalid keys and oversized updates", async () => {
+  const repository = new InMemoryDocumentRepository();
+  await assert.rejects(repository.ensureDocument({ sessionId: "s", documentId: "../secret" }), /safe identifier/);
+  await repository.ensureDocument({ sessionId: "s", documentId: "doc" });
+  await assert.rejects(repository.appendUpdate({
+    sessionId: "s", documentId: "doc", updateId: "u1", update: new Uint8Array(65537)
+  }), /between 1 byte and 64 KiB/);
+});
+
+test("Postgres journal uses a transaction and stores binary updates idempotently", async () => {
+  const calls = [];
+  const client = {
+    async query(sql, values = []) {
+      calls.push({ sql, values });
+      if (sql.includes("SELECT snapshot_sequence")) return { rows: [{ document_id: "doc", snapshot_sequence: "0", latest_sequence: "0" }] };
+      if (sql.includes("SELECT update_data, sequence FROM collaboration_document_updates")) return { rows: [] };
+      if (sql.includes("COUNT(*)")) return { rows: [{ update_count: 0, total_bytes: "0" }] };
+      if (sql.includes("RETURNING sequence")) return { rows: [{ sequence: "1" }] };
+      return { rows: [], rowCount: 1 };
+    },
+    release() { calls.push({ sql: "RELEASE" }); }
+  };
+  const pool = { async connect() { return client; }, async query() { return { rows: [] }; } };
+  const repository = new PostgresDocumentRepository(pool);
+  const result = await repository.appendUpdate({
+    sessionId: "session-a", documentId: "doc", updateId: "message-1", update: new Uint8Array([4, 5])
+  });
+  assert.deepEqual(result, { stored: true, duplicate: false, sequence: 1 });
+  assert.equal(calls[0].sql, "BEGIN");
+  assert.ok(calls.some((call) => call.sql.includes("INSERT INTO collaboration_document_updates")));
+  assert.equal(calls.at(-2).sql, "COMMIT");
+  assert.equal(calls.at(-1).sql, "RELEASE");
+});
+
+test("Postgres journal rolls back if a document is not initialized", async () => {
+  const calls = [];
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql.includes("SELECT snapshot_sequence")) return { rows: [] };
+      return { rows: [] };
+    },
+    release() {}
+  };
+  const repository = new PostgresDocumentRepository({ async connect() { return client; } });
+  await assert.rejects(repository.appendUpdate({
+    sessionId: "session-a", documentId: "missing", updateId: "u1", update: new Uint8Array([1])
+  }), /not been initialized/);
+  assert.ok(calls.includes("ROLLBACK"));
+});
+
+test("Postgres journal rejects an update ID collision with different bytes", async () => {
+  const calls = [];
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql.includes("SELECT snapshot_sequence")) {
+        return { rows: [{ snapshot_sequence: "0", latest_sequence: "1" }] };
+      }
+      if (sql.includes("SELECT payload_hash, hash_algorithm, sequence")) {
+        return { rows: [{ payload_hash: createHash("sha256").update(Buffer.from([1, 2])).digest("hex"), hash_algorithm: "sha256", sequence: "1" }] };
+      }
+      return { rows: [] };
+    },
+    release() {}
+  };
+  const repository = new PostgresDocumentRepository({ async connect() { return client; } });
+  await assert.rejects(repository.appendUpdate({
+    sessionId: "session-a", documentId: "doc", updateId: "same-id", update: new Uint8Array([1, 3])
+  }), /different payload/);
+  assert.ok(calls.includes("ROLLBACK"));
+  assert.ok(!calls.some((sql) => sql.includes("INSERT INTO collaboration_document_updates")));
+});
+
+test("in-memory snapshot compaction removes only updates represented by its sequence", async () => {
+  const repository = new InMemoryDocumentRepository();
+  await repository.ensureDocument({ sessionId: "session-a", documentId: "doc" });
+  const first = await repository.appendUpdate({
+    sessionId: "session-a", documentId: "doc", updateId: "u1", update: new Uint8Array([1])
+  });
+  const second = await repository.appendUpdate({
+    sessionId: "session-a", documentId: "doc", updateId: "u2", update: new Uint8Array([2])
+  });
+  const snapshot = new Uint8Array([8, 8]);
+  assert.deepEqual(await repository.compactDocument({
+    sessionId: "session-a", documentId: "doc", snapshot, throughSequence: first.sequence
+  }), { compacted: true, removedUpdates: 1, sequence: first.sequence });
+
+  const storedSnapshot = await repository.getDocumentSnapshot({ sessionId: "session-a", documentId: "doc" });
+  assert.deepEqual([...storedSnapshot.snapshot], [8, 8]);
+  assert.equal(storedSnapshot.sequence, first.sequence);
+  const remaining = await repository.getUpdates({ sessionId: "session-a", documentId: "doc" });
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining[0].sequence, second.sequence);
+  assert.deepEqual([...remaining[0].update], [2]);
+  await assert.rejects(repository.compactDocument({
+    sessionId: "session-a", documentId: "doc", snapshot, throughSequence: 0
+  }), /outside the document journal range/);
+});
+
+test("in-memory snapshots and returned update bytes are defensive copies", async () => {
+  const repository = new InMemoryDocumentRepository();
+  await repository.ensureDocument({ sessionId: "s", documentId: "doc" });
+  const snapshot = new Uint8Array([4, 5]);
+  await repository.compactDocument({ sessionId: "s", documentId: "doc", snapshot, throughSequence: 0 });
+  snapshot[0] = 99;
+  const loaded = await repository.getDocumentSnapshot({ sessionId: "s", documentId: "doc" });
+  assert.deepEqual([...loaded.snapshot], [4, 5]);
+});
+
+test("in-memory journal rejects stale writers and preserves later updates during compaction", async () => {
+  const repository = new InMemoryDocumentRepository();
+  await repository.ensureDocument({ sessionId: "session-a", documentId: "doc" });
+  const first = await repository.appendUpdate({
+    sessionId: "session-a", documentId: "doc", updateId: "first", update: new Uint8Array([1]),
+    expectedSequence: 0
+  });
+  assert.equal(first.sequence, 1);
+  await assert.rejects(repository.appendUpdate({
+    sessionId: "session-a", documentId: "doc", updateId: "stale", update: new Uint8Array([2]),
+    expectedSequence: 0
+  }), /replica is stale/);
+
+  const second = await repository.appendUpdate({
+    sessionId: "session-a", documentId: "doc", updateId: "second", update: new Uint8Array([3]),
+    expectedSequence: 1
+  });
+  assert.equal(second.sequence, 2);
+  const compacted = await repository.compactDocument({
+    sessionId: "session-a", documentId: "doc", snapshot: new Uint8Array([9]), throughSequence: first.sequence
+  });
+  assert.equal(compacted.removedUpdates, 1);
+  const remaining = await repository.getUpdates({ sessionId: "session-a", documentId: "doc" });
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining[0].sequence, second.sequence);
+  assert.deepEqual(await repository.appendUpdate({
+    sessionId: "session-a", documentId: "doc", updateId: "first", update: new Uint8Array([1]),
+    expectedSequence: 2
+  }), { stored: false, duplicate: true, sequence: first.sequence });
+  await assert.rejects(repository.appendUpdate({
+    sessionId: "session-a", documentId: "doc", updateId: "first", update: new Uint8Array([9]),
+    expectedSequence: 2
+  }), /different payload/);
+});
+
+
+test("in-memory transferred snapshots are atomic, stale-safe, and idempotent", async () => {
+  const repository = new InMemoryDocumentRepository();
+  await repository.ensureDocument({ sessionId: "session-a", documentId: "large-doc" });
+  const initial = await repository.appendUpdate({ sessionId: "session-a", documentId: "large-doc", updateId: "before-transfer", update: new Uint8Array([1, 2]), expectedSequence: 0 });
+  const snapshot = new Uint8Array([9, 8, 7]);
+  const transferId = "123e4567-e89b-42d3-a456-426614174000";
+  assert.deepEqual(await repository.storeSnapshot({ sessionId: "session-a", documentId: "large-doc", transferId, update: new Uint8Array([4, 5]), snapshot, expectedSequence: initial.sequence }), { stored: true, duplicate: false, sequence: initial.sequence });
+  assert.deepEqual(await repository.getUpdates({ sessionId: "session-a", documentId: "large-doc" }), []);
+  assert.deepEqual([...(await repository.getDocumentSnapshot({ sessionId: "session-a", documentId: "large-doc" })).snapshot], [9, 8, 7]);
+  assert.deepEqual(await repository.storeSnapshot({ sessionId: "session-a", documentId: "large-doc", transferId, update: new Uint8Array([4, 5]), snapshot, expectedSequence: initial.sequence }), { stored: false, duplicate: true, sequence: initial.sequence });
+  await assert.rejects(repository.storeSnapshot({ sessionId: "session-a", documentId: "large-doc", transferId: "123e4567-e89b-42d3-a456-426614174001", update: new Uint8Array([6]), snapshot: new Uint8Array([1]), expectedSequence: 0 }), /replica is stale/);
+  await assert.rejects(repository.storeSnapshot({ sessionId: "session-a", documentId: "large-doc", transferId, update: new Uint8Array([4, 6]), snapshot: new Uint8Array([1]), expectedSequence: initial.sequence }), /different payload/);
+});
+
+
+test("Postgres document event subscription validates notifications and releases its listener", async () => {
+  const calls = [];
+  const client = new EventEmitter();
+  client.query = async (sql) => { calls.push(sql); return { rows: [] }; };
+  client.release = () => calls.push("RELEASE");
+  const repository = new PostgresDocumentRepository({
+    async connect() { return client; }
+  });
+  const events = [];
+  const unsubscribe = await repository.subscribe((event) => events.push(event));
+  assert.ok(calls.includes("LISTEN collaboration_document_events"));
+
+  client.emit("notification", {
+    channel: "collaboration_document_events",
+    payload: JSON.stringify({ sessionId: "session-a", documentId: "src-main", sequence: 7 })
+  });
+  client.emit("notification", {
+    channel: "unrelated_channel",
+    payload: JSON.stringify({ sessionId: "session-a", documentId: "src-main", sequence: 8 })
+  });
+  client.emit("notification", {
+    channel: "collaboration_document_events",
+    payload: "not-json"
+  });
+  assert.deepEqual(events, [{ sessionId: "session-a", documentId: "src-main", sequence: 7 }]);
+
+  await unsubscribe();
+  assert.ok(calls.includes("UNLISTEN collaboration_document_events"));
+  assert.equal(calls.at(-1), "RELEASE");
+  await unsubscribe();
+  assert.equal(calls.filter((item) => item === "RELEASE").length, 1);
+});
+
+test("Postgres document event subscription releases its connection when LISTEN fails", async () => {
+  let released = false;
+  const client = new EventEmitter();
+  client.query = async () => { throw new Error("listener unavailable"); };
+  client.release = () => { released = true; };
+  const repository = new PostgresDocumentRepository({
+    async connect() { return client; }
+  });
+  await assert.rejects(repository.subscribe(() => {}), /listener unavailable/);
+  assert.equal(released, true);
+  assert.equal(client.listenerCount("notification"), 0);
+});
+
+
+test("in-memory getDocumentState returns a consistent snapshot and ordered journal", async () => {
+  const repository = new InMemoryDocumentRepository();
+  await repository.ensureDocument({ sessionId: "session-a", documentId: "doc" });
+  await repository.appendUpdate({ sessionId: "session-a", documentId: "doc", updateId: "u1", update: new Uint8Array([1]) });
+  await repository.compactDocument({ sessionId: "session-a", documentId: "doc", snapshot: new Uint8Array([9]), throughSequence: 1 });
+  await repository.appendUpdate({ sessionId: "session-a", documentId: "doc", updateId: "u2", update: new Uint8Array([2]) });
+  const state = await repository.getDocumentState({ sessionId: "session-a", documentId: "doc" });
+  assert.deepEqual([...state.snapshot], [9]);
+  assert.equal(state.sequence, 1);
+  assert.deepEqual(state.updates.map((item) => item.sequence), [2]);
+  assert.deepEqual([...state.updates[0].update], [2]);
+});
+
+test("Postgres getDocumentState reads snapshot and journal in one repeatable-read transaction", async () => {
+  const calls = [];
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql.includes("SELECT snapshot_data")) {
+        return { rows: [{ snapshot_data: Buffer.from([9]), snapshot_sequence: "4" }] };
+      }
+      if (sql.includes("SELECT update_id, update_data, sequence")) {
+        return { rows: [{ update_id: "u5", update_data: Buffer.from([5]), sequence: "5" }] };
+      }
+      return { rows: [] };
+    },
+    release() { calls.push("RELEASE"); }
+  };
+  const repository = new PostgresDocumentRepository({ async connect() { return client; } });
+  const state = await repository.getDocumentState({ sessionId: "session-a", documentId: "doc" });
+  assert.deepEqual([...state.snapshot], [9]);
+  assert.equal(state.sequence, 4);
+  assert.deepEqual(state.updates.map((item) => item.sequence), [5]);
+  assert.equal(calls[0], "BEGIN");
+  assert.ok(calls.includes("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"));
+  assert.equal(calls.at(-2), "COMMIT");
+  assert.equal(calls.at(-1), "RELEASE");
+});
+
+
+test("Postgres document event subscription reconnects after listener connection loss", async () => {
+  const clients = [];
+  const calls = [];
+  const repository = new PostgresDocumentRepository({
+    async connect() {
+      const client = new EventEmitter();
+      client.query = async (sql) => { calls.push(sql); return { rows: [] }; };
+      client.release = (error) => calls.push(error ? "RELEASE_ERROR" : "RELEASE");
+      clients.push(client);
+      return client;
+    }
+  });
+  const disconnected = [];
+  let reconnected = 0;
+  const unsubscribe = await repository.subscribe(() => {}, {
+    reconnectDelayMs: 5,
+    maxReconnectDelayMs: 10,
+    onDisconnect: (error) => disconnected.push(error.message),
+    onReconnect: () => { reconnected += 1; }
+  });
+  assert.equal(clients.length, 1);
+  clients[0].emit("error", new Error("database connection lost"));
+
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(disconnected.length, 1);
+  assert.equal(disconnected[0], "database connection lost");
+  assert.equal(reconnected, 1);
+  assert.equal(clients.length, 2);
+  assert.ok(calls.filter((sql) => sql === "LISTEN collaboration_document_events").length >= 2);
+
+  await unsubscribe();
+  assert.ok(calls.includes("UNLISTEN collaboration_document_events"));
+  assert.equal(calls.filter((item) => item === "RELEASE").length, 1);
+});
+
+test("Postgres document event subscription stops reconnecting after unsubscribe", async () => {
+  let connects = 0;
+  const client = new EventEmitter();
+  client.query = async () => ({ rows: [] });
+  client.release = () => {};
+  const repository = new PostgresDocumentRepository({
+    async connect() { connects += 1; return client; }
+  });
+  const unsubscribe = await repository.subscribe(() => {}, {
+    reconnectDelayMs: 10,
+    maxReconnectDelayMs: 10
+  });
+  client.emit("error", new Error("database connection lost"));
+  await unsubscribe();
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(connects, 1);
+});

@@ -1,0 +1,10 @@
+{
+  "name": "@collaboration-platform/documents",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Yjs-backed collaborative document primitives.",
+  "dependencies": {
+    "yjs": "^13.6.27"
+  }
+}

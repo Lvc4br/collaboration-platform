@@ -1,0 +1,1320 @@
+import { createHash, randomUUID } from "node:crypto";
+import { WebSocketServer, WebSocket } from "ws";
+import { createEnvelope, validateEnvelope } from "../../../packages/protocol/src/index.js";
+import { DocumentTransferAssembler } from "../../../packages/protocol/src/document-transfer.js";
+import { createSharedDocument } from "../../../packages/documents/src/index.js";
+import { InMemoryDocumentRepository, InMemoryPresenceRepository } from "../../../packages/persistence/src/index.js";
+
+const MAX_MESSAGE_BYTES = 96 * 1024;
+const MAX_DOCUMENTS_PER_SESSION = 64;
+const SNAPSHOT_COMPACT_UPDATE_THRESHOLD = 500;
+const SNAPSHOT_COMPACT_BYTES_THRESHOLD = 1024 * 1024;
+const HEARTBEAT_INTERVAL_MS = 30_000;
+const MAX_OUTBOUND_BUFFER_BYTES = 2 * 1024 * 1024;
+const TRANSFER_CHUNK_BYTES = 48 * 1024;
+const MAX_PENDING_MESSAGES_PER_SOCKET = 416;
+const DEFAULT_EVENT_RATE_LIMITS = Object.freeze({
+  "presence.update": 120,
+  "document.open": 60,
+  "document.sync.request": 120,
+  "document.update": 240,
+  "document.awareness": 240,
+  "document.close": 60,
+  "document.transfer.start": 8,
+  "document.transfer.chunk": 400,
+  "document.transfer.control": 32,
+  "terminal.request": 6,
+  "terminal.grant": 12,
+  "terminal.deny": 12,
+  "terminal.input": 300,
+  "terminal.output": 1200,
+  "terminal.resize": 30,
+  "terminal.close": 12,
+  "terminal.exit": 12
+});
+const hashToken = (token) => createHash("sha256").update(token).digest("hex");
+
+const readBearer = (request) => {
+  const match = /^Bearer ([A-Za-z0-9_-]{40,100})$/.exec(request.headers.authorization ?? "");
+  return match?.[1] ?? null;
+};
+
+function safeSend(socket, value) {
+  if (socket.readyState !== WebSocket.OPEN) return false;
+  if (socket.bufferedAmount > MAX_OUTBOUND_BUFFER_BYTES) {
+    socket.close(1013, "Realtime client is too slow.");
+    return false;
+  }
+  socket.send(JSON.stringify(value));
+  return true;
+}
+
+function safeSendAsync(socket, value) {
+  if (socket.readyState !== WebSocket.OPEN) return Promise.resolve(false);
+  if (socket.bufferedAmount > MAX_OUTBOUND_BUFFER_BYTES) {
+    socket.close(1013, "Realtime client is too slow.");
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      socket.close(1013, "Realtime client did not accept document data in time.");
+      resolve(false);
+    }, 5000);
+    socket.send(JSON.stringify(value), (error) => {
+      clearTimeout(timer);
+      resolve(!error && socket.readyState === WebSocket.OPEN);
+    });
+  });
+}
+
+async function sendChunkedTransfer(socket, {
+  sessionId, senderId, documentId, bytes, syncStateVectorBase64
+}) {
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength < 1 || bytes.byteLength > 16 * 1024 * 1024) {
+    throw new RangeError("Chunked transfer payload must contain between 1 byte and 16 MiB.");
+  }
+  const transferId = randomUUID();
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  const chunkCount = Math.ceil(bytes.byteLength / TRANSFER_CHUNK_BYTES);
+  const startPayload = {
+    documentId,
+    transferId,
+    totalBytes: bytes.byteLength,
+    chunkSize: TRANSFER_CHUNK_BYTES,
+    sha256: digest,
+    ...(syncStateVectorBase64 ? { syncStateVectorBase64 } : {})
+  };
+  let sent = await safeSendAsync(socket, createEnvelope({
+    type: "document.transfer.start", sessionId, senderId, payload: startPayload
+  }));
+  for (let index = 0; sent && index < chunkCount && socket.readyState === WebSocket.OPEN; index += 1) {
+    const chunk = bytes.subarray(index * TRANSFER_CHUNK_BYTES, (index + 1) * TRANSFER_CHUNK_BYTES);
+    sent = await safeSendAsync(socket, createEnvelope({
+      type: "document.transfer.chunk", sessionId, senderId,
+      payload: { documentId, transferId, chunkIndex: index, dataBase64: encode(chunk) }
+    }));
+  }
+  if (sent && socket.readyState === WebSocket.OPEN) {
+    sent = await safeSendAsync(socket, createEnvelope({
+      type: "document.transfer.complete", sessionId, senderId,
+      payload: { documentId, transferId }
+    }));
+  }
+  return sent;
+}
+
+function encode(bytes) {
+  return Buffer.from(bytes).toString("base64");
+}
+
+function decode(value) {
+  return new Uint8Array(Buffer.from(value, "base64"));
+}
+
+export function attachRealtime(server, {
+  repository,
+  documentRepository = new InMemoryDocumentRepository(),
+  presenceRepository = new InMemoryPresenceRepository(),
+  gatewayId = randomUUID(),
+  presenceLeaseMs = 90_000,
+  eventRateLimits = {},
+  maxConnectionsPerSession = 32,
+  maxTotalConnections = 500,
+  allowedOrigins = [],
+  maxPendingUpgrades = 64
+}) {
+  if (!Number.isSafeInteger(maxConnectionsPerSession) || maxConnectionsPerSession < 1 || maxConnectionsPerSession > 1000) {
+    throw new RangeError('maxConnectionsPerSession must be an integer between 1 and 1000.');
+  }
+  if (!Number.isSafeInteger(maxTotalConnections) || maxTotalConnections < 1 || maxTotalConnections > 5000) {
+    throw new RangeError('maxTotalConnections must be an integer between 1 and 5000.');
+  }
+  if (!Array.isArray(allowedOrigins) || allowedOrigins.some((origin) => {
+    if (typeof origin !== "string" || origin.length === 0) return true;
+    try {
+      const parsed = new URL(origin);
+      return parsed.origin !== origin || !["http:", "https:"].includes(parsed.protocol);
+    } catch {
+      return true;
+    }
+  })) {
+    throw new TypeError("allowedOrigins must contain exact HTTP(S) origins.");
+  }
+  const allowedOriginSet = new Set(allowedOrigins);
+  if (!Number.isSafeInteger(maxPendingUpgrades) || maxPendingUpgrades < 1 || maxPendingUpgrades > 1000) {
+    throw new RangeError("maxPendingUpgrades must be an integer between 1 and 1000.");
+  }
+  let pendingUpgrades = 0;
+  const pendingUpgradeSockets = new Set();
+  if (!repository || typeof repository.getAccessIdentity !== "function") {
+    throw new TypeError("A session repository with getAccessIdentity is required.");
+  }
+  for (const method of ["ensureDocument", "getDocumentSnapshot", "getDocumentState", "appendUpdate", "getUpdates", "compactDocument", "storeSnapshot"]) {
+    if (typeof documentRepository?.[method] !== "function") {
+      throw new TypeError(`A document repository with ${method} is required.`);
+    }
+  }
+  for (const method of ["joinPresence", "leavePresence", "heartbeat", "listActive", "expireLeases", "removeGateway"]) {
+    if (typeof presenceRepository?.[method] !== "function") {
+      throw new TypeError(`A presence repository with ${method} is required.`);
+    }
+  }
+  if (typeof gatewayId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(gatewayId)) {
+    throw new TypeError("gatewayId must be a valid UUID.");
+  }
+  if (!Number.isSafeInteger(presenceLeaseMs) || presenceLeaseMs < 10_000 || presenceLeaseMs > 600_000) {
+    throw new RangeError("presenceLeaseMs must be between 10000 and 600000 milliseconds.");
+  }
+
+  const configuredEventRateLimits = { ...DEFAULT_EVENT_RATE_LIMITS, ...eventRateLimits };
+  for (const [type, limit] of Object.entries(configuredEventRateLimits)) {
+    if (!Object.hasOwn(DEFAULT_EVENT_RATE_LIMITS, type)) {
+      throw new TypeError(`Unsupported realtime event rate-limit type: ${type}.`);
+    }
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 10_000) {
+      throw new RangeError(`Event rate limit for ${type} must be between 1 and 10000.`);
+    }
+  }
+
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: MAX_MESSAGE_BYTES,
+    perMessageDeflate: false,
+    clientTracking: true
+  });
+  const rooms = new Map();
+  const knownPresenceBySession = new Map();
+  const presenceSyncQueues = new Map();
+  const pendingSessionConnections = new Map();
+  const documents = new Map();
+  const documentLoads = new Map();
+  let isClosing = false;
+  let documentEventsHealthy = typeof documentRepository.subscribe !== "function";
+  let presenceEventsHealthy = typeof presenceRepository.subscribe !== "function";
+  let closePromise;
+
+  const documentKey = (sessionId, documentId) => JSON.stringify([sessionId, documentId]);
+
+  function broadcastDocument(entry, envelope, except) {
+    for (const peer of entry.subscribers) {
+      if (peer !== except) safeSend(peer, envelope);
+    }
+  }
+
+  function broadcast(sessionId, envelope, except) {
+    for (const peer of rooms.get(sessionId) ?? []) {
+      if (peer !== except && !peer.presenceInitializing) safeSend(peer, envelope);
+    }
+  }
+
+  function sendToParticipant(sessionId, participantId, envelope) {
+    let delivered = false;
+    for (const peer of rooms.get(sessionId) ?? []) {
+      if (peer.participantId === participantId && !peer.presenceInitializing) {
+        delivered = safeSend(peer, envelope) || delivered;
+      }
+    }
+    return delivered;
+  }
+
+  function applyPresenceSnapshot(sessionId, online, except) {
+    const room = rooms.get(sessionId);
+    if (!room || room.size === 0) {
+      knownPresenceBySession.delete(sessionId);
+      return;
+    }
+    let known = knownPresenceBySession.get(sessionId);
+    if (!known) {
+      known = new Map(online.map((item) => [item.participantId, item]));
+      knownPresenceBySession.set(sessionId, known);
+      return;
+    }
+    const active = new Map(online.map((item) => [item.participantId, item]));
+    for (const [participantId, participant] of active) {
+      const previous = known.get(participantId);
+      if (!previous) {
+        broadcast(sessionId, createEnvelope({
+          type: "session.join", sessionId, senderId: participantId,
+          payload: { participantId, displayName: participant.displayName }
+        }), except);
+      } else if (previous.role !== participant.role) {
+        broadcast(sessionId, createEnvelope({
+          type: "permission.changed", sessionId, senderId: "server",
+          payload: { participantId, role: participant.role }
+        }), except);
+      }
+      const activityChanged = previous &&
+        (previous.state !== participant.state ||
+          JSON.stringify(previous.cursor ?? null) !== JSON.stringify(participant.cursor ?? null));
+      const hasInitialActivity = !previous &&
+        (participant.state !== "active" || participant.cursor !== undefined);
+      if (activityChanged || hasInitialActivity) {
+        broadcast(sessionId, createEnvelope({
+          type: "presence.update", sessionId, senderId: participantId,
+          payload: {
+            state: participant.state,
+            ...(participant.cursor ? { cursor: participant.cursor } : {})
+          }
+        }), except);
+      }
+      known.set(participantId, participant);
+    }
+    for (const [participantId] of known) {
+      if (active.has(participantId)) continue;
+      known.delete(participantId);
+      broadcast(sessionId, createEnvelope({
+        type: "session.leave", sessionId, senderId: participantId,
+        payload: { reason: "disconnected" }
+      }), except);
+    }
+  }
+
+  async function syncPresence(sessionId, except) {
+    const previous = presenceSyncQueues.get(sessionId) ?? Promise.resolve();
+    const operation = previous.then(async () => {
+      const room = rooms.get(sessionId);
+      if (!room || room.size === 0) {
+        knownPresenceBySession.delete(sessionId);
+        return;
+      }
+      const online = await presenceRepository.listActive({ sessionId });
+      if (isClosing || rooms.get(sessionId) !== room) return [];
+      applyPresenceSnapshot(sessionId, online, except);
+      return online;
+    });
+    const settled = operation.catch(() => {});
+    presenceSyncQueues.set(sessionId, settled);
+    try {
+      return await operation;
+    } finally {
+      if (presenceSyncQueues.get(sessionId) === settled) presenceSyncQueues.delete(sessionId);
+    }
+  }
+
+  async function syncDocumentAwareness(sessionId, documentId) {
+    const entry = documents.get(documentKey(sessionId, documentId));
+    if (!entry) return;
+    // Notifications are wake-up signals and can be delivered concurrently.
+    // Serialize authoritative snapshots per document so an older read cannot
+    // overwrite a newer awareness state after completing out of order.
+    const operation = (entry.awarenessQueue ?? Promise.resolve()).then(async () => {
+      if (isClosing || !documents.has(documentKey(sessionId, documentId))) return;
+      const online = await presenceRepository.listAwareness({ sessionId, documentId });
+      const active = new Map(online.map((item) => [item.participantId, item.state]));
+
+      for (const [participantId] of entry.awareness) {
+        if (active.has(participantId)) continue;
+        entry.awareness.delete(participantId);
+        broadcastDocument(entry, createEnvelope({
+          type: "document.awareness.remove",
+          sessionId,
+          senderId: "server",
+          payload: { documentId, participantId }
+        }));
+      }
+
+      for (const item of online) {
+        const previous = entry.awareness.get(item.participantId);
+        if (previous && JSON.stringify(previous) === JSON.stringify(item.state)) continue;
+        entry.awareness.set(item.participantId, item.state);
+        broadcastDocument(entry, createEnvelope({
+          type: "document.awareness",
+          sessionId,
+          senderId: item.participantId,
+          payload: { documentId, state: item.state }
+        }));
+      }
+    });
+    entry.awarenessQueue = operation.catch(() => {});
+    return operation;
+  }
+
+  async function handlePresenceEvent(event) {
+    if (isClosing || !presenceEventsHealthy) return;
+    try {
+      if (event.type === "awareness") {
+        await syncDocumentAwareness(event.sessionId, event.documentId);
+      } else {
+        await syncPresence(event.sessionId);
+      }
+    } catch {
+      // A failed authoritative read means the gateway cannot safely publish
+      // participant state; force clients to reconnect and rebuild snapshots.
+      closeRealtimeClientsForEventLoss();
+    }
+  }
+
+  function closeRealtimeClientsForEventLoss() {
+    for (const socket of wss.clients) socket.terminate();
+    rooms.clear();
+    for (const entry of documents.values()) entry.shared.destroy();
+    documents.clear();
+    documentLoads.clear();
+    knownPresenceBySession.clear();
+    presenceSyncQueues.clear();
+    void presenceRepository.removeGateway({ gatewayId }).catch(() => {
+      // Lease expiry is the fallback when storage is unavailable during recovery.
+    });
+  }
+
+  async function getDocument(sessionId, documentId, create = false) {
+    if (!documentEventsHealthy || isClosing) {
+      throw new Error("Realtime event stream is unavailable.");
+    }
+    const key = documentKey(sessionId, documentId);
+    const cached = documents.get(key);
+    if (cached) return cached;
+    if (!create) return null;
+
+    let loading = documentLoads.get(key);
+    if (!loading) {
+      const sessionPrefix = `[${JSON.stringify(sessionId)},`;
+      const loadedDocumentCount = [...documents.keys(), ...documentLoads.keys()]
+        .filter((item) => item.startsWith(sessionPrefix)).length;
+      if (loadedDocumentCount >= MAX_DOCUMENTS_PER_SESSION) {
+        throw new RangeError("Session document limit reached.");
+      }
+      loading = (async () => {
+        const shared = createSharedDocument({ guid: key });
+        try {
+          await documentRepository.ensureDocument({ sessionId, documentId });
+          const state = await documentRepository.getDocumentState({ sessionId, documentId });
+          if (state?.snapshot) shared.applySnapshot(state.snapshot);
+          const updates = state?.updates ?? [];
+          for (const record of updates) shared.applyUpdate(record.update);
+          if (isClosing || !documentEventsHealthy || !presenceEventsHealthy) {
+            throw new Error("Realtime event stream is unavailable.");
+          }
+
+          const latestSequence = updates.at(-1)?.sequence ?? state?.sequence ?? 0;
+          const replayBytes = updates.reduce((total, record) => total + record.update.byteLength, 0);
+          if (updates.length >= SNAPSHOT_COMPACT_UPDATE_THRESHOLD ||
+              replayBytes >= SNAPSHOT_COMPACT_BYTES_THRESHOLD) {
+            await documentRepository.compactDocument({
+              sessionId,
+              documentId,
+              snapshot: shared.encodeState(),
+              throughSequence: latestSequence
+            });
+          }
+
+          const entry = {
+            shared,
+            subscribers: new Set(),
+            awareness: new Map(),
+            writeQueue: Promise.resolve(),
+            updatesSinceSnapshot: updates.length >= SNAPSHOT_COMPACT_UPDATE_THRESHOLD ||
+              replayBytes >= SNAPSHOT_COMPACT_BYTES_THRESHOLD ? 0 : updates.length,
+            bytesSinceSnapshot: updates.length >= SNAPSHOT_COMPACT_UPDATE_THRESHOLD ||
+              replayBytes >= SNAPSHOT_COMPACT_BYTES_THRESHOLD ? 0 : replayBytes,
+            lastSequence: latestSequence
+          };
+          documents.set(key, entry);
+          return entry;
+        } catch (error) {
+          shared.destroy();
+          throw error;
+        }
+      })().finally(() => documentLoads.delete(key));
+      documentLoads.set(key, loading);
+    }
+    return loading;
+  }
+
+  async function handleCommittedDocumentEvent(event) {
+    const entry = documents.get(documentKey(event.sessionId, event.documentId));
+    if (!entry || event.sequence < entry.lastSequence || isClosing) return;
+    entry.writeQueue = entry.writeQueue.then(async () => {
+      if (isClosing || event.sequence < entry.lastSequence) return;
+      const stateVector = entry.shared.encodeStateVector();
+      const state = await documentRepository.getDocumentState({
+        sessionId: event.sessionId, documentId: event.documentId
+      });
+      if (!state) throw new Error("Committed document state is missing.");
+      if (state.snapshot) entry.shared.applySnapshot(state.snapshot);
+      for (const record of state.updates) entry.shared.applyUpdate(record.update);
+      const latestSequence = state.updates.at(-1)?.sequence ?? state.sequence ?? 0;
+      if (latestSequence < event.sequence) {
+        throw new Error("Committed document event is ahead of the durable journal.");
+      }
+      const update = entry.shared.encodeUpdateSince(stateVector);
+      entry.lastSequence = Math.max(entry.lastSequence, latestSequence);
+      if (update.byteLength > 0) {
+        const vector = entry.shared.encodeStateVector();
+        if (update.byteLength > 16 * 1024 * 1024 || vector.byteLength > 64 * 1024) {
+          throw new RangeError("Distributed document update exceeds synchronization limits.");
+        }
+        if (update.byteLength > 64 * 1024) {
+          for (const peer of [...entry.subscribers]) {
+            if (peer.readyState === WebSocket.OPEN) {
+              await sendChunkedTransfer(peer, {
+                sessionId: event.sessionId, senderId: "server", documentId: event.documentId,
+                bytes: update, syncStateVectorBase64: encode(vector)
+              });
+            }
+          }
+        } else {
+          broadcastDocument(entry, createEnvelope({
+            type: "document.update",
+            sessionId: event.sessionId,
+            senderId: "server",
+            payload: {
+              documentId: event.documentId,
+              updateBase64: encode(update),
+              serverSequence: latestSequence
+            }
+          }));
+        }
+      }
+    }).catch((error) => {
+      // Keep the failure reason in server logs without exposing storage details
+      // to clients. A replica that cannot apply a committed event must stop
+      // serving potentially divergent state.
+      process.stderr.write("Realtime document fan-out failed: " +
+        (error instanceof Error ? error.message : "unknown error") + String.fromCharCode(10));
+      for (const peer of entry.subscribers) {
+        if (peer.readyState === WebSocket.OPEN) peer.close(1011, "Document replica synchronization failed.");
+      }
+    });
+    await entry.writeQueue;
+  }
+
+  async function removeDocumentAwareness(entry, sessionId, documentId, connectionId) {
+    if (!connectionId) return;
+    await presenceRepository.removeAwareness({ gatewayId, connectionId, documentId });
+    await syncDocumentAwareness(sessionId, documentId);
+  }
+
+  function closeSocketDocuments(socket) {
+    socket.transferAssembler?.close();
+    for (const documentId of socket.documentIds ?? []) {
+      const entry = documents.get(documentKey(socket.sessionId, documentId));
+      if (!entry) continue;
+      entry.subscribers.delete(socket);
+      void removeDocumentAwareness(entry, socket.sessionId, documentId, socket.presenceConnectionId)
+        .catch(() => closeRealtimeClientsForEventLoss());
+    }
+    socket.documentIds?.clear();
+  }
+
+  function enqueueDocumentWrite(entry, operation) {
+    const result = entry.writeQueue.then(operation);
+    entry.writeQueue = result.catch(() => {});
+    return result;
+  }
+
+  function allowEventOperation(socket, type) {
+    const limit = configuredEventRateLimits[type];
+    if (limit === undefined) return true;
+    const now = Date.now();
+    socket.eventRate ??= new Map();
+    let bucket = socket.eventRate.get(type);
+    if (!bucket || now - bucket.startedAt >= 60_000) {
+      bucket = { startedAt: now, count: 0 };
+      socket.eventRate.set(type, bucket);
+    }
+    if (bucket.count >= limit) return false;
+    bucket.count += 1;
+    return true;
+  }
+
+  function allowTransferOperation(socket, kind) {
+    const now = Date.now();
+    if (!socket.transferRate || now - socket.transferRate.startedAt >= 60_000) {
+      socket.transferRate = { startedAt: now, starts: 0, chunks: 0, controls: 0 };
+    }
+    const rate = socket.transferRate;
+    if (kind === "start") return ++rate.starts <= 8;
+    if (kind === "chunk") return ++rate.chunks <= 400;
+    return ++rate.controls <= 32;
+  }
+
+  function sendProtocolError(socket, sessionId, code, message) {
+    safeSend(socket, createEnvelope({
+      type: "protocol.error",
+      sessionId,
+      senderId: "server",
+      payload: { code, message }
+    }));
+  }
+
+  async function handleDocumentMessage(socket, message, participant) {
+    const { type, payload } = message;
+    const { documentId } = payload;
+    if (type === "document.open") {
+      const entry = await getDocument(socket.sessionId, documentId, true);
+      if (socket.readyState !== WebSocket.OPEN) return;
+      await entry.writeQueue;
+      if (socket.readyState !== WebSocket.OPEN) {
+        return;
+      }
+      await syncDocumentAwareness(socket.sessionId, documentId);
+      if (socket.readyState !== WebSocket.OPEN) return;
+      entry.subscribers.add(socket);
+      socket.documentIds.add(documentId);
+      const state = entry.shared.encodeState();
+      const vector = entry.shared.encodeStateVector();
+      if (vector.byteLength > 64 * 1024 || state.byteLength > 16 * 1024 * 1024) {
+        entry.subscribers.delete(socket);
+        socket.documentIds.delete(documentId);
+        sendProtocolError(socket, socket.sessionId, "DOCUMENT_TOO_LARGE", "Document state exceeds the configured synchronization limit.");
+        return;
+      }
+      if (state.byteLength > 64 * 1024) {
+        await sendChunkedTransfer(socket, {
+          sessionId: socket.sessionId, senderId: "server", documentId,
+          bytes: state, syncStateVectorBase64: encode(vector)
+        });
+      } else {
+        safeSend(socket, createEnvelope({
+          type: "document.sync.response",
+          sessionId: socket.sessionId,
+          senderId: "server",
+          payload: { documentId, stateVectorBase64: encode(vector), updateBase64: encode(state) }
+        }));
+      }
+      for (const [participantId, state] of entry.awareness) {
+        if (participantId === socket.participantId) continue;
+        safeSend(socket, createEnvelope({
+          type: "document.awareness",
+          sessionId: socket.sessionId,
+          senderId: participantId,
+          payload: { documentId, state }
+        }));
+      }
+      return;
+    }
+
+    const entry = documents.get(documentKey(socket.sessionId, documentId));
+    if (!entry || !socket.documentIds.has(documentId) || !entry.subscribers.has(socket)) {
+      sendProtocolError(socket, socket.sessionId, "DOCUMENT_NOT_OPEN", "Open the document before sending document messages.");
+      return;
+    }
+
+    if (type === "document.sync.request") {
+      await entry.writeQueue;
+      const update = entry.shared.encodeUpdateSince(decode(payload.stateVectorBase64));
+      const vector = entry.shared.encodeStateVector();
+      if (vector.byteLength > 64 * 1024 || update.byteLength > 16 * 1024 * 1024) {
+        sendProtocolError(socket, socket.sessionId, "DOCUMENT_TOO_LARGE", "Document synchronization exceeds the configured limit.");
+        return;
+      }
+      if (update.byteLength > 64 * 1024) {
+        await sendChunkedTransfer(socket, {
+          sessionId: socket.sessionId, senderId: "server", documentId,
+          bytes: update, syncStateVectorBase64: encode(vector)
+        });
+      } else {
+        safeSend(socket, createEnvelope({
+          type: "document.sync.response",
+          sessionId: socket.sessionId,
+          senderId: "server",
+          payload: { documentId, stateVectorBase64: encode(vector), updateBase64: encode(update) }
+        }));
+      }
+      return;
+    }
+
+    if (type === "document.update") {
+      if (participant.role === "viewer") {
+        sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.");
+        return;
+      }
+      const update = decode(payload.updateBase64);
+      const updateId = createHash("sha256")
+        .update(`${participant.id}:${message.messageId}`)
+        .digest("hex");
+
+      await enqueueDocumentWrite(entry, async () => {
+        // Validate against a temporary copy before committing bytes to durable storage.
+        const candidate = createSharedDocument({ guid: documentKey(socket.sessionId, documentId) });
+        try {
+          candidate.applyUpdate(entry.shared.encodeState());
+          candidate.applyUpdate(update);
+        } finally {
+          candidate.destroy();
+        }
+
+        const stored = await documentRepository.appendUpdate({
+          sessionId: socket.sessionId,
+          documentId,
+          updateId,
+          update,
+          expectedSequence: entry.lastSequence
+        });
+        entry.shared.applyUpdate(update, socket);
+        if (stored.stored) {
+          entry.lastSequence = stored.sequence;
+          entry.updatesSinceSnapshot += 1;
+          entry.bytesSinceSnapshot += update.byteLength;
+          if (entry.updatesSinceSnapshot >= SNAPSHOT_COMPACT_UPDATE_THRESHOLD ||
+              entry.bytesSinceSnapshot >= SNAPSHOT_COMPACT_BYTES_THRESHOLD) {
+            await documentRepository.compactDocument({
+              sessionId: socket.sessionId,
+              documentId,
+              snapshot: entry.shared.encodeState(),
+              throughSequence: entry.lastSequence
+            });
+            entry.updatesSinceSnapshot = 0;
+            entry.bytesSinceSnapshot = 0;
+          }
+        }
+
+        broadcastDocument(entry, createEnvelope({
+          type: "document.update",
+          sessionId: socket.sessionId,
+          senderId: participant.id,
+          payload
+        }), socket);
+      });
+      return;
+    }
+
+    if (type === "document.transfer.start") {
+      if (payload.syncStateVectorBase64 !== undefined) {
+        sendProtocolError(socket, socket.sessionId, "INVALID_TRANSFER_DIRECTION", "Clients cannot initiate server synchronization transfers.");
+        return;
+      }
+      if (!allowTransferOperation(socket, "start")) {
+        sendProtocolError(socket, socket.sessionId, "RATE_LIMITED", "Too many document transfers; retry later.");
+        return;
+      }
+      if (participant.role === "viewer") {
+        sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.");
+        return;
+      }
+      socket.transferAssembler.start(payload);
+      return;
+    }
+
+    if (type === "document.transfer.chunk") {
+      if (!allowTransferOperation(socket, "chunk")) {
+        sendProtocolError(socket, socket.sessionId, "RATE_LIMITED", "Too many document chunks; retry later.");
+        return;
+      }
+      if (participant.role === "viewer") {
+        sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.");
+        return;
+      }
+      socket.transferAssembler.addChunk(payload);
+      return;
+    }
+
+    if (type === "document.transfer.abort") {
+      if (!allowTransferOperation(socket, "control")) {
+        sendProtocolError(socket, socket.sessionId, "RATE_LIMITED", "Too many transfer control messages; retry later.");
+        return;
+      }
+      socket.transferAssembler.abort(payload);
+      return;
+    }
+
+    if (type === "document.transfer.complete") {
+      if (!allowTransferOperation(socket, "control")) {
+        sendProtocolError(socket, socket.sessionId, "RATE_LIMITED", "Too many transfer control messages; retry later.");
+        return;
+      }
+      if (participant.role === "viewer") {
+        sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.");
+        return;
+      }
+      const transferredUpdate = socket.transferAssembler.complete(payload);
+      await enqueueDocumentWrite(entry, async () => {
+        const candidate = createSharedDocument({ guid: documentKey(socket.sessionId, documentId) });
+        try {
+          candidate.applyUpdate(entry.shared.encodeState());
+          candidate.applySnapshot(transferredUpdate);
+          const snapshot = candidate.encodeState();
+          const stored = await documentRepository.storeSnapshot({
+            sessionId: socket.sessionId,
+            documentId,
+            transferId: payload.transferId,
+            update: transferredUpdate,
+            snapshot,
+            expectedSequence: entry.lastSequence
+          });
+          if (stored.stored) {
+            entry.shared.applySnapshot(transferredUpdate);
+            entry.updatesSinceSnapshot = 0;
+            entry.bytesSinceSnapshot = 0;
+          }
+        } finally {
+          candidate.destroy();
+        }
+
+        for (const peer of [...entry.subscribers]) {
+          if (peer === socket || peer.readyState !== WebSocket.OPEN) continue;
+          await sendChunkedTransfer(peer, {
+            sessionId: socket.sessionId,
+            senderId: participant.id,
+            documentId,
+            bytes: transferredUpdate
+          });
+        }
+      });
+      return;
+    }
+
+    if (type === "document.awareness.remove") {
+      sendProtocolError(socket, socket.sessionId, "INVALID_AWARENESS_OPERATION", "Clients cannot remove another participant awareness state.");
+      return;
+    }
+
+    if (type === "document.awareness") {
+      const stored = await presenceRepository.setAwareness({
+        gatewayId,
+        connectionId: socket.presenceConnectionId,
+        sessionId: socket.sessionId,
+        participantId: participant.id,
+        documentId,
+        state: payload.state
+      });
+      if (!stored) {
+        sendProtocolError(socket, socket.sessionId, "PRESENCE_EXPIRED", "Realtime presence expired; reconnect before publishing awareness.");
+        socket.close(1008, "Realtime presence lease expired.");
+        return;
+      }
+      entry.awareness.set(participant.id, payload.state);
+      broadcastDocument(entry, createEnvelope({
+        type: "document.awareness",
+        sessionId: socket.sessionId,
+        senderId: participant.id,
+        payload
+      }), socket);
+      return;
+    }
+
+    if (type === "document.close") {
+      entry.subscribers.delete(socket);
+      try {
+        await removeDocumentAwareness(entry, socket.sessionId, documentId, socket.presenceConnectionId);
+      } catch (error) {
+        closeRealtimeClientsForEventLoss();
+        throw error;
+      }
+      socket.transferAssembler.abortDocument(documentId);
+      socket.documentIds.delete(documentId);
+    }
+  }
+  function handleTerminalMessage(socket, message, participant, session) {
+    const { type, payload } = message;
+    const owner = session.participants.find((item) => item.role === "owner");
+    if (!owner) {
+      sendProtocolError(socket, socket.sessionId, "TERMINAL_HOST_UNAVAILABLE", "The session owner is unavailable.");
+      return;
+    }
+
+    const sendToOwner = (forwardedType = type, forwardedPayload = payload) => {
+      const envelope = createEnvelope({
+        type: forwardedType,
+        sessionId: socket.sessionId,
+        senderId: participant.id,
+        payload: forwardedPayload
+      });
+      if (!sendToParticipant(socket.sessionId, owner.id, envelope)) {
+        sendProtocolError(socket, socket.sessionId, "TERMINAL_HOST_OFFLINE", "The session owner is not connected.");
+      }
+    };
+    const sendToEditor = (recipientParticipantId) => {
+      const recipient = session.participants.find((item) =>
+        item.id === recipientParticipantId && item.role === "editor"
+      );
+      if (!recipient) {
+        sendProtocolError(socket, socket.sessionId, "TERMINAL_RECIPIENT_INVALID", "Terminal recipient must be an active editor.");
+        return;
+      }
+      const envelope = createEnvelope({
+        type,
+        sessionId: socket.sessionId,
+        senderId: participant.id,
+        payload
+      });
+      if (!sendToParticipant(socket.sessionId, recipient.id, envelope)) {
+        sendProtocolError(socket, socket.sessionId, "TERMINAL_RECIPIENT_OFFLINE", "The terminal recipient is not connected.");
+      }
+    };
+
+    if (type === "terminal.request") {
+      if (participant.role !== "editor") {
+        sendProtocolError(socket, socket.sessionId, "TERMINAL_ROLE_DENIED", "Only editors can request terminal access.");
+        return;
+      }
+      sendToOwner();
+      return;
+    }
+
+    if (["terminal.grant", "terminal.deny", "terminal.output", "terminal.exit"].includes(type)) {
+      if (participant.role !== "owner") {
+        sendProtocolError(socket, socket.sessionId, "TERMINAL_HOST_ONLY", "Only the session owner can send this terminal event.");
+        return;
+      }
+      if (type === "terminal.grant" || type === "terminal.output" || type === "terminal.exit") {
+        if (type === "terminal.grant") {
+          const expiry = Date.parse(payload.expiresAt);
+          if (!Number.isFinite(expiry) || expiry <= Date.now() || expiry - Date.now() > 60 * 60 * 1000) {
+            sendProtocolError(socket, socket.sessionId, "TERMINAL_GRANT_EXPIRY", "Terminal grants must expire within one hour.");
+            return;
+          }
+        }
+        sendToEditor(payload.recipientParticipantId);
+        return;
+      }
+      sendToEditor(payload.recipientParticipantId);
+      return;
+    }
+
+    if (type === "terminal.input" || type === "terminal.resize") {
+      if (participant.role !== "editor") {
+        sendProtocolError(socket, socket.sessionId, "TERMINAL_ROLE_DENIED", "Only editors can send terminal input or resize requests.");
+        return;
+      }
+      sendToOwner();
+      return;
+    }
+
+    if (type === "terminal.close") {
+      if (participant.role === "owner") {
+        if (!payload.recipientParticipantId ||
+            !["host-closed", "session-ended", "revoked"].includes(payload.reasonCode)) {
+          sendProtocolError(socket, socket.sessionId, "TERMINAL_CLOSE_INVALID", "Owner terminal close requires a recipient and host close reason.");
+          return;
+        }
+        sendToEditor(payload.recipientParticipantId);
+        return;
+      }
+      if (participant.role === "editor") {
+        if (payload.recipientParticipantId !== undefined || !payload.grantId ||
+            payload.reasonCode !== "participant-closed") {
+          sendProtocolError(socket, socket.sessionId, "TERMINAL_CLOSE_INVALID", "Participant terminal close must reference its grant.");
+          return;
+        }
+        sendToOwner();
+        return;
+      }
+      sendProtocolError(socket, socket.sessionId, "TERMINAL_ROLE_DENIED", "Viewers cannot close shared terminals.");
+    }
+  }
+
+  async function handleConnection(socket, identity, session, accessTokenHash) {
+    const participant = session.participants.find((item) => item.id === identity.participantId);
+    if (!participant || session.status !== "active") {
+      socket.close(1008, "Session participant is no longer active.");
+      return;
+    }
+
+    // handleConnection runs after the WebSocket handshake; account for this
+    // pending client in the global cap before registering room/presence state.
+    if (wss.clients.size > maxTotalConnections) {
+      socket.close(1013, "Realtime gateway connection limit reached.");
+      return;
+    }
+    const pendingForSession = pendingSessionConnections.get(identity.sessionId) ?? 0;
+    const existingRoom = rooms.get(identity.sessionId);
+    if ((existingRoom?.size ?? 0) + pendingForSession >= maxConnectionsPerSession) {
+      socket.close(1013, "Session connection limit reached.");
+      return;
+    }
+    pendingSessionConnections.set(identity.sessionId, pendingForSession + 1);
+    const connectionId = randomUUID();
+    let leaseCreated = false;
+    try {
+      try {
+        await presenceRepository.joinPresence({
+          gatewayId, connectionId, sessionId: identity.sessionId,
+          participantId: participant.id, displayName: participant.displayName,
+          role: participant.role, leaseMs: presenceLeaseMs,
+          maxConnectionsPerSession, maxTotalConnections
+        });
+      } catch (error) {
+        if (error?.code === "PRESENCE_CAPACITY_REACHED") {
+          socket.close(1013, error.scope === "session"
+            ? "Session connection limit reached."
+            : "Global connection limit reached.");
+          return;
+        }
+        throw error;
+      }
+      leaseCreated = true;
+      if (socket.readyState !== WebSocket.OPEN) {
+        await presenceRepository.leavePresence({ gatewayId, connectionId });
+        return;
+      }
+      let room = rooms.get(identity.sessionId);
+      if (!room) rooms.set(identity.sessionId, room = new Set());
+      socket.presenceInitializing = true;
+      room.add(socket);
+      socket.isAlive = true;
+      socket.sessionId = identity.sessionId;
+      socket.participantId = participant.id;
+      socket.accessTokenHash = accessTokenHash;
+      socket.presenceConnectionId = connectionId;
+      socket.messageQueue = Promise.resolve();
+      socket.pendingMessages = 0;
+      socket.documentIds = new Set();
+      socket.transferAssembler = new DocumentTransferAssembler();
+
+      const online = await syncPresence(identity.sessionId, socket);
+      if (socket.readyState !== WebSocket.OPEN) return;
+      safeSend(socket, {
+        type: "session.snapshot", protocolVersion: 1,
+        sessionId: identity.sessionId, participantId: participant.id, participants: online
+      });
+      socket.presenceInitializing = false;
+      await syncPresence(identity.sessionId);
+    } catch {
+      const failedRoom = rooms.get(identity.sessionId);
+      failedRoom?.delete(socket);
+      if (failedRoom?.size === 0) {
+        rooms.delete(identity.sessionId);
+        knownPresenceBySession.delete(identity.sessionId);
+      }
+      if (leaseCreated) {
+        await presenceRepository.leavePresence({ gatewayId, connectionId }).catch(() => {});
+      }
+      if (socket.readyState !== WebSocket.CLOSED) {
+        socket.close(1011, "Could not register realtime presence.");
+      }
+      return;
+    } finally {
+      const remaining = (pendingSessionConnections.get(identity.sessionId) ?? 1) - 1;
+      if (remaining > 0) pendingSessionConnections.set(identity.sessionId, remaining);
+      else pendingSessionConnections.delete(identity.sessionId);
+    }
+
+    socket.on("pong", () => { socket.isAlive = true; });
+    socket.on("message", (data, isBinary) => {
+      if (isBinary || data.length > MAX_MESSAGE_BYTES) {
+        socket.close(1009, "Message too large or binary frames are unsupported.");
+        return;
+      }
+      let message;
+      try { message = JSON.parse(data.toString()); }
+      catch { socket.close(1007, "Invalid JSON message."); return; }
+
+      if (!message || message.sessionId !== identity.sessionId ||
+          !validateEnvelope(message).valid) {
+        socket.close(1008, "Unsupported or invalid realtime message.");
+        return;
+      }
+      if (message.type === "document.update" && message.payload.serverSequence !== undefined) {
+        socket.close(1008, "Clients cannot submit server-sequenced document updates.");
+        return;
+      }
+
+      if (!message.type.startsWith("document.transfer.") && !allowEventOperation(socket, message.type)) {
+        sendProtocolError(socket, identity.sessionId, "RATE_LIMITED", "Realtime event rate limit exceeded.");
+        return;
+      }
+      if (socket.pendingMessages >= MAX_PENDING_MESSAGES_PER_SOCKET) {
+        socket.close(1013, "Realtime message queue is full.");
+        return;
+      }
+      socket.pendingMessages += 1;
+
+      // Preserve message order while refreshing the participant's current role
+      // and access grant. This prevents a connected editor from retaining stale
+      // permissions after an owner changes its role or the participant leaves.
+      socket.messageQueue = socket.messageQueue.then(async () => {
+        if (socket.readyState !== WebSocket.OPEN) return;
+        const currentIdentity = await repository.getAccessIdentity(socket.accessTokenHash);
+        const currentSession = currentIdentity?.sessionId === socket.sessionId &&
+          currentIdentity?.participantId === socket.participantId
+          ? await repository.getSession(socket.sessionId) : null;
+        const currentParticipant = currentSession?.status === "active"
+          ? currentSession.participants.find((item) => item.id === socket.participantId)
+          : null;
+        if (!currentIdentity || !currentParticipant) {
+          socket.close(1008, "Session access was revoked or participant is no longer active.");
+          return;
+        }
+
+        const distributedRateLimitEventType =
+          message.type === "document.transfer.abort" || message.type === "document.transfer.complete"
+            ? "document.transfer.control" : message.type;
+        const distributedRateLimit = configuredEventRateLimits[distributedRateLimitEventType];
+        if (distributedRateLimit !== undefined) {
+          const allowed = await presenceRepository.consumeRateLimit({
+            sessionId: identity.sessionId,
+            participantId: currentParticipant.id,
+            eventType: distributedRateLimitEventType,
+            limit: distributedRateLimit
+          });
+          if (!allowed) {
+            sendProtocolError(socket, identity.sessionId, "RATE_LIMITED",
+              "Realtime participant rate limit exceeded across gateways.");
+            return;
+          }
+        }
+
+        if (message.type === "presence.update") {
+          const stored = await presenceRepository.setActivity({
+            gatewayId,
+            connectionId: socket.presenceConnectionId,
+            sessionId: identity.sessionId,
+            participantId: currentParticipant.id,
+            state: message.payload.state,
+            cursor: message.payload.cursor
+          });
+          if (!stored) {
+            sendProtocolError(socket, identity.sessionId, "PRESENCE_EXPIRED",
+              "Realtime presence expired; reconnect before publishing activity.");
+            socket.close(1008, "Realtime presence lease expired.");
+            return;
+          }
+          await syncPresence(identity.sessionId);
+          return;
+        }
+        if (message.type.startsWith("document.")) {
+          if (message.type === "document.sync.response") {
+            socket.close(1008, "Clients cannot send server synchronization responses.");
+            return;
+          }
+          await handleDocumentMessage(socket, message, currentParticipant);
+          return;
+        }
+        if (message.type.startsWith("terminal.")) {
+          handleTerminalMessage(socket, message, currentParticipant, currentSession);
+          return;
+        }
+        socket.close(1008, "Message type is not accepted from clients.");
+      }).catch((error) => {
+        if (socket.readyState !== WebSocket.OPEN) return;
+        const staleReplica = error instanceof Error &&
+          error.message.startsWith("Document replica is stale;");
+        sendProtocolError(socket, identity.sessionId,
+          staleReplica ? "DOCUMENT_STALE" : "DOCUMENT_OPERATION_FAILED",
+          staleReplica
+            ? "A newer document version was committed by another gateway instance. Reopen the collaboration document and synchronize before retrying."
+            : error instanceof RangeError ? error.message : "Document operation rejected.");
+      }).finally(() => {
+        socket.pendingMessages = Math.max(0, socket.pendingMessages - 1);
+      });
+    });
+
+    socket.on("close", () => {
+      closeSocketDocuments(socket);
+      const currentRoom = rooms.get(identity.sessionId);
+      currentRoom?.delete(socket);
+      if (currentRoom?.size === 0) {
+        rooms.delete(identity.sessionId);
+        knownPresenceBySession.delete(identity.sessionId);
+      }
+      if (socket.presenceConnectionId) {
+        void presenceRepository.leavePresence({
+          gatewayId, connectionId: socket.presenceConnectionId
+        }).catch(() => {
+          // Expiring leases recover presence if the database is unavailable during close.
+        });
+      }
+    });
+  }
+
+  server.on("upgrade", async (request, socket, head) => {
+    if (isClosing || !documentEventsHealthy || !presenceEventsHealthy) {
+      socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    let url;
+    try { url = new URL(request.url ?? "/", "http://127.0.0.1"); }
+    catch { socket.write("HTTP/1.1 400 Bad Request\r\n\r\n"); socket.destroy(); return; }
+    if (url.pathname !== "/v1/realtime") {
+      socket.write("HTTP/1.1 404 Not Found\r\n\r\n"); socket.destroy(); return;
+    }
+    // Browser WebSocket clients always send Origin. Native VS Code/self-hosted
+    // clients may omit it; when present, require an exact configured origin.
+    const origin = request.headers.origin;
+    if (origin !== undefined && !allowedOriginSet.has(origin)) {
+      socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    const token = readBearer(request);
+    if (!token) {
+      socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n"); socket.destroy(); return;
+    }
+    if (pendingUpgrades >= maxPendingUpgrades) {
+      socket.write("HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    pendingUpgrades += 1;
+    pendingUpgradeSockets.add(socket);
+    try {
+      const accessTokenHash = hashToken(token);
+      const identity = await repository.getAccessIdentity(accessTokenHash);
+      const session = identity ? await repository.getSession(identity.sessionId) : null;
+      if (isClosing || socket.destroyed) return;
+      if (!identity || !session || session.status !== "active" ||
+          !session.participants.some((item) => item.id === identity.participantId)) {
+        socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      wss.handleUpgrade(request, socket, head, (client) => {
+        void handleConnection(client, identity, session, accessTokenHash)
+          .catch(() => client.close(1011, "Realtime connection initialization failed."));
+      });
+    } catch {
+      if (!socket.destroyed) {
+        socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
+        socket.destroy();
+      }
+    } finally {
+      pendingUpgrades -= 1;
+      pendingUpgradeSockets.delete(socket);
+    }
+  });
+
+  let heartbeatRunning = false;
+  const heartbeat = setInterval(() => {
+    if (heartbeatRunning) return;
+    heartbeatRunning = true;
+    void (async () => {
+      for (const socket of wss.clients) {
+        if (socket.readyState !== WebSocket.OPEN) continue;
+        if (socket.isAlive === false) { socket.terminate(); continue; }
+        const identity = await repository.getAccessIdentity(socket.accessTokenHash);
+        const session = identity?.sessionId === socket.sessionId &&
+          identity?.participantId === socket.participantId
+          ? await repository.getSession(socket.sessionId) : null;
+        const participant = session?.status === "active"
+          ? session.participants.find((item) => item.id === socket.participantId)
+          : null;
+        if (!identity || !participant) {
+          socket.close(1008, "Session access was revoked or participant is no longer active.");
+          continue;
+        }
+        socket.isAlive = false;
+        socket.ping();
+      }
+    })().catch(() => {
+      // If authorization cannot be revalidated, fail closed rather than
+      // retaining a potentially revoked realtime capability.
+      for (const socket of wss.clients) {
+        if (socket.readyState === WebSocket.OPEN) {
+          socket.close(1011, "Could not revalidate realtime authorization.");
+        }
+      }
+    }).finally(() => { heartbeatRunning = false; });
+  }, HEARTBEAT_INTERVAL_MS);
+
+  let presenceHeartbeatRunning = false;
+  let rateLimitPruneCounter = 0;
+  const presenceHeartbeatIntervalMs = Math.min(
+    HEARTBEAT_INTERVAL_MS,
+    Math.max(1_000, Math.floor(presenceLeaseMs / 3))
+  );
+  const presenceHeartbeat = setInterval(() => {
+    if (presenceHeartbeatRunning) return;
+    presenceHeartbeatRunning = true;
+    void (async () => {
+      const socketsWithPresence = [...wss.clients].filter((socket) => socket.presenceConnectionId);
+      const renewedConnections = new Set(await presenceRepository.heartbeat({
+        gatewayId,
+        connectionIds: socketsWithPresence.map((socket) => socket.presenceConnectionId),
+        leaseMs: presenceLeaseMs
+      }));
+      for (const socket of socketsWithPresence) {
+        if (!renewedConnections.has(socket.presenceConnectionId)) socket.terminate();
+      }
+      await presenceRepository.expireLeases();
+      rateLimitPruneCounter += 1;
+      if (rateLimitPruneCounter % 4 === 0) {
+        await presenceRepository.pruneRateLimitBuckets({ limit: 500 }).catch((error) => {
+          process.stderr.write("Realtime rate-limit cleanup failed: " +
+            (error instanceof Error ? error.message : "unknown error") + String.fromCharCode(10));
+        });
+      }
+    })().catch(() => {
+      closeRealtimeClientsForEventLoss();
+    }).finally(() => { presenceHeartbeatRunning = false; });
+  }, presenceHeartbeatIntervalMs);
+
+  let unsubscribeDocumentEvents;
+  let unsubscribePresenceEvents;
+  const documentSubscription = typeof documentRepository.subscribe === "function"
+    ? documentRepository.subscribe(handleCommittedDocumentEvent, {
+      onDisconnect: () => {
+        documentEventsHealthy = false;
+        closeRealtimeClientsForEventLoss();
+      },
+      onReconnect: () => {
+        if (!isClosing) documentEventsHealthy = true;
+      }
+    }).then((unsubscribe) => {
+      unsubscribeDocumentEvents = unsubscribe;
+      if (!isClosing) documentEventsHealthy = true;
+    })
+    : Promise.resolve();
+  const presenceSubscription = typeof presenceRepository.subscribe === "function"
+    ? presenceRepository.subscribe(handlePresenceEvent, {
+      onDisconnect: () => {
+        presenceEventsHealthy = false;
+        closeRealtimeClientsForEventLoss();
+      },
+      onReconnect: async () => {
+        await presenceRepository.expireLeases();
+        if (!isClosing) presenceEventsHealthy = true;
+      }
+    }).then((unsubscribe) => {
+      unsubscribePresenceEvents = unsubscribe;
+      if (!isClosing) presenceEventsHealthy = true;
+    })
+    : Promise.resolve();
+
+  const ready = Promise.allSettled([documentSubscription, presenceSubscription]).then(async (results) => {
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure) {
+      documentEventsHealthy = false;
+      presenceEventsHealthy = false;
+      await Promise.allSettled([
+        unsubscribeDocumentEvents?.(),
+        unsubscribePresenceEvents?.()
+      ]);
+      throw failure.reason;
+    }
+    try {
+      await presenceRepository.expireLeases();
+    } catch (error) {
+      documentEventsHealthy = false;
+      presenceEventsHealthy = false;
+      await Promise.allSettled([
+        unsubscribeDocumentEvents?.(),
+        unsubscribePresenceEvents?.()
+      ]);
+      throw error;
+    }
+  });
+
+  return {
+    ready,
+    close() {
+      if (closePromise) return closePromise;
+      isClosing = true;
+      documentEventsHealthy = false;
+      presenceEventsHealthy = false;
+      closePromise = (async () => {
+        await ready.catch(() => {});
+        documentEventsHealthy = false;
+        presenceEventsHealthy = false;
+        clearInterval(heartbeat);
+        clearInterval(presenceHeartbeat);
+        for (const socket of pendingUpgradeSockets) socket.destroy();
+        pendingUpgradeSockets.clear();
+        for (const socket of wss.clients) socket.terminate();
+        try { await presenceRepository.removeGateway({ gatewayId }); } catch { /* leases expire if storage is unavailable */ }
+        try { await unsubscribeDocumentEvents?.(); } catch { /* shutdown continues */ }
+        try { await unsubscribePresenceEvents?.(); } catch { /* shutdown continues */ }
+        for (const entry of documents.values()) entry.shared.destroy();
+        documents.clear();
+        documentLoads.clear();
+        knownPresenceBySession.clear();
+        presenceSyncQueues.clear();
+        rooms.clear();
+        wss.close();
+      })();
+      return closePromise;
+    }
+  };
+}

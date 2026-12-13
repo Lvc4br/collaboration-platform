@@ -11,7 +11,11 @@ test("package metadata identifies project and license", async () => {
 
 test("README accurately describes the persistence integration status", async () => {
   const readme = await readFile(new URL("../README.md", import.meta.url), "utf8");
+  const server = await readFile(new URL("../apps/server/src/main.js", import.meta.url), "utf8");
   assert.match(readme, /pre-alpha/i);
   assert.match(readme, /default server still uses in-memory storage/i);
-  assert.match(readme, /PostgreSQL is not yet selected by the bootstrap/i);
+  assert.match(readme, /COLLABORATION_STORAGE=postgres/);
+  assert.match(readme, /DATABASE_URL/);
+  assert.match(server, /NODE_ENV === "production"/);
+  assert.match(server, /runMigrations\(pool\)/);
 });
