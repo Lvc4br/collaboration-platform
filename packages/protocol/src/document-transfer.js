@@ -89,7 +89,8 @@ export class DocumentTransferAssembler {
     transfer.timer.unref?.();
     this.#transfers.set(transferId, transfer);
     this.#reservedBytes += totalBytes;
-    return Object.freeze({ transferId, documentId, totalChunks, chunkSize, totalBytes });
+    return Object.freeze({ transferId, documentId, totalChunks, chunkSize, totalBytes,
+      resumed: false, receivedChunks: 0, completed: false });
   }
 
   addChunk({ transferId, documentId, chunkIndex, dataBase64 }) {
