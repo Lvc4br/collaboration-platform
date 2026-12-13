@@ -270,6 +270,7 @@ test("public TypeScript declarations cover runtime message families and optional
     assert.ok(declarations.includes(typeName), `TypeScript declarations are missing ${typeName}.`);
   }
   assert.match(declarations, /messageId\?: string;[\s\S]*sentAt\?: string/);
-  assert.match(declarations, /transferId\?: TransferId/);
+  assert.match(declarations, /transferId: TransferId/);
+  assert.match(declarations, /operationId: TransferId/);
   assert.doesNotMatch(declarations, /documentUri: string;\s*updateBase64/);
 });
