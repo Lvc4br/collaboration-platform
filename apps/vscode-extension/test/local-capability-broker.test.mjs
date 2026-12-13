@@ -241,3 +241,50 @@ test("host terminal input revalidates authority after external grant revocation"
   }
 });
 
+test("terminal input is not forwarded if authority revokes after authorization", async () => {
+  const root = mkdtempSync(join(tmpdir(), "collaboration-terminal-input-post-auth-"));
+  const workspace = join(root, "workspace");
+  mkdirSync(workspace);
+  const { broker, grant, calls, deactivateGrant } = setupBroker(workspace);
+
+  try {
+    await broker.requestGrant({});
+    broker.authorize = async () => { deactivateGrant(); };
+    await assert.rejects(
+      broker.sendTerminalInput({
+        grantId: grant.id,
+        terminalId: "terminal-post-auth",
+        participantId: grant.granteeParticipantId,
+        dataBase64: Buffer.from("must not be sent").toString("base64")
+      }),
+      /revoked before local input/
+    );
+    assert.equal(calls.some(([name]) => name === "sendTerminalInput"), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("terminal shell is not started if authority revokes after authorization", async () => {
+  const root = mkdtempSync(join(tmpdir(), "collaboration-terminal-start-post-auth-"));
+  const workspace = join(root, "workspace");
+  mkdirSync(workspace);
+  const { broker, grant, calls, deactivateGrant } = setupBroker(workspace);
+
+  try {
+    await broker.requestGrant({});
+    broker.authorize = async () => { deactivateGrant(); };
+    await assert.rejects(
+      broker.startTerminal({
+        grantId: grant.id,
+        terminalId: "terminal-start-post-auth",
+        cwd: workspace
+      }),
+      /revoked before local shell startup/
+    );
+    assert.equal(calls.some(([name]) => name === "startTerminal"), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
