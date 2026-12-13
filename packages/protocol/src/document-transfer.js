@@ -57,7 +57,23 @@ export class DocumentTransferAssembler {
       throw new RangeError("Chunk size is outside configured limits.");
     }
     if (typeof sha256 !== "string" || !SHA256.test(sha256)) fail("sha256 must be a hex SHA-256 digest.");
-    if (this.#transfers.has(transferId)) fail("transferId is already active.");
+    const digest = Buffer.from(sha256, "hex");
+    const existing = this.#transfers.get(transferId);
+    if (existing) {
+      const sameDeclaration = existing.documentId === documentId &&
+        existing.totalBytes === totalBytes && existing.chunkSize === chunkSize &&
+        timingSafeEqual(existing.digest, digest);
+      if (!sameDeclaration) fail("transferId is already active with a different declaration.");
+      // A sender may restart the complete start/chunk/complete sequence after
+      // an uncertain send or a transient persistence failure. Preserve the
+      // existing reservation and let identical chunks be replayed safely.
+      if (existing.timer) clearTimeout(existing.timer);
+      existing.timer = setTimeout(() => this.#drop(transferId), this.limits.timeoutMs);
+      existing.timer.unref?.();
+      return Object.freeze({ transferId, documentId, totalChunks: existing.totalChunks,
+        chunkSize, totalBytes, resumed: true, receivedChunks: existing.chunks.size,
+        completed: existing.completed });
+    }
     if (this.#transfers.size >= this.limits.maxActiveTransfers) throw new RangeError("Active transfer limit reached.");
     if (this.#reservedBytes + totalBytes > this.limits.maxTransferBytes) {
       throw new RangeError("Aggregate transfer memory limit reached.");
@@ -66,7 +82,7 @@ export class DocumentTransferAssembler {
     const totalChunks = Math.ceil(totalBytes / chunkSize);
     const transfer = {
       transferId, documentId, totalBytes, chunkSize, totalChunks,
-      digest: Buffer.from(sha256, "hex"), chunks: new Map(), receivedBytes: 0, timer: null,
+      digest, chunks: new Map(), receivedBytes: 0, timer: null,
       completed: false
     };
     transfer.timer = setTimeout(() => this.#drop(transferId), this.limits.timeoutMs);
@@ -78,21 +94,26 @@ export class DocumentTransferAssembler {
 
   addChunk({ transferId, documentId, chunkIndex, dataBase64 }) {
     const transfer = this.#get(transferId, documentId);
-    if (transfer.completed) fail("Transfer is already complete.");
     if (!Number.isSafeInteger(chunkIndex) || chunkIndex < 0 || chunkIndex >= transfer.totalChunks) {
       fail("chunkIndex is outside the transfer.");
     }
     const expectedBytes = chunkIndex === transfer.totalChunks - 1
       ? transfer.totalBytes - chunkIndex * transfer.chunkSize : transfer.chunkSize;
     const bytes = decodeChunk(dataBase64, expectedBytes);
-    clearTimeout(transfer.timer);
-    transfer.timer = setTimeout(() => this.#drop(transferId), this.limits.timeoutMs);
-    transfer.timer.unref?.();
     const previous = transfer.chunks.get(chunkIndex);
     if (previous) {
       if (!previous.equals(bytes)) fail("Conflicting duplicate chunk.");
+      if (transfer.timer) {
+        clearTimeout(transfer.timer);
+        transfer.timer = setTimeout(() => this.#drop(transferId), this.limits.timeoutMs);
+        transfer.timer.unref?.();
+      }
       return Object.freeze({ accepted: true, duplicate: true, receivedChunks: transfer.chunks.size });
     }
+    if (transfer.completed) fail("A completed transfer cannot accept new chunks.");
+    clearTimeout(transfer.timer);
+    transfer.timer = setTimeout(() => this.#drop(transferId), this.limits.timeoutMs);
+    transfer.timer.unref?.();
     transfer.chunks.set(chunkIndex, bytes);
     transfer.receivedBytes += bytes.byteLength;
     return Object.freeze({ accepted: true, duplicate: false, receivedChunks: transfer.chunks.size });
