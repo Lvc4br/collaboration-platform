@@ -80,6 +80,47 @@ test("dispatcher publishes and acknowledges claimed events", async () => {
   assert.deepEqual(acknowledgements, [{ workerId: "gateway-a", eventId: "event-1" }]);
 });
 
+test("dispatcher publishes distinct aggregate events with bounded concurrency", async () => {
+  let active = 0;
+  let maximumActive = 0;
+  const repository = {
+    async claim() {
+      return Array.from({ length: 5 }, (_, index) => ({
+        eventId: "event-" + index,
+        type: "document.updated",
+        aggregateId: "aggregate-" + index,
+        sequence: 1,
+        payload: {},
+        attempts: 1
+      }));
+    },
+    async acknowledge() { return true; },
+    async retry() { assert.fail("unexpected retry"); }
+  };
+  const summary = await dispatchOutboxBatch({
+    repository,
+    transport: {
+      async publish() {
+        active += 1;
+        maximumActive = Math.max(maximumActive, active);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        active -= 1;
+      }
+    },
+    workerId: "gateway-bounded",
+    concurrency: 2
+  });
+  assert.equal(maximumActive, 2, "independent aggregates should publish concurrently");
+  assert.equal(active, 0);
+  assert.deepEqual(summary, {
+    claimed: 5, published: 5, retried: 0, deadLettered: 0, leaseLost: 0
+  });
+  await assert.rejects(dispatchOutboxBatch({
+    repository, transport: { async publish() {} },
+    workerId: "gateway-bounded", concurrency: 0
+  }), /limit/);
+});
+
 test("dispatcher schedules retry after transport failure and records dead letters", async () => {
   const retryCalls = [];
   const repository = {
