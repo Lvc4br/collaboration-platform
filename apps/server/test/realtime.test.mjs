@@ -994,6 +994,7 @@ test("failed snapshot persistence keeps the completed transfer retryable until d
     sendEnvelope(owner, "document.transfer.complete", { documentId: "retry-doc", transferId }, host.sessionId);
     const failure = await firstFailure;
     assert.equal(failure.payload.code, "DOCUMENT_OPERATION_FAILED");
+    assert.equal(failure.payload.transferId, transferId, "the sender must be able to correlate a transfer rejection without waiting for ACK timeout");
     assert.equal(attempts, 1);
 
     // Replay the complete sender sequence after the transient persistence
