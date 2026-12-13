@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 test("self-host Docker Compose keeps the database private and app port loopback-bound", async () => {
   const compose = await readFile(new URL("../compose.yaml", import.meta.url), "utf8");
@@ -34,6 +38,29 @@ test("self-host secrets are generated randomly and excluded from source/build co
   assert.match(dockerignore, /secrets/);
   assert.match(gitignore, /\/backups\//);
   assert.match(dockerignore, /backups/);
+});
+
+test("self-host secret rotation refuses symlinked secret files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "collaboration-secret-symlink-"));
+  const secrets = join(root, "secrets");
+  const target = join(root, "outside-secret-target");
+  const initializer = fileURLToPath(new URL("../scripts/init-selfhost-secrets.mjs", import.meta.url));
+  try {
+    await mkdir(secrets, { mode: 0o700 });
+    await writeFile(target, "must remain unchanged\\n", { mode: 0o600 });
+    await symlink(target, join(secrets, "postgres_password"));
+
+    const result = spawnSync(process.execPath, [initializer, "--force"], {
+      cwd: root,
+      encoding: "utf8"
+    });
+
+    assert.notEqual(result.status, 0, "secret rotation must fail closed on symlinked paths");
+    assert.match(result.stderr, /Refusing to use a non-regular secret path/);
+    assert.equal(await readFile(target, "utf8"), "must remain unchanged\\n");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("self-host backup and restore commands use custom format and require destructive restore acknowledgements", async () => {
