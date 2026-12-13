@@ -197,10 +197,12 @@ const payloadValidators = {
     (p.signal === undefined || isNonEmptyString(p.signal, 32)) &&
     (p.exitCode !== undefined || p.signal !== undefined),
   "protocol.error": (p) =>
-    isRecord(p) && hasOnlyKeys(p, ["code", "message", "transferId"]) &&
+    isRecord(p) && hasOnlyKeys(p, ["code", "message", "transferId", "operationId"]) &&
     isNonEmptyString(p.code, 80) &&
     isNonEmptyString(p.message, 240) &&
-    (p.transferId === undefined || isTransferId(p.transferId))
+    (p.transferId === undefined || isTransferId(p.transferId)) &&
+    (p.operationId === undefined || isTransferId(p.operationId)) &&
+    !(p.transferId !== undefined && p.operationId !== undefined)
 };
 
 export function validateEnvelope(value) {
