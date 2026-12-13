@@ -14,6 +14,23 @@ export interface ProtocolEnvelope<TType extends string = string, TPayload = unkn
   readonly payload: TPayload;
 }
 
+export interface RealtimeSessionSnapshot {
+  readonly type: "session.snapshot";
+  readonly protocolVersion: 1;
+  readonly sessionId: string;
+  readonly participantId: string;
+  readonly participants: Array<{
+    participantId: string;
+    displayName: string;
+    role: ParticipantRole;
+    state: PresenceState;
+    connections?: number;
+    cursor?: { documentUri: string; line: number; character: number };
+  }>;
+}
+
+export type RealtimeServerMessage = CollaborationMessage | RealtimeSessionSnapshot;
+
 export interface DocumentReference {
   documentId: DocumentId;
 }
