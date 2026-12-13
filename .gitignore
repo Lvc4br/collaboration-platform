@@ -13,6 +13,6 @@ Thumbs.db
 !.vscode/settings.json
 .idea/
 *.tsbuildinfo
-\n/secrets/\n
+/secrets/
 /backups/
 *.vsix
