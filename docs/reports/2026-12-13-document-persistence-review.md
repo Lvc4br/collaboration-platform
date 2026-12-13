@@ -72,3 +72,11 @@ A second race remained after the reconnect-ordering fix: a connection could pass
 The gateway now queues the complete presence-registration operation on the same promise chain used by gateway-wide lease cleanup. This establishes one ordering for both directions: registrations already in flight settle before a later cleanup, and registrations arriving during cleanup wait until cleanup completes. A regression scenario blocks the second `joinPresence()`, triggers fail-closed recovery, and checks that cleanup starts only after the registration settles and that no active lease remains afterward.
 
 The regression test was authored but has not been executed. No CI, build, deployment, or remote workflow was run.
+
+## Follow-up: reconcile durable state on duplicate update retries
+
+An idempotent update receipt can be found before the repository checks the caller's expected document sequence. This is intentional for retry safety, but it means a retry can reach a gateway whose local replica missed other commits. Previously, the gateway applied and broadcast only the retried update, leaving connected peers without intervening durable changes and leaving the gateway sequence stale.
+
+Duplicate retries now trigger a consistent `getDocumentState()` read inside the document write queue. The gateway applies the authoritative snapshot and journal, verifies that the durable sequence covers the original receipt, updates its local sequence, and fans out the Yjs delta from its pre-reconciliation state vector. The original operation ACK still returns the receipt's original sequence. Large reconciliation deltas use the existing chunked transfer path.
+
+A regression test seeds a remote commit and the retried operation directly in durable storage while leaving the gateway replica stale, then verifies that a connected peer receives both changes after the retry. The test has been authored but not executed.
