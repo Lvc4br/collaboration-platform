@@ -38,7 +38,7 @@ Release decision and acceptance gates: [Marketplace release-readiness report](do
 
 - Production identity, hardened account authentication, organization management, and SSO.
 - Full PTY terminal parity, debugger, port forwarding, and remote execution beyond the explicitly approved shared-terminal pilot.
-- A local execution agent wired to operating-system capabilities.
+- A production-grade isolated local execution agent; the current shared-shell pilot is wired to a local agent but runs with the host user's normal OS permissions and is not an OS sandbox.
 - Browser dashboard, public SDK, additional editor clients, P2P transport, and authenticated relay.
 - Production operations, monitoring, disaster-recovery exercises, multi-region guarantees, and Marketplace publication.
 
