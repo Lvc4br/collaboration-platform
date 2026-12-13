@@ -39,3 +39,11 @@ test("workspace runtime dependencies are pinned to exact versions", async () => 
   assert.deepEqual(server.dependencies, { pg: "8.16.3", ws: "8.18.3" });
   assert.deepEqual(documents.dependencies, { yjs: "13.6.27" });
 });
+
+test("prepare:vsix runs the full verification gate before packaging", async () => {
+  const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+  assert.equal(
+    pkg.scripts["prepare:vsix"],
+    "npm run verify && npm run package:vsix --workspace collaboration-platform-vscode"
+  );
+});
