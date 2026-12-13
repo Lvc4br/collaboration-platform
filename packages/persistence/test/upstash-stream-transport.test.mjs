@@ -312,7 +312,21 @@ test("Upstash subscribe requires a cursor captured before reconciliation", async
 test("Upstash transport validates configuration, events, and API failures", async () => {
   assert.throws(() => createUpstashStreamsTransport({
     url: "ftp://example.upstash.io", token: "secret"
-  }), /HTTP or HTTPS/);
+  }), /HTTPS/);
+  assert.throws(() => createUpstashStreamsTransport({
+    url: "http://example.upstash.io", token: "secret"
+  }), /HTTP is allowed only for loopback/);
+  assert.throws(() => createUpstashStreamsTransport({
+    url: "https://user:password@example.upstash.io", token: "secret"
+  }), /must not contain credentials/);
+  assert.throws(() => createUpstashStreamsTransport({
+    url: "https://example.upstash.io?token=secret", token: "secret"
+  }), /must not contain credentials/);
+  const localDevelopmentTransport = createUpstashStreamsTransport({
+    url: "http://127.0.0.1:8079", token: "local-secret",
+    fetchImpl: async () => response(null)
+  });
+  await localDevelopmentTransport.close();
   assert.throws(() => createUpstashStreamsTransport({
     url: "https://example.upstash.io", token: ""
   }), /token is required/);
