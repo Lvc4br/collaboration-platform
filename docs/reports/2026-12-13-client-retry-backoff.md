@@ -51,3 +51,5 @@ Session pending-operation counts use a dedicated bounded per-journal scan instea
 
 ### Reconnect callback integration correction
 A source-level follow-up found that the connection-aware retry method existed but the extension lifecycle callback did not invoke it on both transitions. The callback now pauses document synchronization for every non-connected state, marks it available on `connected`, and reopens documents only after that transition. The permission-change callback now calls `setSession(updatedSession)` rather than mutating the manager's session field directly, ensuring viewer-to-editor transitions resume eligible queued work. Regression assertions cover both directions and the role setter. Tests remain authored but unexecuted.
+
+The same session setter is now used for credential refresh and session replacement, not only realtime role-change events. This removes the remaining direct mutations of `documentSync.session` and keeps all session lifecycle updates on one code path.
