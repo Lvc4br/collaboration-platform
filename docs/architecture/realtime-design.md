@@ -1,6 +1,6 @@
 # Realtime Transport Design
 
-Status: first authenticated WebSocket presence slice implemented on `feat/realtime-presence-websocket`. Document synchronization remains proposed and out of scope.
+Historical design note: this file records the initial authenticated WebSocket presence milestone. Its original implementation boundary and next-step list are superseded by the current architecture and implementation log. For current capabilities, see `docs/architecture/overview.md`, `docs/architecture/distributed-presence.md`, and `docs/architecture/durable-document-storage.md`.
 
 ## Implemented transport
 
