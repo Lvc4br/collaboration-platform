@@ -16,6 +16,7 @@ The project has a substantial VS Code collaboration foundation, but it is **not 
 - Server persistence and realtime gateway with PostgreSQL-backed session/document/presence state, outbox transport options, idempotent large-transfer replay, socket-scoped ACKs, connection-aware client retry/backoff, and self-hosting assets.
 - Remote extension server URLs require HTTPS; plain HTTP is accepted only for loopback development.
 - Shared terminal is disabled by default. Enabling it executes commands with the host OS user's permissions; it is not an OS sandbox and remains a controlled-pilot feature.
+- On POSIX hosts, the local agent now cleans up the detached shell process group when the shell exits, including background descendants; a regression test is authored but not executed. Windows natural-exit descendant cleanup is not equivalently verified, so shared terminal remains experimental and disabled by default.
 - VSIX staging explicitly includes both localization catalogs, source/resources/agent, README and license.
 - Local recovery export/import, leave-session pending-operation checks, and offline journal preservation are implemented on the preparation branch; current-head automated execution remains pending.
 
