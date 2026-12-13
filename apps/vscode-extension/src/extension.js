@@ -376,7 +376,8 @@ class SessionsProvider {
     const session = this.context.globalState.get(SESSION_KEY);
     if (!session) return [accessibleTreeItem(vscode.l10n.t("No active session"))];
     const summary = summarizeSessionParticipants(this.participants);
-    return [
+    const pendingLeave = this.context.globalState.get(LEAVE_RECOVERY_KEY);
+    const items = [
       accessibleTreeItem(vscode.l10n.t("Session {0}", session.sessionId.slice(0, 8))),
       accessibleTreeItem(vscode.l10n.t("Connection: {0}", localizedConnectionState(this.connectionState))),
       accessibleTreeItem(vscode.l10n.t("Your role: {0}", localizedRole(session.role))),
@@ -392,6 +393,13 @@ class SessionsProvider {
       )),
       accessibleTreeItem(vscode.l10n.t("Connections: {0}", summary.connections))
     ];
+    if (pendingLeave?.sessionId === session.sessionId) {
+      items.splice(1, 0, accessibleTreeItem(
+        vscode.l10n.t("Server session ended · local recovery pending"),
+        vscode.l10n.t("Offline recovery mode. Resolve local storage errors, then run Leave Session again to finish cleanup. Keep this VS Code window open until pending edits are saved.")
+      ));
+    }
+    return items;
   }
 }
 
