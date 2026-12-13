@@ -2848,6 +2848,70 @@ test("gateway lease cleanup completes before a reconnect can register new presen
   }
 });
 
+test("gateway shutdown waits for in-flight presence registration before removing leases", { timeout: 20000 }, async () => {
+  const presenceRepository = new InMemoryPresenceRepository();
+  let joinCalls = 0;
+  let signalSecondJoin;
+  const secondJoinStarted = new Promise((resolve) => { signalSecondJoin = resolve; });
+  let releaseSecondJoin;
+  const secondJoinGate = new Promise((resolve) => { releaseSecondJoin = resolve; });
+  const originalJoin = presenceRepository.joinPresence.bind(presenceRepository);
+  const order = [];
+  presenceRepository.joinPresence = async (input) => {
+    joinCalls += 1;
+    if (joinCalls === 2) {
+      signalSecondJoin();
+      await secondJoinGate;
+    }
+    const result = await originalJoin(input);
+    order.push("join-" + joinCalls + "-finished");
+    return result;
+  };
+  const originalRemoveGateway = presenceRepository.removeGateway.bind(presenceRepository);
+  presenceRepository.removeGateway = async (input) => {
+    order.push("shutdown-cleanup-started");
+    const result = await originalRemoveGateway(input);
+    order.push("shutdown-cleanup-finished");
+    return result;
+  };
+
+  const env = await setup({ presenceRepository });
+  let owner;
+  let joining;
+  try {
+    const host = await createSession(env.baseUrl);
+    owner = connect(env.wsUrl, host.accessToken);
+    const ownerQueue = createMessageQueue(owner);
+    await once(owner, "open");
+    await ownerQueue.next("shutdown lease owner snapshot");
+
+    joining = connect(env.wsUrl, host.accessToken);
+    await once(joining, "open");
+    await secondJoinStarted;
+
+    let shutdownSettled = false;
+    const shutdown = env.realtime.close().then(() => { shutdownSettled = true; });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(shutdownSettled, false,
+      "shutdown must wait while a presence registration is still in flight");
+    assert.equal(order.includes("shutdown-cleanup-started"), false,
+      "gateway lease cleanup must not overtake an in-flight registration");
+
+    releaseSecondJoin();
+    await shutdown;
+    assert.ok(order.indexOf("join-2-finished") < order.indexOf("shutdown-cleanup-started"),
+      "shutdown cleanup must run after the in-flight registration settles");
+    assert.ok(order.indexOf("shutdown-cleanup-started") < order.indexOf("shutdown-cleanup-finished"));
+    assert.deepEqual(await presenceRepository.listActive({ sessionId: host.sessionId }), [],
+      "shutdown must leave no active presence leases behind");
+  } finally {
+    releaseSecondJoin();
+    owner?.terminate();
+    joining?.terminate();
+    await env.close();
+  }
+});
+
 test("gateway lease cleanup waits for an in-flight presence registration", { timeout: 20000 }, async () => {
   const repository = new InMemorySessionRepository();
   const baseDocuments = new InMemoryDocumentRepository();
