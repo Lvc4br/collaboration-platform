@@ -196,3 +196,10 @@ test("late send callbacks and timeouts cannot delete a replacement ACK entry", (
   assert.match(extensionSource, /const settleAsNotSent = \(\) =>/);
   assert.match(extensionSource, /Promise\.resolve\(send\(\)\)\.then\(\(sent\) => \{\s*if \(!sent\) settleAsNotSent\(\);\s*\}\)\.catch\(settleAsNotSent\)/);
 });
+
+
+test("VSIX packaging pins the VS Code extension manager CLI", async () => {
+  const packaging = await readFile(new URL("../../../scripts/package-vsix.mjs", import.meta.url), "utf8");
+  assert.match(packaging, /"@vscode\/vsce@4\.1\.1"/);
+  assert.doesNotMatch(packaging, /"@vscode\/vsce"/);
+});
