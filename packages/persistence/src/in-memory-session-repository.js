@@ -155,75 +155,87 @@ export class InMemorySessionRepository {
     accessLifetimeMs = DEFAULT_ACCESS_LIFETIME_MS,
     refreshIdleLifetimeMs = DEFAULT_REFRESH_IDLE_LIFETIME_MS
   }) {
-    const token = this.#refreshTokens.get(refreshTokenHash);
-    if (!token) return { status: "invalid" };
-    const family = this.#credentialFamilies.get(token.familyId);
-    if (!family) return { status: "invalid" };
 
-    if (token.consumedAt !== null) {
-      if (token.consumedByOperationId === operationId) return { status: "already_rotated" };
-      this.#revokeCredentialFamily(family, "refresh_reuse");
-      return { status: "reuse_detected" };
-    }
-    const now = this.#now();
-    if (family.revokedAt !== null || family.inactivityExpiresAt <= now || family.absoluteExpiresAt <= now) {
-      this.#revokeCredentialFamily(family, "expired");
-      return { status: "expired" };
-    }
-    if (token.generation !== family.generation) {
-      this.#revokeCredentialFamily(family, "refresh_reuse");
-      return { status: "reuse_detected" };
-    }
+    const candidate = this.#refreshTokens.get(refreshTokenHash);
+    const candidateFamily = candidate && this.#credentialFamilies.get(candidate.familyId);
+    if (!candidateFamily) return { status: "invalid" };
+    return this.#operationCoordinator.run(candidateFamily.sessionId, async () => {
+      const token = this.#refreshTokens.get(refreshTokenHash);
+      if (!token) return { status: "invalid" };
+      const family = this.#credentialFamilies.get(token.familyId);
+      if (!family) return { status: "invalid" };
 
-    token.consumedAt = now;
-    token.consumedByOperationId = operationId;
-    family.generation += 1;
-    family.lastRotatedAt = now;
-    family.inactivityExpiresAt = Math.min(now + refreshIdleLifetimeMs, family.absoluteExpiresAt);
-    this.#removeAccessTokensForFamily(family.id);
-    const accessExpiresAt = Math.min(now + accessLifetimeMs, family.absoluteExpiresAt);
-    this.#accessTokens.set(accessTokenHash, {
-      sessionId: family.sessionId, participantId: family.participantId,
-      familyId: family.id, generation: family.generation, expiresAt: accessExpiresAt
-    });
-    this.#refreshTokens.set(nextRefreshTokenHash, {
-      familyId: family.id, generation: family.generation, createdAt: now,
-      consumedAt: null, consumedByOperationId: null
-    });
-    return {
-      status: "rotated",
-      credentials: {
-        accessExpiresAt: new Date(accessExpiresAt).toISOString(),
-        refreshExpiresAt: new Date(family.inactivityExpiresAt).toISOString(),
-        refreshAbsoluteExpiresAt: new Date(family.absoluteExpiresAt).toISOString()
+      if (token.consumedAt !== null) {
+        if (token.consumedByOperationId === operationId) return { status: "already_rotated" };
+        this.#revokeCredentialFamily(family, "refresh_reuse");
+        return { status: "reuse_detected" };
       }
-    };
+      const now = this.#now();
+      if (family.revokedAt !== null || family.inactivityExpiresAt <= now || family.absoluteExpiresAt <= now) {
+        this.#revokeCredentialFamily(family, "expired");
+        return { status: "expired" };
+      }
+      if (token.generation !== family.generation) {
+        this.#revokeCredentialFamily(family, "refresh_reuse");
+        return { status: "reuse_detected" };
+      }
+
+      token.consumedAt = now;
+      token.consumedByOperationId = operationId;
+      family.generation += 1;
+      family.lastRotatedAt = now;
+      family.inactivityExpiresAt = Math.min(now + refreshIdleLifetimeMs, family.absoluteExpiresAt);
+      this.#removeAccessTokensForFamily(family.id);
+      const accessExpiresAt = Math.min(now + accessLifetimeMs, family.absoluteExpiresAt);
+      this.#accessTokens.set(accessTokenHash, {
+        sessionId: family.sessionId, participantId: family.participantId,
+        familyId: family.id, generation: family.generation, expiresAt: accessExpiresAt
+      });
+      this.#refreshTokens.set(nextRefreshTokenHash, {
+        familyId: family.id, generation: family.generation, createdAt: now,
+        consumedAt: null, consumedByOperationId: null
+      });
+      return {
+        status: "rotated",
+        credentials: {
+          accessExpiresAt: new Date(accessExpiresAt).toISOString(),
+          refreshExpiresAt: new Date(family.inactivityExpiresAt).toISOString(),
+          refreshAbsoluteExpiresAt: new Date(family.absoluteExpiresAt).toISOString()
+        }
+      };
+    });
   }
 
   async rotateInvitation({ sessionId, actorId, inviteTokenHash, inviteExpiresAt }) {
-    const session = this.#sessions.get(sessionId);
-    if (!session || session.status !== "active") return false;
-    if (session.participants.find((item) => item.id === actorId)?.role !== "owner") {
-      throw new Error("Only the session owner can rotate the invitation.");
-    }
-    const expiresAt = Date.parse(inviteExpiresAt);
-    if (!Number.isFinite(expiresAt) || expiresAt <= this.#now()) {
-      throw new RangeError("Invitation expiry must be a future timestamp.");
-    }
-    this.#inviteTokens.set(sessionId, { hash: inviteTokenHash, expiresAt, revokedAt: null });
-    return true;
+
+    return this.#operationCoordinator.run(sessionId, async () => {
+      const session = this.#sessions.get(sessionId);
+      if (!session || session.status !== "active") return false;
+      if (session.participants.find((item) => item.id === actorId)?.role !== "owner") {
+        throw new Error("Only the session owner can rotate the invitation.");
+      }
+      const expiresAt = Date.parse(inviteExpiresAt);
+      if (!Number.isFinite(expiresAt) || expiresAt <= this.#now()) {
+        throw new RangeError("Invitation expiry must be a future timestamp.");
+      }
+      this.#inviteTokens.set(sessionId, { hash: inviteTokenHash, expiresAt, revokedAt: null });
+      return true;
+    });
   }
 
   async revokeInvitation({ sessionId, actorId }) {
-    const session = this.#sessions.get(sessionId);
-    if (!session || session.status !== "active") return false;
-    if (session.participants.find((item) => item.id === actorId)?.role !== "owner") {
-      throw new Error("Only the session owner can revoke the invitation.");
-    }
-    const invitation = this.#inviteTokens.get(sessionId);
-    if (!invitation || invitation.revokedAt !== null) return false;
-    invitation.revokedAt = this.#now();
-    return true;
+
+    return this.#operationCoordinator.run(sessionId, async () => {
+      const session = this.#sessions.get(sessionId);
+      if (!session || session.status !== "active") return false;
+      if (session.participants.find((item) => item.id === actorId)?.role !== "owner") {
+        throw new Error("Only the session owner can revoke the invitation.");
+      }
+      const invitation = this.#inviteTokens.get(sessionId);
+      if (!invitation || invitation.revokedAt !== null) return false;
+      invitation.revokedAt = this.#now();
+      return true;
+    });
   }
 
   async changeParticipantRole({ sessionId, actorId, targetId, role }) {
