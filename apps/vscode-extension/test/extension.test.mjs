@@ -259,3 +259,10 @@ test("VS Code extension runtime dependencies use exact versions", () => {
     assert.doesNotMatch(version, /^[~^*]/, "runtime dependency ranges must not float");
   }
 });
+
+test("VSIX packaging cannot leave a stale artifact after a failed build", async () => {
+  const packaging = await readFile(new URL("../../../scripts/package-vsix.mjs", import.meta.url), "utf8");
+  assert.match(packaging, /await rm\(outputPath, \{ force: true \}\)/);
+  assert.match(packaging, /const packageInfo = await stat\(outputPath\)/);
+  assert.match(packaging, /!packageInfo\.isFile\(\) \|\| packageInfo\.size === 0/);
+});
