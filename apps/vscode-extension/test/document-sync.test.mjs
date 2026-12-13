@@ -733,3 +733,39 @@ test("recovery barrier rejects when the journal cannot be persisted", async () =
   assert.equal(entry.pendingUpdates.length, 1);
   env.manager.stop();
 });
+
+
+test("recovery barrier waits for a pending journal write after its document is closed", async () => {
+  let releaseSave;
+  let markSaveStarted;
+  const saveStarted = new Promise((resolve) => { markSaveStarted = resolve; });
+  const blockedSave = new Promise((resolve) => { releaseSave = resolve; });
+  let persisted = false;
+  const recoveryStore = {
+    async load() { return []; },
+    async save() {
+      markSaveStarted();
+      await blockedSave;
+      persisted = true;
+    }
+  };
+  const env = fixture({ recoveryStore });
+  env.manager.start();
+  env.document.text = "closed document edit";
+  env.workspace.fireChange(env.document);
+  await saveStarted;
+
+  env.workspace.fireClose(env.document);
+  assert.equal(env.manager.entries.size, 0, "closed documents leave the active sync map");
+
+  let barrierFinished = false;
+  const barrier = env.manager.flushRecovery().then(() => { barrierFinished = true; });
+  await Promise.resolve();
+  assert.equal(barrierFinished, false, "the barrier must include the closed document's outstanding write");
+
+  releaseSave();
+  await barrier;
+  assert.equal(persisted, true);
+  assert.equal(barrierFinished, true);
+  env.manager.stop();
+});
