@@ -1090,6 +1090,13 @@ function activate(context) {
           vscode.l10n.t("Continue")
         );
         if (choice !== vscode.l10n.t("Continue")) return;
+        let persistenceWarning = null;
+        try {
+          await documentSync?.flushRecovery();
+        } catch (error) {
+          persistenceWarning = error;
+          output.appendLine("Recovery export is using the last durable journal because a newer local write failed: " + error.message);
+        }
         const recoveryStore = new DocumentRecoveryStore({ storagePath: context.globalStorageUri.fsPath });
         const exported = await recoveryStore.exportAll();
         if (exported.journals.length === 0) {
@@ -1103,7 +1110,9 @@ function activate(context) {
         });
         if (!uri) return;
         await vscode.workspace.fs.writeFile(uri, Buffer.from(JSON.stringify(exported, null, 2), "utf8"));
-        void vscode.window.showInformationMessage(vscode.l10n.t("Exported {0} recovery journals.", exported.journals.length));
+        void vscode.window.showInformationMessage(persistenceWarning
+          ? vscode.l10n.t("Exported recovery journals, but the latest edits may be missing because local persistence failed: {0}", persistenceWarning.message)
+          : vscode.l10n.t("Exported {0} recovery journals.", exported.journals.length));
       } catch (error) {
         void vscode.window.showErrorMessage(vscode.l10n.t("Could not export local recovery journals: {0}", error.message));
       }
