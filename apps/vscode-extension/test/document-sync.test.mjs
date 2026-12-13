@@ -870,13 +870,17 @@ test("automatically retries a transient send failure with the same operation ID"
   });
 
   const attempts = [];
+  let resolveSecondAttempt;
+  const secondAttempt = new Promise(resolve => { resolveSecondAttempt = resolve; });
   env.manager.sendDocumentUpdate = async (documentId, update, sequence, operationId) => {
     attempts.push({ documentId, sequence, operationId });
+    if (attempts.length > 1) resolveSecondAttempt();
     return attempts.length > 1;
   };
   env.document.text = "retry without another edit";
   env.workspace.fireChange(env.document);
-  await new Promise(resolve => setTimeout(resolve, 60));
+  await Promise.race([secondAttempt, new Promise((_, reject) => setTimeout(() => reject(new Error("automatic retry timed out")), 1000))]);
+  await entry.flushPromise;
   assert.equal(attempts.length, 2, "a transient failure should retry automatically");
   assert.equal(attempts[0].operationId, attempts[1].operationId, "the retry must keep the idempotency key");
   assert.equal(entry.pendingUpdates.length, 0);
