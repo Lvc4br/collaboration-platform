@@ -1058,6 +1058,8 @@ function activate(context) {
         await api(`/v1/sessions/${encodeURIComponent(session.sessionId)}/participants/me`, {
           method: "DELETE", headers: { authorization: `Bearer ${token}` }
         });
+        // Capture edits made while the leave request was in flight.
+        await documentSync?.flushRecovery();
         stopRealtime();
         await clearCredentials();
         await context.globalState.update(SESSION_KEY, undefined);
