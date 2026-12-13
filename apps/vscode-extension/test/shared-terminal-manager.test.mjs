@@ -58,7 +58,7 @@ test("editor can request a shared terminal and render owner output in a local te
   assert.deepEqual(sent[0].payload.requestedActions, ["input", "readOutput"]);
 
   const grant = {
-    terminalId: "terminal-1", grantId: "grant-1",
+    terminalId: "terminal-1", grantId: "grant-1", requestId: sent[0].payload.requestId,
     recipientParticipantId: "editor-1", actions: ["input", "readOutput"],
     expiresAt: new Date(Date.now() + 60_000).toISOString()
   };
@@ -110,10 +110,11 @@ test("demoting the local participant closes the remote terminal and blocks new r
     realtime: { sendMessage(type, payload) { sent.push({ type, payload }); return true; } },
     output: { appendLine() {} }
   });
+  await manager.requestTerminal();
   await manager.handleMessage({
     type: "terminal.grant", senderId: "owner-1",
     payload: {
-      terminalId: "terminal-2", grantId: "grant-2",
+      terminalId: "terminal-2", grantId: "grant-2", requestId: sent[0].payload.requestId,
       recipientParticipantId: "editor-1", actions: ["input", "readOutput"],
       expiresAt: new Date(Date.now() + 60_000).toISOString()
     }
