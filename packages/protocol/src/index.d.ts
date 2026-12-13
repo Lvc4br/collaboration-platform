@@ -53,12 +53,14 @@ export interface DocumentTransferReference extends DocumentReference {
   transferId: TransferId;
 }
 
-export interface ProtocolErrorPayload {
+export type ProtocolErrorPayload = {
   code: string;
   message: string;
-  transferId?: TransferId;
-  operationId?: TransferId;
-}
+} & (
+  | { transferId: TransferId; operationId?: never }
+  | { operationId: TransferId; transferId?: never }
+  | { transferId?: never; operationId?: never }
+);
 
 export interface TerminalReference {
   terminalId: string;
