@@ -658,12 +658,7 @@ class DocumentSyncManager {
   }
 
   async getPendingOperationCount() {
-    if (this.recoveryStore) {
-      const archive = await this.recoveryStore.exportAll();
-      return archive.journals
-        .filter((journal) => journal.sessionId === this.session.sessionId)
-        .reduce((total, journal) => total + journal.operations.length, 0);
-    }
+    if (this.recoveryStore) return this.recoveryStore.countOperations(this.session.sessionId);
     return [...this.entries.values()].reduce((total, entry) => total + entry.pendingUpdates.length, 0);
   }
 
