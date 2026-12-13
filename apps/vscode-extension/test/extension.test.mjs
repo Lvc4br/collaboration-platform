@@ -214,8 +214,10 @@ test("correlated update and transfer protocol errors settle only the matching so
 });
 
 
-test("role changes update the document sync manager and resume eligible pending work", () => {
+test("role and connection changes update the document sync manager", () => {
   assert.match(extensionSource, /documentSync\.setSession\(updatedSession\)/);
+  assert.match(extensionSource, /if \(state !== "connected"\) documentSync\?\.setConnectionAvailable\(false\)/);
+  assert.match(extensionSource, /if \(preserveDocumentSync\) documentSync\?\.setConnectionAvailable\(false\)/);
 });
 
 
