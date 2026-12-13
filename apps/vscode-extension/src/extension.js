@@ -1092,6 +1092,10 @@ function activate(context) {
           filters: { JSON: ["json"] }
         });
         if (!files?.length) return;
+        const archiveStat = await vscode.workspace.fs.stat(files[0]);
+        if (archiveStat.size > 90 * 1024 * 1024) {
+          throw new Error(vscode.l10n.t("The recovery archive exceeds the 90 MiB import safety limit."));
+        }
         let archive;
         try {
           archive = JSON.parse(Buffer.from(await vscode.workspace.fs.readFile(files[0])).toString("utf8"));
