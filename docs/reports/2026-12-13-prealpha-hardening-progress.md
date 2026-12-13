@@ -35,6 +35,12 @@
 - Role changes now flow through `DocumentSyncManager.setSession()` instead of directly mutating its session property, ensuring permission downgrade/upgrade behavior is applied.
 - Added source-level regression assertions for connected/disconnected transitions and the session setter. These tests have not been executed.
 
+
+### Recovery temporary-file cleanup correction
+- Static review found that the stale-journal temporary-file matcher was over-escaped and therefore did not match the actual `<sha256>.json.<uuid>.tmp` filenames produced by the writer.
+- Corrected the regular expression to match literal dots. The existing regression test covers stale-file removal while preserving fresh and unrelated files.
+- Source and test presence were rechecked after the fix. The test remains authored but unexecuted because CI/CD is frozen and no local checkout is available.
+
 ## Regression coverage authored, not executed
 
 - Socket ownership, stale ACKs, delayed send callbacks, and operation/transfer error correlation.
