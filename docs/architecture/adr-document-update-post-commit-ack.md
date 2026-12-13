@@ -1,6 +1,6 @@
 # ADR: confirmação de persistência de atualizações de documento
 
-- **Status:** Accepted — contrato definido; implementação pendente.
+- **Status:** Accepted — implemented on the current preparation branch; current-head runtime validation remains pending.
 - **Data:** 2026-12-11
 - **Escopo:** protocolo realtime, gateway, extensão VS Code e persistência.
 
@@ -20,7 +20,7 @@ A fila `pendingUpdates` é mantida somente em memória e pode ser descartada no 
 6. A mesma semântica de confirmação será aplicada a transferências grandes: o buffer/estado de retry não será considerado concluído antes do commit de `storeSnapshot()`. O identificador estável da transferência será reutilizado no retry.
 7. ACKs e rejeições são mensagens de controle direcionadas ao autor, não broadcasts para todos os participantes. Atualizações de conteúdo continuam sendo difundidas separadamente após a persistência.
 
-## Ordem de implementação
+## Implementação entregue na branch de desenvolvimento
 
 1. Adicionar UUID de operação ao schema de `document.update` e os envelopes de ACK/rejeição, com testes de validação estrita.
 2. Ajustar o handler do gateway para persistir usando o ID estável e responder somente após commit, inclusive no caminho idempotente.
@@ -52,4 +52,4 @@ A fila `pendingUpdates` é mantida somente em memória e pode ser descartada no 
 
 A inspeção do código confirmou que `RealtimeConnection.sendMessageAsync()` hoje confirma apenas o callback do WebSocket, `DocumentSyncManager.flushPending()` remove o item imediatamente após esse retorno e o servidor deriva o ID de deduplicação do `message.messageId`. O caminho de transferência chama `transferAssembler.complete()` antes de `storeSnapshot()`, então também precisa de confirmação explícita e retry testado.
 
-**Este ADR não implementa o ACK.** Ele fixa o contrato para evitar uma implementação parcial que descarte atualizações antes da persistência.
+A implementação atual aplica o contrato acima: ACK pós-commit para updates e transferências, IDs idempotentes preservados no retry, journal local durável, barreiras de shutdown/leave que aguardam ACK e persistência, ACKs vinculados ao socket de origem e erros de transferência correlacionados por UUID. O assembler também aceita replay completo e idêntico de start/chunks após falhas transitórias, sem duplicar reservas ou aceitar bytes conflitantes. Testes unitários e realtime foram adicionados para os caminhos principais; eles não foram executados no HEAD atual devido ao congelamento explícito de CI/CD e à ausência de checkout local nesta sessão. A implementação permanece em branch de preparação, sem merge ou release.
