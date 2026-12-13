@@ -152,8 +152,11 @@ class DocumentRecoveryStore {
       } catch {
         throw new Error(`Cannot count corrupted recovery journal: ${entry.name}. No journal was changed.`);
       }
-      if (!parsed || typeof parsed.sessionId !== "string" || typeof parsed.documentId !== "string" ||
-          entry.name !== encodeIdentity(parsed.sessionId, parsed.documentId) + ".json") {
+      if (!parsed || typeof parsed.sessionId !== "string" || typeof parsed.documentId !== "string") {
+        throw new Error(`Cannot count mismatched recovery journal: ${entry.name}. No journal was changed.`);
+      }
+      validateIdentity(parsed.sessionId, parsed.documentId);
+      if (entry.name !== encodeIdentity(parsed.sessionId, parsed.documentId) + ".json") {
         throw new Error(`Cannot count mismatched recovery journal: ${entry.name}. No journal was changed.`);
       }
       if (parsed.sessionId !== sessionId) continue;
