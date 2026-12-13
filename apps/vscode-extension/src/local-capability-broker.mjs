@@ -288,16 +288,47 @@ export class LocalCapabilityBroker extends EventEmitter {
       await this.revokeGrant(grantId).catch(() => this.#forceStop());
       throw error;
     }
+    this.#assertAvailable();
+    const stillActive = this.#authority.getActiveGrants().some((activeGrant) =>
+      activeGrant.id === grantId &&
+      activeGrant.granteeParticipantId === grant.granteeParticipantId &&
+      activeGrant.capability === "terminal.session" &&
+      activeGrant.resourceId === resourceId &&
+      activeGrant.actions.includes("start") &&
+      Date.parse(activeGrant.expiresAt) > Date.now()
+    );
+    if (!stillActive) {
+      await this.revokeGrant(grantId).catch(() => this.#forceStop());
+      const error = new Error("Terminal grant was revoked before local shell startup.");
+      error.code = "GRANT_INACTIVE";
+      throw error;
+    }
     return this.#agent.startTerminal({ grantId, terminalId, cwd: canonicalWorkingDirectory });
   }
 
   async sendTerminalInput({ grantId, terminalId, participantId, dataBase64 }) {
+    this.#assertAvailable();
     const grant = this.#knownGrants.get(grantId);
     if (!grant) throw new Error("Terminal grant is not registered on this host.");
     await this.authorize({
       grantId, participantId, capability: "terminal.session",
       resourceId: grant.resourceId, action: "input"
     });
+    this.#assertAvailable();
+    const stillActive = this.#authority.getActiveGrants().some((activeGrant) =>
+      activeGrant.id === grantId &&
+      activeGrant.granteeParticipantId === participantId &&
+      activeGrant.capability === "terminal.session" &&
+      activeGrant.resourceId === grant.resourceId &&
+      activeGrant.actions.includes("input") &&
+      Date.parse(activeGrant.expiresAt) > Date.now()
+    );
+    if (!stillActive || this.#knownGrants.get(grantId) !== grant) {
+      await this.revokeGrant(grantId).catch(() => this.#forceStop());
+      const error = new Error("Terminal grant was revoked before local input was forwarded.");
+      error.code = "GRANT_INACTIVE";
+      throw error;
+    }
     return this.#agent.sendTerminalInput({ grantId, terminalId, participantId, dataBase64 });
   }
 
