@@ -225,3 +225,26 @@ test("dead-letter replay rejects missing audit context", async () => {
   });
   await assert.rejects(repository.replayDeadLetter({ eventId: "event", operatorLabel: "ops", reason: "no" }), /reason/);
 });
+
+
+test("dead-letter replay rolls back when audit insertion fails", async () => {
+  const calls = [];
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql.includes("SELECT outbox_id, attempts")) return { rowCount: 1, rows: [{ outbox_id: "9", attempts: 12 }] };
+      if (sql.includes("INSERT INTO collaboration_event_outbox_audit")) throw new Error("audit storage unavailable");
+      return { rowCount: 0, rows: [] };
+    },
+    release() {}
+  };
+  const repository = new PostgresOutboxRepository({
+    async query() { throw new Error("pool.query must not be used"); },
+    async connect() { return client; }
+  });
+  await assert.rejects(repository.replayDeadLetter({
+    eventId: "event-dead", operatorLabel: "luca", reason: "Reviewed and approved replay."
+  }), /audit storage unavailable/);
+  assert.ok(calls.includes("ROLLBACK"));
+  assert.equal(calls.some((sql) => sql.includes("UPDATE collaboration_event_outbox")), false);
+});
