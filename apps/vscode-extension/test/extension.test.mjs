@@ -120,3 +120,16 @@ test("local recovery export command is contributed and activated", () => {
   assert.match(extensionSource, /showSaveDialog/);
   assert.match(extensionSource, /Recovery exports contain unsent document contents/);
 });
+
+
+test("leave recovery always stops realtime if the persistent recovery marker write fails", () => {
+  const markerUpdate = extensionSource.indexOf("await context.globalState.update(LEAVE_RECOVERY_KEY");
+  const markerFailure = extensionSource.indexOf("markerError = storageError", markerUpdate);
+  const finallyBlock = extensionSource.indexOf("} finally {", markerFailure);
+  const stopPreservingJournal = extensionSource.indexOf("stopRealtime({ preserveDocumentSync: true })", finallyBlock);
+  assert.ok(markerUpdate >= 0);
+  assert.ok(markerFailure > markerUpdate);
+  assert.ok(finallyBlock > markerFailure);
+  assert.ok(stopPreservingJournal > finallyBlock);
+  assert.match(extensionSource, /automatic offline recovery after restart cannot be guaranteed/);
+});
