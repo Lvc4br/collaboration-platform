@@ -44,6 +44,7 @@ class DocumentSyncManager {
     this.sendDocumentUpdate = sendDocumentUpdate;
     this.output = output;
     this.entries = new Map();
+    this.pendingPersistenceEntries = new Set();
     this.byUri = new Map();
     this.participants = new Map();
     this.decorations = new Map();
@@ -98,6 +99,8 @@ class DocumentSyncManager {
   persistPending(entry) {
     if (!this.recoveryStore) return Promise.resolve();
     entry.persistenceRevision += 1;
+    const revision = entry.persistenceRevision;
+    this.pendingPersistenceEntries.add(entry);
     const save = entry.persistenceQueue.then(async () => {
       await entry.recoveryReady;
       const operations = entry.pendingUpdates.map((item) => ({
@@ -106,6 +109,7 @@ class DocumentSyncManager {
       }));
       await this.recoveryStore.save(this.session.sessionId, entry.documentId, operations);
       entry.persistenceError = null;
+      if (entry.persistenceRevision === revision) this.pendingPersistenceEntries.delete(entry);
     });
     entry.persistenceQueue = save.catch((error) => {
       entry.persistenceError = error;
@@ -565,8 +569,8 @@ class DocumentSyncManager {
   }
 
   async flushRecovery() {
-    const entries = [...this.entries.values()];
-    await Promise.all(entries.map(async (entry) => {
+    const entries = new Set([...this.entries.values(), ...this.pendingPersistenceEntries]);
+    await Promise.all([...entries].map(async (entry) => {
       await entry.recoveryReady;
       while (true) {
         const revision = entry.persistenceRevision;
