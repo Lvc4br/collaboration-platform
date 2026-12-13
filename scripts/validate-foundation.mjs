@@ -40,6 +40,7 @@ if (extensionPackage.publisher !== "lvc4br") throw new Error("VS Code extension 
 if (!/^\d+\.\d+\.\d+$/.test(extensionPackage.version)) throw new Error("VS Code extension version must be a valid semver version");
 if (!extensionPackage.engines?.vscode) throw new Error("VS Code extension engine compatibility is not declared");
 if (extensionPackage.main !== "./src/extension.js") throw new Error("VS Code extension entry point is unexpected");
+if (extensionPackage.icon !== "resources/icon.png") throw new Error("VS Code extension Marketplace icon is missing or unexpected");
 if (!extensionPackage.scripts?.["package:vsix"]) throw new Error("VSIX packaging script is missing");
 for (const dependency of ["ws", "yjs"]) {
   const version = extensionPackage.dependencies?.[dependency];
@@ -52,6 +53,7 @@ for (const file of [
   "src/document-sync.js",
   "src/document-recovery-store.js",
   "resources/collaboration.svg",
+  "resources/icon.png",
   "agent/agent.mjs",
   "README.md",
   "LICENSE",
