@@ -518,34 +518,34 @@ export class InMemoryDocumentRepository {
 
   async appendUpdate({ sessionId, documentId, updateId, update, expectedSequence, participantId }) {
     return this.#operationCoordinator.run(sessionId, async () => {
-    const key = this.#key(sessionId, documentId);
-    validateUpdate(updateId, update);
-    if (participantId !== undefined) {
-      if (typeof participantId !== "string" || !SAFE_ID.test(participantId)) {
-        throw new TypeError("participantId must be a safe identifier.");
-      }
-      if (this.#authorizeWrite && !(await this.#authorizeWrite({ sessionId, participantId }))) {
-        throw new Error("Participant is not authorized to modify this document.");
-      }
-    }
-    const document = this.#documents.get(key);
-    if (!document) throw new Error("Document has not been initialized for this session.");
-    if (document.receipts.has(updateId)) {
-      const receipt = document.receipts.get(updateId);
-      assertSameHash(receipt.payloadHash, "sha256", update);
-      return { stored: false, duplicate: true, sequence: receipt.sequence };
-    }
-    if (expectedSequence !== undefined && expectedSequence !== document.sequence) {
-      throw new Error("Document replica is stale; reopen and synchronize before writing.");
-    }
-    const totalBytes = [...document.journal.values()].reduce((sum, item) => sum + item.update.byteLength, 0);
-    if (document.journal.size >= MAX_UPDATES_PER_DOCUMENT || totalBytes + update.byteLength > MAX_LOG_BYTES_PER_DOCUMENT) {
-      throw new RangeError("Document update journal limit reached; compaction is required.");
-    }
-    const sequence = ++document.sequence;
-    document.journal.set(updateId, { update: new Uint8Array(update), sequence });
-    document.receipts.set(updateId, { payloadHash: hashUpdate(update), sequence });
-    return { stored: true, duplicate: false, sequence };
+        const key = this.#key(sessionId, documentId);
+        validateUpdate(updateId, update);
+        if (participantId !== undefined) {
+          if (typeof participantId !== "string" || !SAFE_ID.test(participantId)) {
+            throw new TypeError("participantId must be a safe identifier.");
+          }
+          if (this.#authorizeWrite && !(await this.#authorizeWrite({ sessionId, participantId }))) {
+            throw new Error("Participant is not authorized to modify this document.");
+          }
+        }
+        const document = this.#documents.get(key);
+        if (!document) throw new Error("Document has not been initialized for this session.");
+        if (document.receipts.has(updateId)) {
+          const receipt = document.receipts.get(updateId);
+          assertSameHash(receipt.payloadHash, "sha256", update);
+          return { stored: false, duplicate: true, sequence: receipt.sequence };
+        }
+        if (expectedSequence !== undefined && expectedSequence !== document.sequence) {
+          throw new Error("Document replica is stale; reopen and synchronize before writing.");
+        }
+        const totalBytes = [...document.journal.values()].reduce((sum, item) => sum + item.update.byteLength, 0);
+        if (document.journal.size >= MAX_UPDATES_PER_DOCUMENT || totalBytes + update.byteLength > MAX_LOG_BYTES_PER_DOCUMENT) {
+          throw new RangeError("Document update journal limit reached; compaction is required.");
+        }
+        const sequence = ++document.sequence;
+        document.journal.set(updateId, { update: new Uint8Array(update), sequence });
+        document.receipts.set(updateId, { payloadHash: hashUpdate(update), sequence });
+        return { stored: true, duplicate: false, sequence };
 
     });
   }
