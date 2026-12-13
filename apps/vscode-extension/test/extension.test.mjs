@@ -228,6 +228,7 @@ test("role and connection changes update the document sync manager", () => {
 test("leaving a session checks unacknowledged operations and offers recovery export", async () => {
   assert.match(extensionSource, /flushPendingAndVerify\(\)/);
   assert.match(extensionSource, /countSessionRecoveryOperations\(session\.sessionId\)/);
+  assert.match(extensionSource, /return recoveryStore\.countOperations\(sessionId\)/);
   assert.match(extensionSource, /collaborationPlatform\.exportRecovery/);
   assert.match(extensionSource, /remainingOperations > 0/);
   const english = JSON.parse(await readFile(new URL("../package.nls.json", import.meta.url), "utf8"));
