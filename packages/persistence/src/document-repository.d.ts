@@ -42,8 +42,14 @@ export interface DocumentRepository {
 
 export class InMemoryDocumentRepository implements DocumentRepository {
   constructor(options?: {
-    authorizeWrite?: (input: { sessionId: string; participantId: string }) => boolean | Promise<boolean>;
+    authorizeWrite?: undefined;
     operationCoordinator?: {
+      run<T>(sessionId: string, operation: () => T | Promise<T>): Promise<T>;
+    };
+  });
+  constructor(options: {
+    authorizeWrite: (input: { sessionId: string; participantId: string }) => boolean | Promise<boolean>;
+    operationCoordinator: {
       run<T>(sessionId: string, operation: () => T | Promise<T>): Promise<T>;
     };
   });
