@@ -1314,6 +1314,69 @@ test("new document subscribers receive cached awareness and stale cursors are re
 });
 
 
+test("local awareness writes cannot be overwritten by an in-flight stale awareness snapshot", { timeout: 15000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  const originalListAwareness = presenceRepository.listAwareness.bind(presenceRepository);
+  let blockNextRead = true;
+  let signalReadStarted;
+  const readStarted = new Promise((resolve) => { signalReadStarted = resolve; });
+  let releaseRead;
+  const readGate = new Promise((resolve) => { releaseRead = resolve; });
+  presenceRepository.listAwareness = async (input) => {
+    const snapshot = await originalListAwareness(input);
+    if (blockNextRead) {
+      blockNextRead = false;
+      signalReadStarted();
+      await readGate;
+    }
+    return snapshot;
+  };
+  const env = await setup({ repository, presenceRepository });
+  let owner;
+  let observer;
+  try {
+    const host = await createSession(env.baseUrl);
+    owner = connect(env.wsUrl, host.accessToken);
+    const ownerQueue = createMessageQueue(owner);
+    await once(owner, "open");
+    await ownerQueue.next("awareness queue owner snapshot");
+
+    observer = connect(env.wsUrl, host.accessToken);
+    const observerQueue = createMessageQueue(observer);
+    await once(observer, "open");
+    await observerQueue.next("awareness queue observer snapshot");
+
+    for (const [socket, queue] of [[owner, ownerQueue], [observer, observerQueue]]) {
+      sendEnvelope(socket, "document.open", { documentId: "awareness-queue-race" }, host.sessionId);
+      assert.equal((await queue.next("awareness queue document sync")).type, "document.sync.response");
+    }
+
+    const firstState = { cursor: { line: 1, character: 1 } };
+    sendEnvelope(owner, "document.awareness", {
+      documentId: "awareness-queue-race", state: firstState
+    }, host.sessionId);
+    await readStarted;
+
+    const secondState = { cursor: { line: 9, character: 7 } };
+    sendEnvelope(owner, "document.awareness", {
+      documentId: "awareness-queue-race", state: secondState
+    }, host.sessionId);
+
+    releaseRead();
+    const firstUpdate = await observerQueue.next("first serialized awareness snapshot");
+    const secondUpdate = await observerQueue.next("newer serialized awareness snapshot");
+    assert.deepEqual(firstUpdate.payload.state, firstState);
+    assert.deepEqual(secondUpdate.payload.state, secondState);
+  } finally {
+    releaseRead();
+    owner?.terminate();
+    observer?.terminate();
+    await env.close();
+  }
+});
+
+
 test("active websocket connections use the latest owner-assigned participant role", { timeout: 20000 }, async () => {
   const env = await setup();
   const source = createSharedDocument();
