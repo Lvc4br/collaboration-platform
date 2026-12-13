@@ -62,3 +62,16 @@ Atomic journal replacement writes a uniquely named temporary file before publish
 The cleanup tolerates a file disappearing between directory enumeration and metadata inspection, which can happen when multiple documents restore concurrently. It does not treat temporary files as committed recovery data: if a crash occurred before the atomic rename/link, the previous committed journal remains authoritative. A temp file alone cannot be safely promoted because the store cannot prove that its contents represent a completed operation sequence.
 
 Tests were added for stale-vs-recent temporary files, preservation of unrelated files, cleanup during load, and preservation of the committed journal. These tests have not been executed.
+
+
+## ACK-to-journal shutdown race
+
+A follow-up inspection found that the previous barrier covered scheduled disk writes but did not explicitly await an update already in flight awaiting its server ACK. The ACK path removes an operation from the in-memory queue only after `sendDocumentUpdate()` returns true, then schedules the journal rewrite. However, a shutdown/leave barrier could previously observe the earlier persistence queue and finish while the network operation was still unresolved.
+
+The manager now tracks entries with an active flush separately from active documents and pending disk writes. `flushRecovery()` includes that set, awaits an in-flight flush, and then repeats the revision-aware persistence barrier so the post-ACK journal rewrite is included. This tracking also survives normal document close because the flush entry remains referenced until its promise settles.
+
+Regression tests were added for:
+- closing a document while its update is awaiting ACK, then verifying shutdown recovery remains blocked until the ACK and empty-journal write complete;
+- a negative/no-ACK result retaining the operation in the recovery journal.
+
+Automated tests remain authored but not executed. No Actions, remote builds, PRs, merges, or deployments were triggered during the CI/CD freeze.
