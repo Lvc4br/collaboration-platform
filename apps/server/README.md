@@ -65,5 +65,5 @@ Do not commit database credentials. Use a secret manager or deployment environme
 - Participant role changes are fanned out to connected gateways through the PostgreSQL presence notification stream; authorization is still revalidated on every realtime operation.
 - Invitation credentials are finite-lived and owner-rotatable/revocable on this feature line; existing invitations are backfilled with their original creation time plus 24 hours, so invitations older than that expire at migration time.
 - Access credentials use a compatibility window of up to 90 days by default. After all clients support refresh, operators can enable rotating refresh credentials and the 10-minute access-token lifetime.
-- Workspace file writes, path authorization, terminal, debugger, and remote execution are not implemented.
+- Workspace file writes, remote filesystem/path authorization, debugger, and server-side remote execution are not implemented. A limited shared-terminal relay exists only as an opt-in host-side shell pilot: the host must approve locally, commands run with the host OS user's permissions, and the workspace directory is not a sandbox. It is disabled by default and should remain disabled for untrusted or first-time testers.
 - This remains pre-alpha software; do not expose an unreviewed deployment publicly.
