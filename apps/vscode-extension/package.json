@@ -211,5 +211,6 @@
   "dependencies": {
     "ws": "8.18.3",
     "yjs": "13.6.27"
-  }
+  },
+  "icon": "resources/icon.png"
 }
