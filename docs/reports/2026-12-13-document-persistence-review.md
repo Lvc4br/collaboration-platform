@@ -99,3 +99,13 @@ The shutdown path now appends its final `removeGateway()` operation to the same 
 A regression test, `gateway shutdown waits for in-flight presence registration before removing leases`, blocks the second registration, starts shutdown, verifies shutdown does not settle or begin cleanup early, then releases the registration and asserts cleanup ordering and an empty active-presence result.
 
 The regression test is authored but **not executed**. No CI, build, deployment, PR, merge, tag, or release was run.
+
+## Follow-up: preserve Pub/Sub reconnect backoff after empty SSE handshakes
+
+The Upstash wakeup transport previously reset its exponential reconnect-attempt counter immediately after receiving an HTTP-successful SSE response. If the stream then ended before delivering any valid wakeup message, each retry reset the counter and scheduled another attempt at the minimum one-second delay. Repeated short-lived SSE handshakes could therefore cause unnecessary reconnect traffic.
+
+The transport now resets the backoff only after it receives a valid Pub/Sub message on the configured wakeup channel. A successful handshake followed by EOF, malformed/no useful messages, or another stream failure leaves the accumulated backoff intact.
+
+A regression test, `Upstash Pub/Sub reconnect backoff grows when SSE handshakes repeatedly end without messages`, simulates two accepted SSE handshakes that immediately close and verifies that the third attempt is not made at the old one-second cadence.
+
+The regression test is authored but **not executed**. No CI, build, deployment, PR, merge, tag, or release was run.
