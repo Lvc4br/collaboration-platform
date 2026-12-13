@@ -2713,6 +2713,112 @@ test("gateway lease cleanup completes before a reconnect can register new presen
   }
 });
 
+test("gateway lease cleanup waits for an in-flight presence registration", { timeout: 20000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const baseDocuments = new InMemoryDocumentRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  let failNextStateRead = false;
+  let joinCalls = 0;
+  let signalSecondJoin;
+  const secondJoinStarted = new Promise((resolve) => { signalSecondJoin = resolve; });
+  let releaseSecondJoin;
+  const secondJoinGate = new Promise((resolve) => { releaseSecondJoin = resolve; });
+  let signalCleanup;
+  const cleanupStarted = new Promise((resolve) => { signalCleanup = resolve; });
+  const order = [];
+  const originalJoin = presenceRepository.joinPresence.bind(presenceRepository);
+  const originalRemoveGateway = presenceRepository.removeGateway.bind(presenceRepository);
+  presenceRepository.joinPresence = async (input) => {
+    joinCalls += 1;
+    if (joinCalls === 2) {
+      signalSecondJoin();
+      await secondJoinGate;
+    }
+    const result = await originalJoin(input);
+    order.push("join-" + joinCalls + "-finished");
+    return result;
+  };
+  presenceRepository.removeGateway = async (input) => {
+    order.push("cleanup-started");
+    signalCleanup();
+    const result = await originalRemoveGateway(input);
+    order.push("cleanup-finished");
+    return result;
+  };
+  const documentRepository = {
+    ensureDocument: (input) => baseDocuments.ensureDocument(input),
+    getDocumentSnapshot: (input) => baseDocuments.getDocumentSnapshot(input),
+    getDocumentState: async (input) => {
+      if (failNextStateRead) {
+        failNextStateRead = false;
+        throw new Error("simulated durable read failure during registration");
+      }
+      return baseDocuments.getDocumentState(input);
+    },
+    appendUpdate: (input) => baseDocuments.appendUpdate(input),
+    getUpdates: (input) => baseDocuments.getUpdates(input),
+    compactDocument: (input) => baseDocuments.compactDocument(input),
+    storeSnapshot: (input) => baseDocuments.storeSnapshot(input)
+  };
+  let subscription;
+  const eventTransport = {
+    async captureCursor() { return "1733500000000-6"; },
+    async subscribe(input) {
+      subscription = input;
+      await input.onReady?.();
+      return async () => {};
+    },
+    async close() {}
+  };
+  const env = await setup({ repository, documentRepository, presenceRepository, eventTransport });
+  let owner;
+  let joining;
+  try {
+    const host = await createSession(env.baseUrl);
+    owner = connect(env.wsUrl, host.accessToken);
+    const ownerQueue = createMessageQueue(owner);
+    await once(owner, "open");
+    await ownerQueue.next("in-flight registration owner snapshot");
+    sendEnvelope(owner, "document.open", { documentId: "registration-cleanup-race" }, host.sessionId);
+    await ownerQueue.next("in-flight registration document sync");
+
+    joining = connect(env.wsUrl, host.accessToken);
+    await once(joining, "open");
+    await secondJoinStarted;
+
+    const ownerClosed = once(owner, "close");
+    const joiningClosed = once(joining, "close");
+    failNextStateRead = true;
+    await subscription.onEvent({
+      eventId: "document.updated:registration-cleanup-race",
+      type: "document.updated",
+      aggregateId: "document:registration-cleanup-race",
+      sequence: 1,
+      payload: {
+        sessionId: host.sessionId,
+        documentId: "registration-cleanup-race",
+        sequence: 1
+      }
+    });
+    await Promise.all([ownerClosed, joiningClosed]);
+    assert.equal(order.includes("cleanup-started"), false,
+      "gateway cleanup must remain queued behind the in-flight registration");
+
+    releaseSecondJoin();
+    await cleanupStarted;
+    assert.ok(order.indexOf("join-2-finished") < order.indexOf("cleanup-started"),
+      "the in-flight lease registration must settle before gateway cleanup begins");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(await presenceRepository.listActive({ sessionId: host.sessionId }), [],
+      "cleanup must remove the just-registered lease before recovery completes");
+  } finally {
+    releaseSecondJoin();
+    owner?.terminate();
+    joining?.terminate();
+    await env.close();
+  }
+});
+
 test("durable transfer commit still updates the gateway and peers when the sender disconnects during persistence", { timeout: 20000 }, async () => {
   const documentRepository = new InMemoryDocumentRepository();
   const originalStoreSnapshot = documentRepository.storeSnapshot.bind(documentRepository);
