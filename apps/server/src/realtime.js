@@ -751,7 +751,7 @@ export function attachRealtime(server, {
         return;
       }
       if (participant.role === "viewer") {
-        sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.");
+        sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.", { transferId: payload.transferId });
         return;
       }
       socket.transferAssembler.start(payload);
@@ -764,7 +764,7 @@ export function attachRealtime(server, {
         return;
       }
       if (participant.role === "viewer") {
-        sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.");
+        sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.", { transferId: payload.transferId });
         return;
       }
       socket.transferAssembler.addChunk(payload);
@@ -782,11 +782,11 @@ export function attachRealtime(server, {
 
     if (type === "document.transfer.complete") {
       if (!allowTransferOperation(socket, "control")) {
-        sendProtocolError(socket, socket.sessionId, "RATE_LIMITED", "Too many transfer control messages; retry later.");
+        sendProtocolError(socket, socket.sessionId, "RATE_LIMITED", "Too many transfer control messages; retry later.", { transferId: payload.transferId });
         return;
       }
       if (participant.role === "viewer") {
-        sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.");
+        sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.", { transferId: payload.transferId });
         return;
       }
       const transferredUpdate = socket.transferAssembler.complete(payload);
@@ -1145,7 +1145,9 @@ export function attachRealtime(server, {
           });
           if (!allowed) {
             sendProtocolError(socket, identity.sessionId, "RATE_LIMITED",
-              "Realtime participant rate limit exceeded across gateways.");
+              "Realtime participant rate limit exceeded across gateways.",
+              message.type.startsWith("document.transfer.") && typeof message.payload?.transferId === "string"
+                ? { transferId: message.payload.transferId } : {});
             return;
           }
         }
