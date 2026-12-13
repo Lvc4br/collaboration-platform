@@ -85,3 +85,39 @@ test("recovery journal rejects invalid operation IDs and oversized pending state
     );
   });
 });
+
+
+test("exports all recovery journals without modifying or deleting source journals", async () => {
+  await withStore(async (store) => {
+    const sessionA = randomUUID();
+    const sessionB = randomUUID();
+    const operationA = { operationId: randomUUID(), bytes: new Uint8Array([1, 2, 3]) };
+    const operationB = { operationId: randomUUID(), bytes: new Uint8Array([4, 5, 6]) };
+    await store.save(sessionA, "src/a.js", [operationA]);
+    await store.save(sessionB, "src/b.js", [operationB]);
+
+    const exported = await store.exportAll();
+    assert.equal(exported.schemaVersion, 1);
+    assert.equal(exported.journals.length, 2);
+    const first = exported.journals.find((journal) => journal.sessionId === sessionA);
+    const second = exported.journals.find((journal) => journal.sessionId === sessionB);
+    assert.equal(first.operations[0].operationId, operationA.operationId);
+    assert.deepEqual([...Buffer.from(first.operations[0].updateBase64, "base64")], [1, 2, 3]);
+    assert.equal(second.operations[0].operationId, operationB.operationId);
+    assert.deepEqual([...Buffer.from(second.operations[0].updateBase64, "base64")], [4, 5, 6]);
+
+    assert.equal((await store.load(sessionA, "src/a.js")).length, 1);
+    assert.equal((await store.load(sessionB, "src/b.js")).length, 1);
+  });
+});
+
+test("recovery export fails closed when any journal is corrupted", async () => {
+  await withStore(async (store, root) => {
+    const sessionId = randomUUID();
+    const documentId = "src/corrupt-export.js";
+    await fs.mkdir(path.join(root, "document-recovery"), { recursive: true });
+    await fs.writeFile(store.filePath(sessionId, documentId), "{broken", "utf8");
+    await assert.rejects(store.exportAll(), /Cannot export corrupted recovery journal/);
+    assert.equal(await fs.readFile(store.filePath(sessionId, documentId), "utf8"), "{broken");
+  });
+});
