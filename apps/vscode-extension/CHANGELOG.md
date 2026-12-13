@@ -18,6 +18,7 @@ This project is pre-alpha. Versions and features may change before the first sta
 - Improve VSIX packaging validation and localization coverage.
 - Add a 128×128 PNG extension icon and declare it in the VS Code extension manifest.
 - Include the extension changelog and repository NOTICE in the staged VSIX contents.
+- Add a root `npm run prepare:vsix` command that completes verification before creating the VSIX.
 - Remove any previous VSIX before packaging and fail if VSCE does not produce a non-empty artifact; add a regression test for stale-artifact prevention.
 - Complete clean-install, upgrade, and two-computer acceptance testing before Marketplace publication.
 
