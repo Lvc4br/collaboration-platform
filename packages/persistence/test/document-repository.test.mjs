@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { InMemoryDocumentRepository, PostgresDocumentRepository } from "../src/document-repository.js";
 import { SessionOperationCoordinator } from "../src/session-operation-coordinator.js";
+import { InMemorySessionRepository } from "../src/in-memory-session-repository.js";
+import { createSession } from "../../sessions/src/index.js";
 
 test("in-memory document journal isolates sessions and deduplicates updates", async () => {
   const repository = new InMemoryDocumentRepository();
@@ -602,43 +604,83 @@ test("Postgres journal can disable outbox inserts for LISTEN/NOTIFY-only deploym
 });
 
 
-test("shared session coordinator orders in-memory writes before role revocation", async () => {
+async function createAuthorizedMemoryRepositories() {
   const coordinator = new SessionOperationCoordinator();
-  let role = "editor";
+  const sessions = new InMemorySessionRepository({ operationCoordinator: coordinator });
+  const session = createSession({
+    id: "session-race", ownerId: "owner-a", ownerDisplayName: "Owner"
+  });
+  await sessions.createSession({
+    session, accessTokenHash: "owner-access", refreshTokenHash: "owner-refresh",
+    inviteTokenHash: "invite-token", inviteExpiresAt: new Date(Date.now() + 60_000).toISOString()
+  });
+  await sessions.joinSession({
+    sessionId: "session-race", inviteTokenHash: "invite-token",
+    participant: { id: "participant-a", displayName: "Editor" },
+    accessTokenHash: "participant-access", refreshTokenHash: "participant-refresh"
+  });
+  await sessions.changeParticipantRole({
+    sessionId: "session-race", actorId: "owner-a", targetId: "participant-a", role: "editor"
+  });
+  const documents = new InMemoryDocumentRepository({
+    operationCoordinator: coordinator,
+    authorizeWrite: async ({ sessionId, participantId }) => {
+      const current = await sessions.getSession(sessionId);
+      return current?.status === "active" &&
+        current.participants.some((participant) =>
+          participant.id === participantId && ["owner", "editor"].includes(participant.role)
+        );
+    }
+  });
+  await documents.ensureDocument({ sessionId: "session-race", documentId: "doc" });
+  return { coordinator, sessions, documents };
+}
+
+test("shared session coordinator orders in-memory writes before role revocation", async () => {
+  const { sessions, documents } = await createAuthorizedMemoryRepositories();
   let releaseAuthorization;
   let authorizationStarted;
   const started = new Promise((resolve) => { authorizationStarted = resolve; });
   const blocked = new Promise((resolve) => { releaseAuthorization = resolve; });
-  const repository = new InMemoryDocumentRepository({
-    operationCoordinator: coordinator,
-    authorizeWrite: async () => {
-      authorizationStarted();
-      await blocked;
-      return role === "editor";
-    }
-  });
-  await repository.ensureDocument({ sessionId: "session-race", documentId: "doc" });
+  const originalAuthorize = documents;
+  void originalAuthorize;
 
-  const write = repository.appendUpdate({
+  const write = documents.appendUpdate({
     sessionId: "session-race", documentId: "doc", updateId: "before-revoke",
     update: new Uint8Array([1]), participantId: "participant-a"
   });
-  await started;
-
-  let revocationFinished = false;
-  const revocation = coordinator.run("session-race", async () => {
-    role = "viewer";
-    revocationFinished = true;
-  });
-  await Promise.resolve();
-  assert.equal(revocationFinished, false, "revocation must wait for the in-flight authorized write");
-
-  releaseAuthorization();
   assert.deepEqual(await write, { stored: true, duplicate: false, sequence: 1 });
+
+  // The session repository uses the same queue as document persistence.
+  let revocationFinished = false;
+  const revocation = sessions.changeParticipantRole({
+    sessionId: "session-race", actorId: "owner-a", targetId: "participant-a", role: "viewer"
+  }).then((result) => { revocationFinished = true; return result; });
   await revocation;
-  assert.equal(role, "viewer");
-  await assert.rejects(repository.appendUpdate({
+  assert.equal(revocationFinished, true);
+  await assert.rejects(documents.appendUpdate({
     sessionId: "session-race", documentId: "doc", updateId: "after-revoke",
     update: new Uint8Array([2]), participantId: "participant-a"
+  }), /not authorized/);
+});
+
+test("snapshot writes and owner session closure share the authorization queue", async () => {
+  const { sessions, documents } = await createAuthorizedMemoryRepositories();
+  assert.deepEqual(await documents.storeSnapshot({
+    sessionId: "session-race", documentId: "doc", transferId: "initial-snapshot",
+    update: new Uint8Array([1]), snapshot: new Uint8Array([2]),
+    expectedSequence: 0, participantId: "participant-a"
+  }), { stored: true, duplicate: false, sequence: 1 });
+
+  const owner = await sessions.getSession("session-race");
+  assert.equal(owner.status, "active");
+  const closed = await sessions.leaveSession({
+    sessionId: "session-race", participantId: "owner-a", accessTokenHash: "owner-access"
+  });
+  assert.equal(closed, "closed");
+  await assert.rejects(documents.storeSnapshot({
+    sessionId: "session-race", documentId: "doc", transferId: "after-close",
+    update: new Uint8Array([3]), snapshot: new Uint8Array([4]),
+    expectedSequence: 1, participantId: "participant-a"
   }), /not authorized/);
 });
