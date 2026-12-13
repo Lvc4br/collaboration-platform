@@ -708,6 +708,78 @@ test("document update ACK is sent only after durable append and duplicate retrie
   }
 });
 
+test("duplicate update retry reconciles missing cross-gateway commits before fan-out", { timeout: 15000 }, async () => {
+  const documentRepository = new InMemoryDocumentRepository();
+  const env = await setup({ documentRepository });
+  const remoteSource = createSharedDocument();
+  const retrySource = createSharedDocument();
+  const observerReplica = createSharedDocument();
+  let owner;
+  let observer;
+  try {
+    const host = await createSession(env.baseUrl);
+    owner = connect(env.wsUrl, host.accessToken);
+    const ownerQueue = createMessageQueue(owner);
+    await once(owner, "open");
+    await ownerQueue.next("duplicate reconciliation owner snapshot");
+    observer = connect(env.wsUrl, host.accessToken);
+    const observerQueue = createMessageQueue(observer);
+    await once(observer, "open");
+    await observerQueue.next("duplicate reconciliation observer snapshot");
+
+    for (const [socket, queue] of [[owner, ownerQueue], [observer, observerQueue]]) {
+      sendEnvelope(socket, "document.open", { documentId: "duplicate-reconcile" }, host.sessionId);
+      assert.equal((await queue.next("duplicate reconciliation document sync")).type, "document.sync.response");
+    }
+
+    remoteSource.getText().insert(0, "committed on another gateway ");
+    retrySource.getText().insert(0, "retried operation ");
+    const remoteUpdate = Buffer.from(remoteSource.encodeState());
+    const retryUpdate = Buffer.from(retrySource.encodeState());
+    const operationId = "4a1c9d20-8b73-4e65-a102-7c9d8e6f5a40";
+    const updateId = createHash("sha256")
+      .update(`${host.participantId}:${operationId}`).digest("hex");
+
+    const remoteCommit = await documentRepository.appendUpdate({
+      sessionId: host.sessionId, documentId: "duplicate-reconcile",
+      updateId: "remote-gateway-commit", update: remoteUpdate, expectedSequence: 0
+    });
+    assert.equal(remoteCommit.sequence, 1);
+    const originalCommit = await documentRepository.appendUpdate({
+      sessionId: host.sessionId, documentId: "duplicate-reconcile",
+      updateId, update: retryUpdate, expectedSequence: 1
+    });
+    assert.equal(originalCommit.sequence, 2);
+
+    sendEnvelope(owner, "document.update", {
+      documentId: "duplicate-reconcile", operationId,
+      updateBase64: retryUpdate.toString("base64"), clientSequence: 1
+    }, host.sessionId);
+
+    const ack = await ownerQueue.next("duplicate reconciliation operation ACK");
+    assert.equal(ack.type, "document.update.ack");
+    assert.equal(ack.payload.serverSequence, 2);
+
+    const fanout = await observerQueue.next("duplicate reconciliation durable fan-out");
+    assert.equal(fanout.type, "document.update");
+    observerReplica.applyUpdate(new Uint8Array(Buffer.from(fanout.payload.updateBase64, "base64")));
+    assert.match(observerReplica.getText().toString(), /committed on another gateway/);
+    assert.match(observerReplica.getText().toString(), /retried operation/);
+
+    const durable = await documentRepository.getDocumentState({
+      sessionId: host.sessionId, documentId: "duplicate-reconcile"
+    });
+    assert.equal(durable.updates.length, 2);
+  } finally {
+    owner?.close();
+    observer?.close();
+    remoteSource.destroy();
+    retrySource.destroy();
+    observerReplica.destroy();
+    await env.close();
+  }
+});
+
 test("document updates are replayed after the realtime gateway restarts", { timeout: 15000 }, async () => {
   const sessionRepository = new InMemorySessionRepository();
   const documentRepository = new InMemoryDocumentRepository();
