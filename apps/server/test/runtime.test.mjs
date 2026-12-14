@@ -32,6 +32,20 @@ test("runtime factory prepares HTTP and realtime without binding a port", async 
   assert.equal(runtime.server.listening, false);
 });
 
+test("runtime factory rejects malformed integer configuration instead of truncating it", async () => {
+  const { readRuntimeConfig } = await import("../src/runtime.js");
+  for (const value of ["32garbage", "1.5", "1e2", "-1", ""]) {
+    assert.throws(
+      () => readRuntimeConfig({
+        NODE_ENV: "test",
+        COLLABORATION_STORAGE: "memory",
+        COLLABORATION_MAX_CONNECTIONS_PER_SESSION: value
+      }),
+      /COLLABORATION_MAX_CONNECTIONS_PER_SESSION/
+    );
+  }
+});
+
 test("runtime factory rejects in-memory storage in production", async () => {
   await assert.rejects(
     createRuntimeServer({
