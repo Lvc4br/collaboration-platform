@@ -12,7 +12,7 @@ export function createShutdownCoordinator({ waitForStartup, close, log = () => {
     if (shutdownPromise) return shutdownPromise;
     log(signal);
     shutdownPromise = (async () => {
-      await waitForStartup().catch(() => {});
+      await Promise.resolve().then(waitForStartup).catch(() => {});
       await close();
     })();
     return shutdownPromise;
