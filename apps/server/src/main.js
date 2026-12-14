@@ -9,7 +9,8 @@ const host = process.env.HOST ??
   (process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1");
 
 let runtime;
-let shuttingDown = false;
+let startupPromise;
+let shutdownPromise;
 
 async function start() {
   runtime = await createRuntimeServer();
@@ -24,17 +25,23 @@ async function start() {
     ":" + port + " (storage: " + runtime.storageMode + ")" + String.fromCharCode(10));
 }
 
-async function shutdown(signal) {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  process.stdout.write("Received " + signal + "; shutting down.\n");
-  await runtime?.close();
+function shutdown(signal) {
+  if (shutdownPromise) return shutdownPromise;
+  process.stdout.write("Received " + signal + "; shutting down.\\n");
+  shutdownPromise = (async () => {
+    // A signal can arrive while PostgreSQL migrations or realtime startup are
+    // still in progress. Wait for startup to settle before closing its resources.
+    await startupPromise?.catch(() => {});
+    await runtime?.close();
+  })();
+  return shutdownPromise;
 }
 
 process.once("SIGINT", () => void shutdown("SIGINT").then(() => process.exit(0)));
 process.once("SIGTERM", () => void shutdown("SIGTERM").then(() => process.exit(0)));
 
-start().catch(async (error) => {
+startupPromise = start();
+startupPromise.catch(async (error) => {
   process.stderr.write("Server startup failed: " + error.message + String.fromCharCode(10));
   await runtime?.close().catch(() => {});
   process.exitCode = 1;
