@@ -20,7 +20,7 @@ import {
 function readInteger(env, name, fallback, { min, max, description = name } = {}) {
   const rawValue = env[name] ?? String(fallback);
   const value = Number(rawValue);
-  if (typeof rawValue !== "string" || !/^\\d+$/.test(rawValue) ||
+  if (typeof rawValue !== "string" || !/^[0-9]+$/.test(rawValue) ||
       !Number.isSafeInteger(value) || value < min || value > max) {
     throw new Error(`${description} must be an integer between ${min} and ${max}.`);
   }
