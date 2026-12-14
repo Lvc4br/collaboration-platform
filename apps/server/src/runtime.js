@@ -18,8 +18,10 @@ import {
 } from "../../../packages/persistence/src/index.js";
 
 function readInteger(env, name, fallback, { min, max, description = name } = {}) {
-  const value = Number.parseInt(env[name] ?? String(fallback), 10);
-  if (!Number.isInteger(value) || value < min || value > max) {
+  const rawValue = env[name] ?? String(fallback);
+  const value = Number(rawValue);
+  if (typeof rawValue !== "string" || !/^\\d+$/.test(rawValue) ||
+      !Number.isSafeInteger(value) || value < min || value > max) {
     throw new Error(`${description} must be an integer between ${min} and ${max}.`);
   }
   return value;
