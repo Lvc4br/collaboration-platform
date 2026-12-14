@@ -12,7 +12,7 @@ async function inspectSecretPath(path) {
   try {
     const stat = await lstat(path);
     if (stat.isSymbolicLink() || !stat.isFile() || stat.nlink !== 1) {
-      throw new Error(`Refusing to use a unsafe secret path: ${path}`);
+      throw new Error(`Refusing to use an unsafe secret path: ${path}`);
     }
     return stat;
   } catch (error) {
