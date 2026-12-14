@@ -51,6 +51,17 @@ test("shutdown still closes runtime resources when startup fails", async () => {
   assert.equal(closeCalls, 1);
 });
 
+test("shutdown still closes runtime resources when startup throws synchronously", async () => {
+  let closeCalls = 0;
+  const shutdown = createShutdownCoordinator({
+    waitForStartup: () => { throw new Error("synchronous startup failure"); },
+    close: async () => { closeCalls += 1; }
+  });
+
+  await shutdown("SIGTERM");
+  assert.equal(closeCalls, 1);
+});
+
 test("shutdown rejects invalid lifecycle callbacks", () => {
   assert.throws(
     () => createShutdownCoordinator({ waitForStartup: null, close: () => {} }),
