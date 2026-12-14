@@ -1,4 +1,5 @@
 import { createRuntimeServer } from "./runtime.js";
+import { createShutdownCoordinator } from "./shutdown.js";
 
 const port = Number.parseInt(process.env.PORT ?? "4317", 10);
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -25,17 +26,11 @@ async function start() {
     ":" + port + " (storage: " + runtime.storageMode + ")" + String.fromCharCode(10));
 }
 
-function shutdown(signal) {
-  if (shutdownPromise) return shutdownPromise;
-  process.stdout.write("Received " + signal + "; shutting down.\\n");
-  shutdownPromise = (async () => {
-    // A signal can arrive while PostgreSQL migrations or realtime startup are
-    // still in progress. Wait for startup to settle before closing its resources.
-    await startupPromise?.catch(() => {});
-    await runtime?.close();
-  })();
-  return shutdownPromise;
-}
+const shutdown = createShutdownCoordinator({
+  waitForStartup: () => startupPromise ?? Promise.resolve(),
+  close: () => runtime?.close(),
+  log: (signal) => process.stdout.write("Received " + signal + "; shutting down.\\n")
+});
 
 process.once("SIGINT", () => void shutdown("SIGINT").then(() => process.exit(0)));
 process.once("SIGTERM", () => void shutdown("SIGTERM").then(() => process.exit(0)));
