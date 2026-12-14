@@ -11,7 +11,6 @@ const host = process.env.HOST ??
 
 let runtime;
 let startupPromise;
-let shutdownPromise;
 
 async function start() {
   runtime = await createRuntimeServer();
@@ -29,11 +28,21 @@ async function start() {
 const shutdown = createShutdownCoordinator({
   waitForStartup: () => startupPromise ?? Promise.resolve(),
   close: () => runtime?.close(),
-  log: (signal) => process.stdout.write("Received " + signal + "; shutting down.\\n")
+  log: (signal) => process.stdout.write("Received " + signal + "; shutting down.\n")
 });
 
-process.once("SIGINT", () => void shutdown("SIGINT").then(() => process.exit(0)));
-process.once("SIGTERM", () => void shutdown("SIGTERM").then(() => process.exit(0)));
+function handleSignal(signal) {
+  void shutdown(signal).then(
+    () => process.exit(0),
+    (error) => {
+      process.stderr.write("Server shutdown failed: " + error.message + String.fromCharCode(10));
+      process.exit(1);
+    }
+  );
+}
+
+process.once("SIGINT", () => handleSignal("SIGINT"));
+process.once("SIGTERM", () => handleSignal("SIGTERM"));
 
 startupPromise = start();
 startupPromise.catch(async (error) => {
