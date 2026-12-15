@@ -52,9 +52,12 @@ After confirming DNS and firewall configuration, run:
     docker compose ps
     docker compose logs -f server
 
-Verify the health endpoint over HTTPS:
+Verify application liveness and dependency readiness over HTTPS:
 
     curl -fsS https://your-domain.example/health
+    curl -fsS https://your-domain.example/ready
+
+The /health endpoint confirms that the process is responding. Use /ready to confirm PostgreSQL is reachable before accepting collaboration traffic; it returns HTTP 503 while the database probe fails.
 
 The application container is reachable from Caddy on the private Compose network. Keep port 4317 private. PostgreSQL has no published host port.
 
