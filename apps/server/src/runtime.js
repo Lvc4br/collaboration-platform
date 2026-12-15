@@ -37,6 +37,9 @@ export function readRuntimeConfig(env) {
     throw new Error("Production deployments must use PostgreSQL persistence.");
   }
 
+  const httpShutdownTimeoutMs = readInteger(env, "COLLABORATION_HTTP_SHUTDOWN_TIMEOUT_MS", 10000, {
+    min: 100, max: 120000
+  });
   const maxPendingUpgrades = readInteger(env, "COLLABORATION_MAX_PENDING_UPGRADES", 64, {
     min: 1, max: 1000
   });
@@ -120,6 +123,7 @@ export function readRuntimeConfig(env) {
     upstashPollIntervalMs,
     upstashGapCheckIntervalMs,
     terminalEnabled,
+    httpShutdownTimeoutMs,
     maxPendingUpgrades,
     maxConnectionsPerSession,
     maxTotalConnections,
@@ -265,7 +269,20 @@ export async function createRuntimeServer({
           // tearing down realtime subscriptions or the shared database pool.
           if (server.listening) {
             await new Promise((resolve, reject) => {
-              server.close((error) => error ? reject(error) : resolve());
+              let settled = false;
+              let forceCloseTimer;
+              const finish = (error) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(forceCloseTimer);
+                if (error) reject(error);
+                else resolve();
+              };
+              forceCloseTimer = setTimeout(() => {
+                // Do not let stalled HTTP requests hold process shutdown forever.
+                server.closeAllConnections();
+              }, config.httpShutdownTimeoutMs);
+              server.close(finish);
             });
           }
           await realtime.close();
