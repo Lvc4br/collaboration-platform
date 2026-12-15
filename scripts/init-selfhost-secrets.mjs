@@ -64,6 +64,7 @@ async function installSecrets(entries) {
         if (!entry.existingStat) continue;
         const backupPath = temporaryPath("secret-backup");
         await link(entry.destinationPath, backupPath);
+        backups.push({ backupPath, destinationPath: entry.destinationPath });
         const backupStat = await lstat(backupPath);
         if (backupStat.dev !== entry.existingStat.dev ||
             backupStat.ino !== entry.existingStat.ino ||
@@ -71,7 +72,6 @@ async function installSecrets(entries) {
           await unlink(backupPath).catch(() => {});
           throw new Error("A secret path changed during rotation; refusing to replace it.");
         }
-        backups.push({ backupPath, destinationPath: entry.destinationPath });
       }
 
       for (const entry of entries) {
@@ -87,7 +87,6 @@ async function installSecrets(entries) {
       }
     }
 
-    await Promise.all(backups.map(({ backupPath }) => unlink(backupPath)));
   } catch (error) {
     const rollbackErrors = [];
     if (force) {
@@ -121,9 +120,7 @@ async function installSecrets(entries) {
     }
     throw error;
   } finally {
-    await Promise.all(backups
-      .filter((item) => !item.restored)
-      .map(({ backupPath }) => unlink(backupPath).catch(() => {})));
+    await Promise.all(backups.map(({ backupPath }) => unlink(backupPath).catch(() => {})));
   }
 }
 
