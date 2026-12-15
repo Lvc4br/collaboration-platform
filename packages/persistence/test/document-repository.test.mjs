@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { InMemoryDocumentRepository, PostgresDocumentRepository } from "../src/document-repository.js";
 import { SessionOperationCoordinator } from "../src/session-operation-coordinator.js";
 import { InMemorySessionRepository } from "../src/in-memory-session-repository.js";
+import { PostgresSessionRepository } from "../src/postgres-session-repository.js";
 import { createSession } from "../../sessions/src/index.js";
 
 test("in-memory document journal isolates sessions and deduplicates updates", async () => {
@@ -941,4 +942,73 @@ test("in-memory authorized repository requires an explicitly shared coordinator"
   assert.throws(() => new InMemoryDocumentRepository({
     authorizeWrite: async () => true
   }), /operationCoordinator is required/);
+});
+
+test("Postgres document repository discards a client when rollback fails", async () => {
+  const originalError = new Error("authorization query failed");
+  const rollbackError = new Error("connection lost during rollback");
+  let releasedWith;
+  const client = {
+    async query(sql) {
+      if (sql === "BEGIN") return { rows: [] };
+      if (sql.includes("FOR SHARE OF s, p")) throw originalError;
+      if (sql === "ROLLBACK") throw rollbackError;
+      throw new Error("Unexpected query: " + sql);
+    },
+    release(error) { releasedWith = error; }
+  };
+  const repository = new PostgresDocumentRepository({
+    async connect() { return client; }
+  });
+
+  await assert.rejects(repository.appendUpdate({
+    sessionId: "session-a",
+    documentId: "doc",
+    updateId: "update-1",
+    update: new Uint8Array([1]),
+    participantId: "participant-a"
+  }), (error) => {
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.cause, originalError);
+    assert.deepEqual(error.errors, [originalError, rollbackError]);
+    return true;
+  });
+  assert.equal(releasedWith, rollbackError);
+});
+
+test("Postgres session repository discards a client when rollback fails", async () => {
+  const originalError = new Error("insert failed");
+  const rollbackError = new Error("connection lost during rollback");
+  let releasedWith;
+  const client = {
+    async query(sql) {
+      if (sql === "BEGIN") return { rows: [] };
+      if (sql === "ROLLBACK") throw rollbackError;
+      throw originalError;
+    },
+    release(error) { releasedWith = error; }
+  };
+  const repository = new PostgresSessionRepository({
+    async connect() { return client; }
+  });
+  const session = createSession({
+    id: "session-a",
+    ownerId: "owner-a",
+    ownerDisplayName: "Owner"
+  });
+
+  await assert.rejects(repository.createSession({
+    session,
+    accessTokenHash: "a".repeat(64),
+    refreshTokenHash: "b".repeat(64),
+    familyId: "family-a",
+    inviteTokenHash: "c".repeat(64),
+    inviteExpiresAt: new Date(Date.now() + 60_000).toISOString()
+  }), (error) => {
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.cause, originalError);
+    assert.deepEqual(error.errors, [originalError, rollbackError]);
+    return true;
+  });
+  assert.equal(releasedWith, rollbackError);
 });
