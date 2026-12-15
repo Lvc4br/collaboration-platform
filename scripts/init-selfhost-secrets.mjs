@@ -57,6 +57,8 @@ async function removeIfSameFile(path, expectedStat) {
 async function installSecrets(entries) {
   const installed = [];
   const backups = [];
+  let committed = false;
+  let rollbackIncomplete = false;
   try {
     if (force) {
       // Preserve existing directory entries so a failed second rename can roll back the first.
@@ -78,6 +80,7 @@ async function installSecrets(entries) {
         await rename(entry.temporaryPath, entry.destinationPath);
         installed.push(entry.destinationPath);
       }
+      committed = true;
     } else {
       for (const entry of entries) {
         const temporaryStat = await lstat(entry.temporaryPath);
@@ -115,12 +118,15 @@ async function installSecrets(entries) {
       }
     }
     if (rollbackErrors.length) {
+      rollbackIncomplete = true;
       throw new AggregateError([error, ...rollbackErrors],
-        "Secret installation failed and rollback was incomplete.");
+        "Secret installation failed and rollback was incomplete; preserve the .secret-backup files for manual recovery.");
     }
     throw error;
   } finally {
-    await Promise.all(backups.map(({ backupPath }) => unlink(backupPath).catch(() => {})));
+    if (committed || !rollbackIncomplete) {
+      await Promise.all(backups.map(({ backupPath }) => unlink(backupPath).catch(() => {})));
+    }
   }
 }
 
