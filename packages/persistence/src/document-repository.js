@@ -73,16 +73,30 @@ export class PostgresDocumentRepository {
 
   async #transaction(operation) {
     const client = await this.pool.connect();
+    let released = false;
+    const release = (error) => {
+      if (released) return;
+      released = true;
+      client.release(error);
+    };
     try {
       await client.query("BEGIN");
       const result = await operation(client);
       await client.query("COMMIT");
       return result;
     } catch (error) {
-      try { await client.query("ROLLBACK"); } catch { /* preserve original error */ }
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        // Discard a connection whose transaction state could not be reset.
+        release(rollbackError);
+        throw new AggregateError([error, rollbackError], "PostgreSQL transaction failed and rollback could not restore the connection.", {
+          cause: error
+        });
+      }
       throw error;
     } finally {
-      client.release();
+      release();
     }
   }
 
