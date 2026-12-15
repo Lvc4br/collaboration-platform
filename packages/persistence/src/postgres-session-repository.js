@@ -38,10 +38,19 @@ export class PostgresSessionRepository {
       await client.query("COMMIT");
       return result;
     } catch (error) {
-      await client.query("ROLLBACK");
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        // A client whose transaction state cannot be reset must not return to
+        // the pool as if it were healthy. Preserve both failures for diagnosis.
+        client.release(rollbackError);
+        throw new AggregateError([error, rollbackError], "PostgreSQL transaction failed and rollback could not restore the connection.", {
+          cause: error
+        });
+      }
       throw error;
     } finally {
-      client.release();
+      if (!client.released) client.release();
     }
   }
 
