@@ -32,9 +32,9 @@ test("self-host secrets are generated randomly and excluded from source/build co
   assert.match(initializer, /randomBytes\(32\)/);
   assert.match(initializer, /chmod\(directory, 0o700\)/);
   assert.match(initializer, /handle\.chmod\(0o444\)/);
-  assert.match(initializer, /open\(temporaryPath, "wx", 0o600\)/);
-  assert.match(initializer, /await rename\(temporaryPath, destinationPath\)/);
-  assert.match(initializer, /await link\(temporaryPath, destinationPath\)/);
+  assert.match(initializer, /open\(path, "wx", 0o600\)/);
+  assert.match(initializer, /await rename\(entry\.temporaryPath, entry\.destinationPath\)/);
+  assert.match(initializer, /await link\(entry\.temporaryPath, entry\.destinationPath\)/);
   assert.match(gitignore, /\/secrets\//);
   assert.match(dockerignore, /secrets/);
   assert.match(gitignore, /\/backups\//);
