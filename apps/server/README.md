@@ -15,7 +15,8 @@ The server binds to `127.0.0.1:4317` by default in development. Set `PORT` to ch
 
 ## HTTP endpoints
 
-- GET /health
+- GET /health and /live — process liveness only; these remain available while PostgreSQL is down.
+- GET /ready — dependency readiness; returns 503 when the PostgreSQL probe fails.
 - POST /v1/sessions — create a session
 - POST /v1/sessions/:id/join — join with an unexpired invitation token
 - POST /v1/credentials/refresh — rotate a refresh token and issue a new access/refresh pair
