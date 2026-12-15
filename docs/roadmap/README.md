@@ -15,8 +15,9 @@ This roadmap is directional. Milestones must be decomposed into reviewed issues 
 - [x] Local-only HTTP session API.
 - [x] Repository contract and in-memory adapter.
 - [x] PostgreSQL relational schema and transactional adapter.
+- [x] Environment-based PostgreSQL bootstrap.
+- [x] Advisory-lock-protected SQL migration runner.
 - [x] Persistence adapter tests for token revocation and access control.
-- [ ] PostgreSQL driver/bootstrap integration and migration runner.
 - [ ] Durable integration tests against PostgreSQL.
 - [ ] Hardened account authentication and rate limiting.
 - [ ] WebSocket transport, presence fan-out, and CRDT synchronization.

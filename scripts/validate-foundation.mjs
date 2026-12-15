@@ -7,6 +7,7 @@ const required = [
   "packages/sessions/src/index.js", "packages/sessions/src/index.d.ts",
   "packages/persistence/src/index.js",
   "packages/persistence/src/postgres-session-repository.js",
+  "packages/persistence/src/migrate.js", "packages/persistence/src/bootstrap.js",
   "packages/persistence/migrations/001_initial.sql",
   "apps/server/src/index.js", "apps/server/src/main.js"
 ];

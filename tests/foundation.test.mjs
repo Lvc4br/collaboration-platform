@@ -12,6 +12,6 @@ test("package metadata identifies project and license", async () => {
 test("README accurately describes the persistence integration status", async () => {
   const readme = await readFile(new URL("../README.md", import.meta.url), "utf8");
   assert.match(readme, /pre-alpha/i);
-  assert.match(readme, /default server still uses in-memory storage/i);
-  assert.match(readme, /PostgreSQL is not yet selected by the bootstrap/i);
+  assert.match(readme, /PostgreSQL is opt-in through `DATABASE_URL`/i);
+  assert.match(readme, /migration runner/i);
 });
