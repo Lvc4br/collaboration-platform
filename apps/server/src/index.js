@@ -80,7 +80,8 @@ export function createCollaborationServer({
   onOutboxDispatch,
   onOutboxListDeadLetters,
   onOutboxReplayDeadLetter,
-  outboxDispatchSecret
+  outboxDispatchSecret,
+  onReadinessCheck = async () => true
 } = {}) {
   if (!Number.isSafeInteger(invitationLifetimeMs) ||
       invitationLifetimeMs < 5 * 60 * 1000 ||
@@ -105,6 +106,7 @@ export function createCollaborationServer({
     throw new RangeError("accessTokenLifetimeMs must be at least 1 minute and no greater than refreshAbsoluteLifetimeMs.");
   }
   if (typeof now !== "function") throw new TypeError("now must be a function.");
+  if (typeof onReadinessCheck !== "function") throw new TypeError("onReadinessCheck must be a function.");
   const outboxOperatorConfigured = onOutboxListDeadLetters !== undefined || onOutboxReplayDeadLetter !== undefined;
   if ((onOutboxDispatch === undefined) !== (outboxDispatchSecret === undefined) ||
       (outboxOperatorConfigured && (!onOutboxListDeadLetters || !onOutboxReplayDeadLetter || !outboxDispatchSecret))) {
@@ -171,8 +173,21 @@ export function createCollaborationServer({
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
       const path = url.pathname;
 
-      if (request.method === "GET" && path === "/health") {
+      if (request.method === "GET" && (path === "/health" || path === "/live")) {
         return send(response, 200, { status: "ok", service: "collaboration-platform-server" });
+      }
+
+      if (request.method === "GET" && path === "/ready") {
+        try {
+          const ready = await onReadinessCheck();
+          if (ready === false) throw new Error("Readiness check failed.");
+          return send(response, 200, { status: "ready", service: "collaboration-platform-server" });
+        } catch {
+          return send(response, 503, {
+            status: "not_ready",
+            service: "collaboration-platform-server"
+          });
+        }
       }
 
       if ((request.method === "GET" || request.method === "POST") &&
