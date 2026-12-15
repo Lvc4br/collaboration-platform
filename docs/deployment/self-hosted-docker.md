@@ -19,7 +19,7 @@ From the repository root:
 npm run selfhost:init
 docker compose up --build -d
 docker compose ps
-curl http://127.0.0.1:4317/health
+curl --fail http://127.0.0.1:4317/ready
 ```
 
 The initializer generates a random 256-bit PostgreSQL password and a matching connection URL under `./secrets/`. The secret directory is restricted to the owner (0700); files are read-only (0444) so the non-root container user can read Compose's bind-mounted file secrets. On systems with POSIX permissions, other host users cannot traverse the secret directory. The directory is excluded from Git and Docker build contexts. Do not copy these files into tickets, chat, or source control.
@@ -129,7 +129,7 @@ The realtime gateway limits each session to 32 simultaneous WebSocket connection
 - All Linux capabilities dropped and `no-new-privileges` enabled.
 - PostgreSQL is not published to the host.
 - Database credentials are mounted as read-only Compose secrets.
-- Health checks gate server startup on database readiness.
+- Docker and Compose health checks use `/ready`, which verifies PostgreSQL availability; `/health` and `/live` report process liveness only.
 - The app is loopback-bound on the host.
 
 ## Current limitations
