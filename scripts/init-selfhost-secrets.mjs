@@ -12,6 +12,16 @@ function temporaryPath(prefix) {
   return resolve(directory, `.${prefix}-${randomBytes(16).toString("hex")}.tmp`);
 }
 
+async function removeTemporaryFile(path, label) {
+  try {
+    await unlink(path);
+  } catch (error) {
+    if (error.code !== "ENOENT") {
+      process.stderr.write(`Warning: could not remove ${label} ${path}: ${error.message}\n`);
+    }
+  }
+}
+
 async function inspectSecretPath(path) {
   try {
     const stat = await lstat(path);
@@ -38,7 +48,7 @@ async function prepareSecret(content) {
     return path;
   } catch (error) {
     await handle?.close().catch(() => {});
-    await unlink(path).catch(() => {});
+    await removeTemporaryFile(path, "secret staging file");
     throw error;
   }
 }
@@ -125,7 +135,7 @@ async function installSecrets(entries) {
     throw error;
   } finally {
     if (committed || !rollbackIncomplete) {
-      await Promise.all(backups.map(({ backupPath }) => unlink(backupPath).catch(() => {})));
+      await Promise.all(backups.map(({ backupPath }) => removeTemporaryFile(backupPath, "secret backup")));
     }
   }
 }
@@ -155,7 +165,7 @@ try {
   })));
   temporaryPaths.length = 0;
 } finally {
-  await Promise.all(temporaryPaths.map((path) => unlink(path).catch(() => {})));
+  await Promise.all(temporaryPaths.map((path) => removeTemporaryFile(path, "secret staging file")));
 }
 
 process.stdout.write("Generated local Docker Compose secrets in ./secrets/.\n");
