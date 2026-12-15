@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile, mkdtemp, mkdir, rm, symlink, link, writeFile } from "node:fs/promises";
+import { readFile, readdir, stat, mkdtemp, mkdir, rm, symlink, link, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,6 +38,39 @@ test("self-host secrets are generated randomly and excluded from source/build co
   assert.match(dockerignore, /secrets/);
   assert.match(gitignore, /\/backups\//);
   assert.match(dockerignore, /backups/);
+});
+
+test("self-host secret creation and rotation install complete files atomically", async () => {
+  const root = await mkdtemp(join(tmpdir(), "collaboration-secret-rotation-"));
+  const secrets = join(root, "secrets");
+  const initializer = fileURLToPath(new URL("../scripts/init-selfhost-secrets.mjs", import.meta.url));
+  const run = (args = []) => spawnSync(process.execPath, [initializer, ...args], {
+    cwd: root,
+    encoding: "utf8"
+  });
+  try {
+    const created = run();
+    assert.equal(created.status, 0, created.stderr);
+    const firstPassword = await readFile(join(secrets, "postgres_password"), "utf8");
+    const firstUrl = await readFile(join(secrets, "database_url"), "utf8");
+    assert.match(firstUrl, new RegExp(firstPassword.trim()));
+    assert.equal((await stat(join(secrets, "postgres_password"))).mode & 0o777, 0o444);
+    assert.equal((await stat(secrets)).mode & 0o777, 0o700);
+
+    const refused = run();
+    assert.notEqual(refused.status, 0, "creation without --force must not overwrite existing secrets");
+    assert.equal(await readFile(join(secrets, "postgres_password"), "utf8"), firstPassword);
+
+    const rotated = run(["--force"]);
+    assert.equal(rotated.status, 0, rotated.stderr);
+    const secondPassword = await readFile(join(secrets, "postgres_password"), "utf8");
+    const secondUrl = await readFile(join(secrets, "database_url"), "utf8");
+    assert.notEqual(secondPassword, firstPassword);
+    assert.match(secondUrl, new RegExp(secondPassword.trim()));
+    assert.deepEqual((await readdir(secrets)).sort(), ["database_url", "postgres_password"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("self-host secret rotation refuses symlinked secret files", async () => {
