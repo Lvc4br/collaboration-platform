@@ -1,0 +1,20 @@
+{
+  "extensionDisplayName": "Plataforma de Colaboração",
+  "extensionDescription": "Colabore em sessões de desenvolvimento no Visual Studio Code.",
+  "activityBarTitle": "Colaboração",
+  "sessionsViewName": "Sessões",
+  "participantsViewName": "Participantes",
+  "startSessionCommand": "Colaboração: Iniciar sessão",
+  "joinSessionCommand": "Colaboração: Entrar em uma sessão",
+  "refreshCommand": "Colaboração: Atualizar",
+  "openSettingsCommand": "Colaboração: Abrir configurações",
+  "leaveSessionCommand": "Colaboração: Sair da sessão",
+  "shareWorkspaceFilesCommand": "Colaboração: Compartilhar arquivos do workspace",
+  "stopSharingWorkspaceFilesCommand": "Colaboração: Parar compartilhamento de arquivos",
+  "changeParticipantRoleCommand": "Colaboração: Alterar papel do participante",
+  "configurationTitle": "Plataforma de Colaboração",
+  "serverUrlDescription": "Endereço do servidor local da Plataforma de Colaboração.",
+  "displayNameDescription": "Nome exibido aos outros participantes da sessão.",
+  "copyInvitationCommand": "Colaboração: Copiar novo convite",
+  "revokeInvitationCommand": "Colaboração: Revogar convite"
+}

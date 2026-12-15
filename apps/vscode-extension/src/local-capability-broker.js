@@ -1,0 +1,188 @@
+export class LocalCapabilityBroker {
+  #authority;
+  #agent;
+  #hostParticipantId;
+  #stopped = false;
+  #stoppedReason = null;
+
+  constructor({ authority, agent, hostParticipantId }) {
+    if (!authority || typeof authority.requestGrant !== "function" ||
+        typeof authority.authorize !== "function" ||
+        typeof authority.getActiveGrants !== "function") {
+      throw new TypeError("A LocalCapabilityAuthority instance is required.");
+    }
+    if (!agent || typeof agent.registerGrant !== "function" ||
+        typeof agent.authorize !== "function" ||
+        typeof agent.revokeGrant !== "function" ||
+        typeof agent.emergencyStop !== "function") {
+      throw new TypeError("A connected LocalAgentClient is required.");
+    }
+    if (typeof hostParticipantId !== "string" || hostParticipantId.length === 0) {
+      throw new TypeError("hostParticipantId is required.");
+    }
+    this.#authority = authority;
+    this.#agent = agent;
+    this.#hostParticipantId = hostParticipantId;
+    this.#agent.on?.("agentError", () => {
+      this.#forceStop();
+    });
+    this.#agent.on?.("exit", () => {
+      this.#forceStop();
+    });
+  }
+
+  #assertAvailable() {
+    if (this.#stopped) {
+      const error = new Error("Local capability broker is stopped.");
+      error.code = this.#stoppedReason ?? "BROKER_STOPPED";
+      throw error;
+    }
+    if (this.#agent.ready === false) {
+      this.#forceStop();
+      const error = new Error("Local agent is unavailable; all local grants were revoked.");
+      error.code = "AGENT_UNAVAILABLE";
+      throw error;
+    }
+  }
+
+  #forceStop() {
+    if (this.#stopped) return;
+    this.#stopped = true;
+    this.#stoppedReason = "AGENT_UNAVAILABLE";
+    try {
+      this.#authority.revokeSession({
+        actorParticipantId: this.#hostParticipantId,
+        reasonCode: "host-revoked"
+      });
+    } catch {}
+    this.#agent.forceTerminate?.();
+  }
+
+  async requestGrant(request) {
+    this.#assertAvailable();
+    const grant = await this.#authority.requestGrant(request);
+    try {
+      await this.#agent.registerGrant(grant);
+    } catch (error) {
+      try {
+        this.#authority.revoke({
+          grantId: grant.id,
+          actorParticipantId: this.#hostParticipantId,
+          reasonCode: "host-revoked"
+        });
+      } finally {
+        this.#forceStop();
+      }
+      throw error;
+    }
+    return grant;
+  }
+
+  async authorize(request) {
+    this.#assertAvailable();
+    await this.#authority.authorize(request);
+    try {
+      return await this.#agent.authorize(request);
+    } catch (error) {
+      try {
+        this.#authority.revoke({
+          grantId: request.grantId,
+          actorParticipantId: this.#hostParticipantId,
+          reasonCode: "host-revoked"
+        });
+        await this.#agent.revokeGrant(request.grantId);
+      } catch {
+        this.#forceStop();
+      }
+      throw error;
+    }
+  }
+
+  async revokeGrant(grantId) {
+    const grant = this.#authority.getActiveGrants().find((item) => item.id === grantId);
+    if (!grant) return false;
+    this.#authority.revoke({
+      grantId,
+      actorParticipantId: this.#hostParticipantId,
+      reasonCode: "host-revoked"
+    });
+    try {
+      await this.#agent.revokeGrant(grantId);
+    } catch (error) {
+      this.#forceStop();
+      throw error;
+    }
+    return true;
+  }
+
+  async revokeParticipant(participantId, reasonCode = "participant-left") {
+    const affected = this.#authority.getActiveGrants()
+      .filter((grant) => grant.granteeParticipantId === participantId);
+    const count = this.#authority.revokeParticipant({
+      participantId,
+      actorParticipantId: this.#hostParticipantId,
+      reasonCode
+    });
+    try {
+      for (const grant of affected) await this.#agent.revokeGrant(grant.id);
+    } catch (error) {
+      this.#forceStop();
+      throw error;
+    }
+    return count;
+  }
+
+  async revokeSession(reasonCode = "session-ended") {
+    const affected = this.#authority.getActiveGrants();
+    const count = this.#authority.revokeSession({
+      actorParticipantId: this.#hostParticipantId,
+      reasonCode
+    });
+    try {
+      for (const grant of affected) await this.#agent.revokeGrant(grant.id);
+    } catch (error) {
+      this.#forceStop();
+      throw error;
+    }
+    return count;
+  }
+
+  async emergencyStop() {
+    if (this.#stopped) return false;
+    await this.#authority.emergencyStop({ actorParticipantId: this.#hostParticipantId });
+    try {
+      await this.#agent.emergencyStop();
+      this.#stopped = true;
+      this.#stoppedReason = "EMERGENCY_STOP";
+    } catch {
+      this.#forceStop();
+    }
+    return true;
+  }
+
+  async resetEmergencyStop() {
+    if (!this.#agent.ready) {
+      throw new Error("The local agent must be restarted before capabilities can resume.");
+    }
+    await this.#authority.resetEmergencyStop({
+      actorParticipantId: this.#hostParticipantId
+    });
+    try {
+      await this.#agent.resetEmergencyStop({ locallyApproved: true });
+    } catch (error) {
+      this.#agent.forceTerminate?.();
+      throw error;
+    }
+    this.#stopped = false;
+    this.#stoppedReason = null;
+    return true;
+  }
+
+  getActiveGrants() {
+    return this.#authority.getActiveGrants();
+  }
+
+  get stopped() {
+    return this.#stopped;
+  }
+}

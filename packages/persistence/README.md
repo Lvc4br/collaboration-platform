@@ -5,13 +5,13 @@ Persistence boundary for collaboration sessions.
 ## Adapters
 
 - `InMemorySessionRepository`: deterministic development/test adapter.
-- `PostgresSessionRepository`: adapter for an injected node-postgres compatible pool.
+- `PostgresSessionRepository`, `PostgresDocumentRepository`, and `PostgresPresenceRepository`: adapters for an injected node-postgres compatible pool.
 
 The package intentionally does not install or construct a PostgreSQL driver. The application owns connection configuration, TLS, pool sizing, secrets, and lifecycle.
 
 ## PostgreSQL setup
 
-Apply `migrations/001_initial.sql` to a PostgreSQL database before using the adapter. Then inject a configured `pg.Pool`:
+The server migration runner applies all numbered SQL migrations (currently `001`–`008`) before opening the HTTP listener. Inject the same configured `pg.Pool` into the session, document, and presence repositories:
 
 ```js
 import pg from "pg";
@@ -34,4 +34,56 @@ Session creation, joining, role changes, and leaving use transactions. Operation
 - Use a least-privilege database role.
 - Apply migrations through a controlled deployment process.
 - Back up the database and test restoration.
-- This adapter is not yet wired into the default local server bootstrap; the next integration step will select it from deployment configuration.
+- The production server bootstrap selects PostgreSQL adapters when `COLLABORATION_STORAGE=postgres`; local development defaults to in-memory adapters.
+
+
+## Realtime presence leases
+
+Migration `004_presence_leases.sql` creates per-connection presence leases scoped by gateway, session, and participant. Migration `005_presence_delete_notifications.sql` notifies gateways about cascaded presence removals. Migration `006_document_awareness_leases.sql` adds ephemeral per-connection document cursor/selection state and cascade notifications. Each WebSocket connection receives its own
+UUID lease; this prevents a delayed close event from accidentally removing a
+newer connection for the same participant.
+
+`PostgresPresenceRepository` and `InMemoryPresenceRepository` implement:
+
+- `joinPresence({ gatewayId, connectionId, sessionId, participantId, displayName, role, leaseMs })`
+- `leavePresence({ gatewayId, connectionId })`
+- `heartbeat({ gatewayId, connectionIds, leaseMs })`
+- `setActivity({ gatewayId, connectionId, sessionId, participantId, state, cursor })`
+- `consumeRateLimit({ sessionId, participantId, eventType, limit })` — atomically consumes a participant-wide event budget shared across gateways.
+- `pruneRateLimitBuckets({ limit })` — deletes expired minute buckets in bounded batches.
+- `listActive({ sessionId })` — aggregates active connections and the latest activity state/cursor per participant.
+- `expireLeases({ limit })` — deletes at most 500 expired leases per call by default; the batch limit is configurable from 1 to 5,000.
+- `removeGateway({ gatewayId })`
+
+The default lease duration is 90 seconds and is bounded between 10 seconds and
+10 minutes. A gateway should refresh active leases at min(30 seconds, one-third
+of the TTL), expire abandoned leases periodically, and remove its own leases
+during graceful shutdown. The database foreign keys cascade lease cleanup when a session or
+participant is deleted. Join, leave, expiry, and gateway cleanup publish
+session/participant identifiers on `collaboration_presence_events` in the
+same transaction as the lease mutation; the realtime gateway consumes these events to synchronize room snapshots across instances.
+
+
+Document awareness persistence is ephemeral and tied to a live presence lease:
+
+- `setAwareness({ gatewayId, connectionId, sessionId, participantId, documentId, state })`
+- `removeAwareness({ gatewayId, connectionId, documentId })`
+- `listAwareness({ sessionId, documentId })`
+
+Awareness state is limited to 4 KiB, stored as JSONB, and is not part of the
+durable document journal. It is deleted when its exact connection closes or
+when the parent presence lease expires, leaves, or is removed. The repository
+subscribes to both presence and awareness notification channels. PR #60 wires
+these leases into document open/close and cross-gateway realtime fan-out.
+
+
+## Distributed participant activity
+
+Migration `007_presence_activity_leases.sql` stores ephemeral `active`, `idle`, or `focused` state and an optional editor cursor per live WebSocket connection. Activity rows are tied to the exact presence lease by a composite foreign key and cascade away when that connection leaves or expires.
+
+`setActivity` accepts only an active lease, validates cursor URI/coordinates, and publishes a compact presence notification in the same transaction. `listActive` chooses the most recently updated activity across all active connections for each participant; if that connection closes, another live connection becomes the source, or the participant returns to the default `active` state. Activity data is ephemeral and is never written to the document journal.
+
+
+## Distributed realtime rate limits
+
+Migration `008_realtime_rate_limits.sql` stores fixed UTC-minute buckets keyed by session, participant, and event type. PostgreSQL upserts enforce the limit atomically across all gateway processes; a rejected event does not increment the bucket. The bucket expires after two minutes and gateways prune expired rows in bounded batches. The in-memory adapter implements the same contract for multi-gateway tests.

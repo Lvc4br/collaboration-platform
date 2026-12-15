@@ -1,36 +1,132 @@
+import { randomUUID } from "node:crypto";
 import {
   joinSession as addParticipant,
   leaveSession as removeParticipant,
   changeParticipantRole as updateRole
 } from "../../sessions/src/index.js";
 
+const DEFAULT_ACCESS_LIFETIME_MS = 10 * 60 * 1000;
+const DEFAULT_REFRESH_IDLE_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
+const DEFAULT_REFRESH_ABSOLUTE_LIFETIME_MS = 90 * 24 * 60 * 60 * 1000;
+
 export class InMemorySessionRepository {
   #sessions = new Map();
   #accessTokens = new Map();
   #inviteTokens = new Map();
+  #credentialFamilies = new Map();
+  #refreshTokens = new Map();
+  #now;
 
-  async createSession({ session, accessTokenHash, inviteTokenHash }) {
-    if (this.#sessions.has(session.id)) throw new Error("Session already exists.");
-    this.#sessions.set(session.id, session);
+  constructor({ now = () => Date.now() } = {}) {
+    if (typeof now !== "function") throw new TypeError("now must be a function.");
+    this.#now = now;
+  }
+
+  #createCredentialFamily({
+    sessionId, participantId, accessTokenHash, refreshTokenHash, familyId = randomUUID(),
+    accessLifetimeMs = DEFAULT_ACCESS_LIFETIME_MS,
+    refreshIdleLifetimeMs = DEFAULT_REFRESH_IDLE_LIFETIME_MS,
+    refreshAbsoluteLifetimeMs = DEFAULT_REFRESH_ABSOLUTE_LIFETIME_MS
+  }) {
+    for (const [name, value] of Object.entries({ accessLifetimeMs, refreshIdleLifetimeMs, refreshAbsoluteLifetimeMs })) {
+      if (!Number.isSafeInteger(value) || value < 1) throw new RangeError(`${name} must be a positive safe integer.`);
+    }
+    if (refreshIdleLifetimeMs > refreshAbsoluteLifetimeMs) {
+      throw new RangeError("Refresh inactivity lifetime cannot exceed absolute lifetime.");
+    }
+    const now = this.#now();
+    const absoluteExpiresAt = now + refreshAbsoluteLifetimeMs;
+    const inactivityExpiresAt = Math.min(now + refreshIdleLifetimeMs, absoluteExpiresAt);
+    const accessExpiresAt = Math.min(now + accessLifetimeMs, absoluteExpiresAt);
+    const family = {
+      id: familyId, sessionId, participantId, generation: 0,
+      createdAt: now, lastRotatedAt: now,
+      inactivityExpiresAt, absoluteExpiresAt,
+      revokedAt: null, revocationReason: null
+    };
+    this.#credentialFamilies.set(familyId, family);
     this.#accessTokens.set(accessTokenHash, {
-      sessionId: session.id,
-      participantId: session.participants[0].id
+      sessionId, participantId, familyId, generation: 0, expiresAt: accessExpiresAt
     });
-    this.#inviteTokens.set(session.id, inviteTokenHash);
+    if (refreshTokenHash) {
+      this.#refreshTokens.set(refreshTokenHash, {
+        familyId, generation: 0, createdAt: now,
+        consumedAt: null, consumedByOperationId: null
+      });
+    }
+    return {
+      accessExpiresAt: new Date(accessExpiresAt).toISOString(),
+      refreshExpiresAt: new Date(inactivityExpiresAt).toISOString(),
+      refreshAbsoluteExpiresAt: new Date(absoluteExpiresAt).toISOString()
+    };
+  }
+
+  #removeAccessTokensForFamily(familyId) {
+    for (const [hash, token] of this.#accessTokens) {
+      if (token.familyId === familyId) this.#accessTokens.delete(hash);
+    }
+  }
+
+  #deleteCredentialFamily(familyId) {
+    this.#credentialFamilies.delete(familyId);
+    this.#removeAccessTokensForFamily(familyId);
+    for (const [hash, token] of this.#refreshTokens) {
+      if (token.familyId === familyId) this.#refreshTokens.delete(hash);
+    }
+  }
+
+  #revokeCredentialFamily(family, reason) {
+    family.revokedAt = this.#now();
+    family.revocationReason = reason;
+    this.#removeAccessTokensForFamily(family.id);
+  }
+
+  async createSession({
+    session, accessTokenHash, refreshTokenHash, familyId,
+    accessLifetimeMs, refreshIdleLifetimeMs, refreshAbsoluteLifetimeMs,
+    inviteTokenHash, inviteExpiresAt
+  }) {
+    if (this.#sessions.has(session.id)) throw new Error("Session already exists.");
+    const inviteExpiry = inviteExpiresAt === undefined
+      ? this.#now() + 24 * 60 * 60 * 1000
+      : Date.parse(inviteExpiresAt);
+    if (!Number.isFinite(inviteExpiry) || inviteExpiry <= this.#now()) {
+      throw new RangeError("Invitation expiry must be a future timestamp.");
+    }
+    const owner = session.participants[0];
+    const credentials = this.#createCredentialFamily({
+      sessionId: session.id, participantId: owner.id, accessTokenHash,
+      refreshTokenHash, familyId, accessLifetimeMs, refreshIdleLifetimeMs, refreshAbsoluteLifetimeMs
+    });
+    this.#sessions.set(session.id, session);
+    this.#inviteTokens.set(session.id, {
+      hash: inviteTokenHash, expiresAt: inviteExpiry, revokedAt: null
+    });
+    return credentials;
   }
 
   async getAccessIdentity(accessTokenHash) {
-    const identity = this.#accessTokens.get(accessTokenHash);
-    return identity ? { ...identity } : null;
+    const token = this.#accessTokens.get(accessTokenHash);
+    if (!token || token.expiresAt <= this.#now()) return null;
+    const family = this.#credentialFamilies.get(token.familyId);
+    if (!family || family.revokedAt !== null ||
+        family.inactivityExpiresAt <= this.#now() ||
+        family.absoluteExpiresAt <= this.#now() ||
+        family.generation !== token.generation) return null;
+    return { sessionId: token.sessionId, participantId: token.participantId };
   }
 
   async getSession(sessionId) {
     return this.#sessions.get(sessionId) ?? null;
   }
 
-  async joinSession({ sessionId, inviteTokenHash, participant, accessTokenHash }) {
-    const expected = this.#inviteTokens.get(sessionId);
-    if (!expected || expected !== inviteTokenHash) return null;
+  async joinSession({
+    sessionId, inviteTokenHash, participant, accessTokenHash, refreshTokenHash,
+    familyId, accessLifetimeMs, refreshIdleLifetimeMs, refreshAbsoluteLifetimeMs
+  }) {
+    const invitation = this.#inviteTokens.get(sessionId);
+    if (!invitation || invitation.hash !== inviteTokenHash ||
+        invitation.revokedAt !== null || invitation.expiresAt <= this.#now()) return null;
     const session = this.#sessions.get(sessionId);
     if (!session || session.status !== "active") return null;
 
@@ -38,12 +134,88 @@ export class InMemorySessionRepository {
       participantId: participant.id,
       displayName: participant.displayName
     }, participant.joinedAt);
-    this.#sessions.set(sessionId, updated);
-    this.#accessTokens.set(accessTokenHash, {
-      sessionId,
-      participantId: participant.id
+    const credentials = this.#createCredentialFamily({
+      sessionId, participantId: participant.id, accessTokenHash,
+      refreshTokenHash, familyId, accessLifetimeMs, refreshIdleLifetimeMs, refreshAbsoluteLifetimeMs
     });
-    return updated;
+    this.#sessions.set(sessionId, updated);
+    return { session: updated, credentials };
+  }
+
+  async rotateRefreshToken({
+    refreshTokenHash, operationId, accessTokenHash, nextRefreshTokenHash,
+    accessLifetimeMs = DEFAULT_ACCESS_LIFETIME_MS,
+    refreshIdleLifetimeMs = DEFAULT_REFRESH_IDLE_LIFETIME_MS
+  }) {
+    const token = this.#refreshTokens.get(refreshTokenHash);
+    if (!token) return { status: "invalid" };
+    const family = this.#credentialFamilies.get(token.familyId);
+    if (!family) return { status: "invalid" };
+
+    if (token.consumedAt !== null) {
+      if (token.consumedByOperationId === operationId) return { status: "already_rotated" };
+      this.#revokeCredentialFamily(family, "refresh_reuse");
+      return { status: "reuse_detected" };
+    }
+    const now = this.#now();
+    if (family.revokedAt !== null || family.inactivityExpiresAt <= now || family.absoluteExpiresAt <= now) {
+      this.#revokeCredentialFamily(family, "expired");
+      return { status: "expired" };
+    }
+    if (token.generation !== family.generation) {
+      this.#revokeCredentialFamily(family, "refresh_reuse");
+      return { status: "reuse_detected" };
+    }
+
+    token.consumedAt = now;
+    token.consumedByOperationId = operationId;
+    family.generation += 1;
+    family.lastRotatedAt = now;
+    family.inactivityExpiresAt = Math.min(now + refreshIdleLifetimeMs, family.absoluteExpiresAt);
+    this.#removeAccessTokensForFamily(family.id);
+    const accessExpiresAt = Math.min(now + accessLifetimeMs, family.absoluteExpiresAt);
+    this.#accessTokens.set(accessTokenHash, {
+      sessionId: family.sessionId, participantId: family.participantId,
+      familyId: family.id, generation: family.generation, expiresAt: accessExpiresAt
+    });
+    this.#refreshTokens.set(nextRefreshTokenHash, {
+      familyId: family.id, generation: family.generation, createdAt: now,
+      consumedAt: null, consumedByOperationId: null
+    });
+    return {
+      status: "rotated",
+      credentials: {
+        accessExpiresAt: new Date(accessExpiresAt).toISOString(),
+        refreshExpiresAt: new Date(family.inactivityExpiresAt).toISOString(),
+        refreshAbsoluteExpiresAt: new Date(family.absoluteExpiresAt).toISOString()
+      }
+    };
+  }
+
+  async rotateInvitation({ sessionId, actorId, inviteTokenHash, inviteExpiresAt }) {
+    const session = this.#sessions.get(sessionId);
+    if (!session || session.status !== "active") return false;
+    if (session.participants.find((item) => item.id === actorId)?.role !== "owner") {
+      throw new Error("Only the session owner can rotate the invitation.");
+    }
+    const expiresAt = Date.parse(inviteExpiresAt);
+    if (!Number.isFinite(expiresAt) || expiresAt <= this.#now()) {
+      throw new RangeError("Invitation expiry must be a future timestamp.");
+    }
+    this.#inviteTokens.set(sessionId, { hash: inviteTokenHash, expiresAt, revokedAt: null });
+    return true;
+  }
+
+  async revokeInvitation({ sessionId, actorId }) {
+    const session = this.#sessions.get(sessionId);
+    if (!session || session.status !== "active") return false;
+    if (session.participants.find((item) => item.id === actorId)?.role !== "owner") {
+      throw new Error("Only the session owner can revoke the invitation.");
+    }
+    const invitation = this.#inviteTokens.get(sessionId);
+    if (!invitation || invitation.revokedAt !== null) return false;
+    invitation.revokedAt = this.#now();
+    return true;
   }
 
   async changeParticipantRole({ sessionId, actorId, targetId, role }) {
@@ -55,21 +227,22 @@ export class InMemorySessionRepository {
   }
 
   async leaveSession({ sessionId, participantId, accessTokenHash }) {
-    const identity = this.#accessTokens.get(accessTokenHash);
-    if (!identity || identity.sessionId !== sessionId || identity.participantId !== participantId) {
-      return null;
-    }
+    const token = this.#accessTokens.get(accessTokenHash);
+    if (!token || token.sessionId !== sessionId || token.participantId !== participantId) return null;
     const session = this.#sessions.get(sessionId);
     if (!session) return null;
 
     const updated = removeParticipant(session, participantId);
     this.#sessions.set(sessionId, updated);
-    this.#accessTokens.delete(accessTokenHash);
+    this.#deleteCredentialFamily(token.familyId);
 
     if (updated.status === "closed") {
       this.#inviteTokens.delete(sessionId);
-      for (const [hash, token] of this.#accessTokens) {
-        if (token.sessionId === sessionId) this.#accessTokens.delete(hash);
+      for (const [familyId, family] of this.#credentialFamilies) {
+        if (family.sessionId === sessionId) this.#deleteCredentialFamily(familyId);
+      }
+      for (const [hash, access] of this.#accessTokens) {
+        if (access.sessionId === sessionId) this.#accessTokens.delete(hash);
       }
     }
     return updated.status;

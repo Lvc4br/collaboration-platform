@@ -34,3 +34,118 @@ export class InMemorySessionRepository implements SessionRepository {}
 export class PostgresSessionRepository implements SessionRepository {
   constructor(pool: { connect(): Promise<unknown>; query(text: string, values?: unknown[]): Promise<unknown> });
 }
+
+export type { DocumentRepository, DocumentUpdateRecord } from "./document-repository.d.ts";
+export { InMemoryDocumentRepository, PostgresDocumentRepository } from "./document-repository.js";
+
+export interface PresenceLeaseInput {
+  gatewayId: string;
+  connectionId: string;
+  sessionId: string;
+  participantId: string;
+  displayName: string;
+  role: "owner" | "editor" | "viewer";
+  leaseMs?: number;
+  maxConnectionsPerSession?: number;
+  maxTotalConnections?: number;
+}
+
+export type RealtimeRateLimitEventType =
+  | "presence.update"
+  | "document.open"
+  | "document.sync.request"
+  | "document.update"
+  | "document.awareness"
+  | "document.close"
+  | "document.transfer.start"
+  | "document.transfer.chunk"
+  | "document.transfer.control";
+
+export interface PresenceActivityCursor {
+  documentUri: string;
+  line: number;
+  character: number;
+}
+
+export interface PresenceActivityInput {
+  gatewayId: string;
+  connectionId: string;
+  sessionId: string;
+  participantId: string;
+  state: "active" | "idle" | "focused";
+  cursor?: PresenceActivityCursor | null;
+}
+
+export interface ActivePresenceParticipant {
+  participantId: string;
+  displayName: string;
+  role: "owner" | "editor" | "viewer";
+  connections: number;
+  state: "active" | "idle" | "focused";
+  cursor?: PresenceActivityCursor;
+}
+
+export interface DocumentAwarenessLeaseInput {
+  gatewayId: string;
+  connectionId: string;
+  sessionId: string;
+  participantId: string;
+  documentId: string;
+  state: Record<string, unknown>;
+}
+
+export interface ActiveDocumentAwareness {
+  participantId: string;
+  state: Record<string, unknown>;
+  updatedAt: Date | number;
+}
+
+export type PresenceEvent =
+  | { sessionId: string; participantId: string }
+  | { type: "permission.changed"; sessionId: string; participantId: string }
+  | { type: "awareness"; sessionId: string; documentId: string; participantId: string; gatewayId: string };
+
+export class PresenceCapacityError extends Error {
+  readonly code: "PRESENCE_CAPACITY_REACHED";
+  readonly scope: "session" | "global";
+}
+
+export interface PresenceRepository {
+  joinPresence(input: PresenceLeaseInput): Promise<{ joined: true; connectionId: string }>;
+  leavePresence(input: { gatewayId: string; connectionId: string }): Promise<{ removed: boolean; sessionId?: string; participantId?: string }>;
+  heartbeat(input: { gatewayId: string; connectionIds: string[]; leaseMs?: number }): Promise<string[]>;
+  setActivity(input: PresenceActivityInput): Promise<boolean>;
+  consumeRateLimit(input: {
+    sessionId: string;
+    participantId: string;
+    eventType: RealtimeRateLimitEventType;
+    limit: number;
+  }): Promise<boolean>;
+  pruneRateLimitBuckets(input?: { limit?: number }): Promise<number>;
+  listActive(input: { sessionId: string }): Promise<ActivePresenceParticipant[]>;
+  setAwareness(input: DocumentAwarenessLeaseInput): Promise<boolean>;
+  removeAwareness(input: { gatewayId: string; connectionId: string; documentId: string }): Promise<boolean>;
+  listAwareness(input: { sessionId: string; documentId: string }): Promise<ActiveDocumentAwareness[]>;
+  notifyParticipantRoleChange(input: { sessionId: string; participantId: string; role: "editor" | "viewer" }): Promise<boolean>;
+  expireLeases(input?: { limit?: number }): Promise<number>;
+  removeGateway(input: { gatewayId: string }): Promise<number>;
+  subscribe?(
+    listener: (event: PresenceEvent) => void | Promise<void>,
+    options?: {
+      onDisconnect?: (error?: Error) => void | Promise<void>;
+      onReconnect?: () => void | Promise<void>;
+      reconnectDelayMs?: number;
+      maxReconnectDelayMs?: number;
+    }
+  ): Promise<() => Promise<void>>;
+}
+
+export class InMemoryPresenceRepository implements PresenceRepository {}
+export class PostgresPresenceRepository implements PresenceRepository {
+  constructor(pool: { connect(): Promise<unknown>; query(text: string, values?: unknown[]): Promise<unknown> });
+}
+
+export function runMigrations(
+  pool: { connect(): Promise<unknown> },
+  options?: { directory?: string }
+): Promise<string[]>;
