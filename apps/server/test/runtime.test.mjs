@@ -26,7 +26,10 @@ test("runtime factory prepares HTTP and realtime without binding a port", async 
       service: "collaboration-platform-server"
     });
   } finally {
-    await runtime.close();
+    const firstClose = runtime.close();
+    const concurrentClose = runtime.close();
+    assert.equal(firstClose, concurrentClose, "concurrent close calls must share one shutdown operation");
+    await Promise.all([firstClose, concurrentClose]);
   }
 
   assert.equal(runtime.server.listening, false);
