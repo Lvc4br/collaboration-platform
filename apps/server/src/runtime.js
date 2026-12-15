@@ -191,6 +191,12 @@ export async function createRuntimeServer({
         idleTimeoutMillis: 30_000,
         application_name: "collaboration-platform-server"
       });
+      // node-postgres emits Pool "error" events for idle clients that fail.
+      // Always observe them so a transient network/database outage cannot
+      // become an unhandled EventEmitter error and crash the process.
+      pool.on?.("error", () => {
+        process.stderr.write("PostgreSQL idle connection failed; the pool will discard it and reconnect on demand.\n");
+      });
       await pool.query("SELECT 1");
       await runMigrations(pool);
       repository = new PostgresSessionRepository(pool);
