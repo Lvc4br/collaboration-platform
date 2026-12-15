@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { request as httpRequest } from "node:http";
 import { createRuntimeServer } from "../src/runtime.js";
+import { createCollaborationServer } from "../src/index.js";
 
 test("runtime factory prepares HTTP and realtime without binding a port", async () => {
   const runtime = await createRuntimeServer({
@@ -24,6 +25,14 @@ test("runtime factory prepares HTTP and realtime without binding a port", async 
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), {
       status: "ok",
+      service: "collaboration-platform-server"
+    });
+    const liveResponse = await fetch(`http://127.0.0.1:${address.port}/live`);
+    assert.equal(liveResponse.status, 200);
+    const readyResponse = await fetch(`http://127.0.0.1:${address.port}/ready`);
+    assert.equal(readyResponse.status, 200);
+    assert.deepEqual(await readyResponse.json(), {
+      status: "ready",
       service: "collaboration-platform-server"
     });
   } finally {
@@ -157,4 +166,44 @@ test("runtime shutdown force-closes HTTP requests that exceed the grace period",
 
   await runtime.close();
   assert.equal(runtime.server.listening, false);
+});
+
+
+test("readiness returns 503 when its dependency check fails without exposing internals", async () => {
+  const server = createCollaborationServer({
+    onReadinessCheck: async () => {
+      throw new Error("database password or host details must not leak");
+    }
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  try {
+    const address = server.address();
+    const response = await fetch(`http://127.0.0.1:${address.port}/ready`);
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), {
+      status: "not_ready",
+      service: "collaboration-platform-server"
+    });
+    const live = await fetch(`http://127.0.0.1:${address.port}/live`);
+    assert.equal(live.status, 200);
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test("readiness returns 503 when a dependency explicitly reports false", async () => {
+  const server = createCollaborationServer({ onReadinessCheck: async () => false });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  try {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/ready`);
+    assert.equal(response.status, 503);
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
 });
