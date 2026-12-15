@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { request as httpRequest } from "node:http";
 import { createRuntimeServer } from "../src/runtime.js";
 
 test("runtime factory prepares HTTP and realtime without binding a port", async () => {
@@ -119,4 +120,41 @@ test("shared terminal is disabled by default and requires explicit opt-in", asyn
     }),
     /COLLABORATION_TERMINAL_ENABLED/
   );
+});
+
+test("runtime shutdown force-closes HTTP requests that exceed the grace period", async () => {
+  const runtime = await createRuntimeServer({
+    env: {
+      NODE_ENV: "test",
+      COLLABORATION_STORAGE: "memory",
+      COLLABORATION_HTTP_SHUTDOWN_TIMEOUT_MS: "100"
+    }
+  });
+
+  await new Promise((resolve, reject) => {
+    runtime.server.once("error", reject);
+    runtime.server.listen(0, "127.0.0.1", resolve);
+  });
+
+  const address = runtime.server.address();
+  const request = httpRequest({
+    host: "127.0.0.1",
+    port: address.port,
+    method: "POST",
+    path: "/v1/sessions",
+    headers: { "content-type": "application/json" }
+  });
+  request.on("error", () => {});
+  request.flushHeaders();
+  await new Promise((resolve, reject) => {
+    request.once("socket", (socket) => {
+      if (socket.connecting) socket.once("connect", resolve);
+      else resolve();
+    });
+    request.once("error", reject);
+  });
+  request.write('{"displayName":');
+
+  await runtime.close();
+  assert.equal(runtime.server.listening, false);
 });
