@@ -261,10 +261,14 @@ export async function createRuntimeServer({
       close() {
         if (closePromise) return closePromise;
         closePromise = (async () => {
-          await realtime.close();
+          // Stop accepting new HTTP requests and drain active requests before
+          // tearing down realtime subscriptions or the shared database pool.
           if (server.listening) {
-            await new Promise((resolve) => server.close(resolve));
+            await new Promise((resolve, reject) => {
+              server.close((error) => error ? reject(error) : resolve());
+            });
           }
+          await realtime.close();
           await pool?.end();
         })();
         return closePromise;
