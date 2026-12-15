@@ -8,6 +8,10 @@ const passwordPath = resolve(directory, "postgres_password");
 const databaseUrlPath = resolve(directory, "database_url");
 const secretPaths = [passwordPath, databaseUrlPath];
 
+function temporaryPath(prefix) {
+  return resolve(directory, `.${prefix}-${randomBytes(16).toString("hex")}.tmp`);
+}
+
 async function inspectSecretPath(path) {
   try {
     const stat = await lstat(path);
@@ -22,39 +26,104 @@ async function inspectSecretPath(path) {
 }
 
 async function prepareSecret(content) {
-  const temporaryPath = resolve(
-    directory,
-    `.secret-${randomBytes(16).toString("hex")}.tmp`
-  );
+  const path = temporaryPath("secret");
   let handle;
   try {
-    handle = await open(temporaryPath, "wx", 0o600);
+    handle = await open(path, "wx", 0o600);
     await handle.writeFile(content, "utf8");
     await handle.sync();
     await handle.chmod(0o444);
     await handle.close();
     handle = null;
-    return temporaryPath;
+    return path;
   } catch (error) {
     await handle?.close().catch(() => {});
-    await unlink(temporaryPath).catch(() => {});
+    await unlink(path).catch(() => {});
     throw error;
   }
 }
 
-async function installSecret(temporaryPath, destinationPath) {
+async function removeIfSameFile(path, expectedStat) {
   try {
-    if (force) {
-      // rename replaces the directory entry itself; it never follows a swapped symlink.
-      await rename(temporaryPath, destinationPath);
-    } else {
-      // link is an atomic no-overwrite install, even if another process races us.
-      await link(temporaryPath, destinationPath);
-      await unlink(temporaryPath);
+    const actual = await lstat(path);
+    if (actual.dev === expectedStat.dev && actual.ino === expectedStat.ino) {
+      await unlink(path);
     }
   } catch (error) {
-    await unlink(temporaryPath).catch(() => {});
+    if (error.code !== "ENOENT") throw error;
+  }
+}
+
+async function installSecrets(entries) {
+  const installed = [];
+  const backups = [];
+  try {
+    if (force) {
+      // Preserve existing directory entries so a failed second rename can roll back the first.
+      for (const entry of entries) {
+        if (!entry.existingStat) continue;
+        const backupPath = temporaryPath("secret-backup");
+        await link(entry.destinationPath, backupPath);
+        const backupStat = await lstat(backupPath);
+        if (backupStat.dev !== entry.existingStat.dev ||
+            backupStat.ino !== entry.existingStat.ino ||
+            backupStat.isSymbolicLink() || !backupStat.isFile() || backupStat.nlink < 2) {
+          await unlink(backupPath).catch(() => {});
+          throw new Error("A secret path changed during rotation; refusing to replace it.");
+        }
+        backups.push({ backupPath, destinationPath: entry.destinationPath });
+      }
+
+      for (const entry of entries) {
+        await rename(entry.temporaryPath, entry.destinationPath);
+        installed.push(entry.destinationPath);
+      }
+    } else {
+      for (const entry of entries) {
+        const temporaryStat = await lstat(entry.temporaryPath);
+        await link(entry.temporaryPath, entry.destinationPath);
+        installed.push({ path: entry.destinationPath, stat: temporaryStat });
+        await unlink(entry.temporaryPath);
+      }
+    }
+
+    await Promise.all(backups.map(({ backupPath }) => unlink(backupPath)));
+  } catch (error) {
+    const rollbackErrors = [];
+    if (force) {
+      for (const destinationPath of installed.reverse()) {
+        const backup = backups.find((item) => item.destinationPath === destinationPath);
+        try {
+          if (backup) {
+            await rename(backup.backupPath, destinationPath);
+            backup.restored = true;
+          } else {
+            await unlink(destinationPath).catch((unlinkError) => {
+              if (unlinkError.code !== "ENOENT") throw unlinkError;
+            });
+          }
+        } catch (rollbackError) {
+          rollbackErrors.push(rollbackError);
+        }
+      }
+    } else {
+      for (const item of installed.reverse()) {
+        try {
+          await removeIfSameFile(item.path, item.stat);
+        } catch (rollbackError) {
+          rollbackErrors.push(rollbackError);
+        }
+      }
+    }
+    if (rollbackErrors.length) {
+      throw new AggregateError([error, ...rollbackErrors],
+        "Secret installation failed and rollback was incomplete.");
+    }
     throw error;
+  } finally {
+    await Promise.all(backups
+      .filter((item) => !item.restored)
+      .map(({ backupPath }) => unlink(backupPath).catch(() => {})));
   }
 }
 
@@ -65,8 +134,8 @@ if (directoryStat.isSymbolicLink() || !directoryStat.isDirectory()) {
 }
 await chmod(directory, 0o700);
 
-const existingSecrets = await Promise.all(secretPaths.map(inspectSecretPath));
-if (!force && existingSecrets.some(Boolean)) {
+const existingStats = await Promise.all(secretPaths.map(inspectSecretPath));
+if (!force && existingStats.some(Boolean)) {
   throw new Error("Self-hosting secret files already exist. Re-run with --force only if you intend to rotate the database password.");
 }
 
@@ -76,10 +145,12 @@ const temporaryPaths = [];
 try {
   temporaryPaths.push(await prepareSecret(password + "\n"));
   temporaryPaths.push(await prepareSecret(databaseUrl + "\n"));
-  await installSecret(temporaryPaths[0], passwordPath);
-  temporaryPaths.shift();
-  await installSecret(temporaryPaths[0], databaseUrlPath);
-  temporaryPaths.shift();
+  await installSecrets(secretPaths.map((destinationPath, index) => ({
+    destinationPath,
+    temporaryPath: temporaryPaths[index],
+    existingStat: existingStats[index]
+  })));
+  temporaryPaths.length = 0;
 } finally {
   await Promise.all(temporaryPaths.map((path) => unlink(path).catch(() => {})));
 }
