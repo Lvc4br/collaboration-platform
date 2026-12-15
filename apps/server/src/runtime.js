@@ -242,7 +242,12 @@ export async function createRuntimeServer({
       onOutboxDispatch: dispatchOutbox,
       onOutboxListDeadLetters: listOutboxDeadLetters,
       onOutboxReplayDeadLetter: replayOutboxDeadLetter,
-      outboxDispatchSecret: config.outboxDispatchSecret
+      outboxDispatchSecret: config.outboxDispatchSecret,
+      onReadinessCheck: async () => {
+        if (!pool) return true;
+        await pool.query({ text: "SELECT 1", query_timeout: 2000 });
+        return true;
+      }
     });
     realtime = attachRealtime(server, {
       repository,
