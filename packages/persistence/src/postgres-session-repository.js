@@ -32,6 +32,12 @@ export class PostgresSessionRepository {
 
   async #transaction(operation) {
     const client = await this.pool.connect();
+    let released = false;
+    const release = (error) => {
+      if (released) return;
+      released = true;
+      client.release(error);
+    };
     try {
       await client.query("BEGIN");
       const result = await operation(client);
@@ -43,14 +49,14 @@ export class PostgresSessionRepository {
       } catch (rollbackError) {
         // A client whose transaction state cannot be reset must not return to
         // the pool as if it were healthy. Preserve both failures for diagnosis.
-        client.release(rollbackError);
+        release(rollbackError);
         throw new AggregateError([error, rollbackError], "PostgreSQL transaction failed and rollback could not restore the connection.", {
           cause: error
         });
       }
       throw error;
     } finally {
-      if (!client.released) client.release();
+      release();
     }
   }
 
