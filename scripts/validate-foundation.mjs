@@ -26,6 +26,30 @@ const root = JSON.parse(await readFile(new URL("../package.json", import.meta.ur
 if (root.license !== "Apache-2.0") throw new Error("Expected Apache-2.0 license");
 if (!root.workspaces?.includes("packages/*")) throw new Error("npm workspaces are not configured");
 
+const [dockerfile, compose, ciWorkflow, serverSource] = await Promise.all([
+  readFile(new URL("../Dockerfile", import.meta.url), "utf8"),
+  readFile(new URL("../compose.yaml", import.meta.url), "utf8"),
+  readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"),
+  readFile(new URL("../apps/server/src/index.js", import.meta.url), "utf8")
+]);
+for (const [name, source] of [["Dockerfile", dockerfile], ["Compose", compose]]) {
+  if (!source.includes("127.0.0.1:4317/ready")) {
+    throw new Error(`${name} health check must use the dependency readiness endpoint`);
+  }
+}
+if (!serverSource.includes('path === "/ready"') ||
+    !serverSource.includes('path === "/live"') ||
+    !serverSource.includes('path === "/health"')) {
+  throw new Error("Server liveness and readiness routes are incomplete");
+}
+if (!ciWorkflow.includes("127.0.0.1:4317/ready") ||
+    !ciWorkflow.includes("127.0.0.1:4317/live") ||
+    !ciWorkflow.includes("docker compose stop database") ||
+    !ciWorkflow.includes("docker compose start database") ||
+    ciWorkflow.includes("127.0.0.1:4317/health")) {
+  throw new Error("CI must validate readiness, liveness, and PostgreSQL outage recovery");
+}
+
 const realtimeTests = await readFile(new URL("../apps/server/test/realtime.test.mjs", import.meta.url), "utf8");
 const realtimeQueueTypes = [...realtimeTests.matchAll(/\.next\("([^"]+)"\)/g)].map((match) => match[1]);
 const serverMessageTypes = new Set([...MESSAGE_TYPES, "session.snapshot"]);
