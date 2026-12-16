@@ -59,6 +59,19 @@ function compareStreamIds(left, right) {
     : leftMs < rightMs ? -1 : 1;
 }
 
+function reconnectDelayMs(consumerId, attempt) {
+  const ceiling = Math.min(30_000, 1_000 * (2 ** Math.min(attempt, 5)));
+  // Stable per gateway and attempt: spread simultaneous reconnects without
+  // relying on nondeterministic randomness in tests or changing retry bounds.
+  let hash = 2_166_136_261;
+  for (const byte of Buffer.from(consumerId + ":" + attempt)) {
+    hash ^= byte;
+    hash = Math.imul(hash, 16_777_619) >>> 0;
+  }
+  const jitter = 0.75 + (hash / 0xffff_ffff) * 0.25;
+  return Math.round(ceiling * jitter);
+}
+
 function parseOldestStreamId(result) {
   if (result == null || (Array.isArray(result) && result.length === 0)) return null;
   if (!Array.isArray(result[0]) || typeof result[0][0] !== "string" ||
@@ -299,7 +312,7 @@ export function createUpstashStreamsTransport({
 
       const scheduleReconnect = () => {
         if (subscriber.stopped || closed || subscriber.reconnectTimer) return;
-        const delay = Math.min(30_000, 1_000 * (2 ** Math.min(subscriber.reconnectAttempt, 5)));
+        const delay = reconnectDelayMs(consumerId, subscriber.reconnectAttempt);
         subscriber.reconnectAttempt += 1;
         subscriber.reconnectTimer = setTimeout(() => {
           subscriber.reconnectTimer = null;
