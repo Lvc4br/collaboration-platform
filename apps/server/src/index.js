@@ -4,6 +4,7 @@ import { createSession } from "../../../packages/sessions/src/index.js";
 import { InMemorySessionRepository } from "../../../packages/persistence/src/index.js";
 
 const BODY_LIMIT = 8 * 1024;
+const READINESS_CHECK_TIMEOUT_MS = 2500;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const DEFAULT_RATE_LIMITS = Object.freeze({
   createSession: 10,
@@ -178,8 +179,17 @@ export function createCollaborationServer({
       }
 
       if (request.method === "GET" && path === "/ready") {
+        let timeout;
         try {
-          const ready = await onReadinessCheck();
+          const ready = await Promise.race([
+            onReadinessCheck(),
+            new Promise((_, reject) => {
+              timeout = setTimeout(
+                () => reject(new Error("Readiness check timed out.")),
+                READINESS_CHECK_TIMEOUT_MS
+              );
+            })
+          ]);
           if (ready === false) throw new Error("Readiness check failed.");
           return send(response, 200, { status: "ready", service: "collaboration-platform-server" });
         } catch {
@@ -187,6 +197,8 @@ export function createCollaborationServer({
             status: "not_ready",
             service: "collaboration-platform-server"
           });
+        } finally {
+          clearTimeout(timeout);
         }
       }
 
