@@ -398,6 +398,9 @@ export function createUpstashStreamsTransport({
       if (pubSubEnabled) void startWakeupConnection();
       try {
         await pollOnce();
+        if (subscriber.stopped || closed) {
+          throw new Error("Event transport closed while the subscriber was starting.");
+        }
         subscriber.started = true;
       } catch (error) {
         subscriber.stopped = true;
@@ -407,6 +410,7 @@ export function createUpstashStreamsTransport({
         try { await subscriber.wakeupReader?.cancel(); } catch { /* startup cleanup continues */ }
         await subscriber.wakeupConnectTask?.catch(() => {});
         await subscriber.wakeupTask?.catch(() => {});
+        await subscriber.pollTask?.catch(() => {});
         subscribers.delete(consumerId);
         throw error;
       }
