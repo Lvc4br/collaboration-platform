@@ -1575,24 +1575,32 @@ export function attachRealtime(server, {
         for (const socket of pendingUpgradeSockets) socket.destroy();
         pendingUpgradeSockets.clear();
         for (const socket of wss.clients) socket.terminate();
-        try {
-          // Shutdown must join the same serialized lifecycle queue as presence
-          // registration and event-loss cleanup. Otherwise removeGateway can
-          // finish before an already-started joinPresence commits, leaving a
-          // lease behind after this gateway has closed.
+        const shutdownFailures = [];
+        const attemptShutdownStep = async (name, action) => {
+          try {
+            await action();
+          } catch (error) {
+            shutdownFailures.push(new Error(`Failed to close realtime ${name}.`, { cause: error }));
+          }
+        };
+        // Shutdown must join the same serialized lifecycle queue as presence
+        // registration and event-loss cleanup. Otherwise removeGateway can
+        // finish before an already-started joinPresence commits, leaving a
+        // lease behind after this gateway has closed.
+        await attemptShutdownStep("presence leases", async () => {
           const cleanup = gatewayCleanupPromise.then(() =>
             presenceRepository.removeGateway({ gatewayId })
           );
           gatewayCleanupPromise = cleanup.then(() => undefined, () => undefined);
           await cleanup;
           requestOutboxDispatch();
-        } catch { /* leases expire if storage is unavailable */ }
-        try { await unsubscribeTransportEvents?.(); } catch { /* shutdown continues */ }
+        });
+        await attemptShutdownStep("event transport subscription", () => unsubscribeTransportEvents?.());
         await outboxDispatchQueue;
-        try { await unsubscribeDocumentEvents?.(); } catch { /* shutdown continues */ }
-        try { await unsubscribePresenceEvents?.(); } catch { /* shutdown continues */ }
+        await attemptShutdownStep("document subscription", () => unsubscribeDocumentEvents?.());
+        await attemptShutdownStep("presence subscription", () => unsubscribePresenceEvents?.());
         if (eventTransport) {
-          try { await eventTransport.close(); } catch { /* shutdown continues */ }
+          await attemptShutdownStep("event transport", () => eventTransport.close());
         }
         for (const entry of documents.values()) entry.shared.destroy();
         documents.clear();
@@ -1600,7 +1608,13 @@ export function attachRealtime(server, {
         knownPresenceBySession.clear();
         presenceSyncQueues.clear();
         rooms.clear();
-        wss.close();
+        await attemptShutdownStep("WebSocket server", () => new Promise((resolve, reject) => {
+          wss.close((error) => error ? reject(error) : resolve());
+        }));
+        if (shutdownFailures.length === 1) throw shutdownFailures[0];
+        if (shutdownFailures.length > 1) {
+          throw new AggregateError(shutdownFailures, "One or more realtime resources failed to close.");
+        }
       })();
       return closePromise;
     }
