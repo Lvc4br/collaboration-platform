@@ -625,3 +625,55 @@ test("Upstash reconnects a dropped Pub/Sub SSE stream and replays missed events 
   await unsubscribe();
   await transport.close();
 });
+
+test("Upstash unsubscribe and close await an in-flight event handler", async (t) => {
+  for (const shutdownMode of ["unsubscribe", "close"]) {
+    await t.test(shutdownMode, async () => {
+      let readCount = 0;
+      let resolveHandlerStarted;
+      const handlerStarted = new Promise((resolve) => { resolveHandlerStarted = resolve; });
+      let releaseHandler;
+      const handlerGate = new Promise((resolve) => { releaseHandler = resolve; });
+      let shutdownFinished = false;
+      const transport = createUpstashStreamsTransport({
+        url: "https://example.upstash.io",
+        token: "secret",
+        pollIntervalMs: 100,
+        fetchImpl: async (_url, init) => {
+          const command = JSON.parse(init.body);
+          if (command[0] === "XRANGE") return response([]);
+          if (command[0] === "XREAD" && readCount++ === 0) return response(null);
+          if (command[0] === "XREAD") {
+            return response([["collaboration:events", [[
+              "1733500000000-6",
+              ["eventId", event.eventId, "type", event.type, "aggregateId", event.aggregateId,
+                "sequence", "7", "payload", JSON.stringify(event.payload)]
+            ]]]]);
+          }
+          throw new Error("Unexpected Redis command: " + command[0]);
+        }
+      });
+
+      const unsubscribe = await transport.subscribe({
+        consumerId: "gateway-shutdown-" + shutdownMode,
+        cursor: "1733500000000-5",
+        onEvent: async () => {
+          resolveHandlerStarted();
+          await handlerGate;
+        }
+      });
+
+      await handlerStarted;
+      const shutdown = (shutdownMode === "unsubscribe" ? unsubscribe() : transport.close())
+        .then(() => { shutdownFinished = true; });
+      await Promise.resolve();
+      assert.equal(shutdownFinished, false,
+        shutdownMode + " must wait for the active event handler to settle");
+
+      releaseHandler();
+      await shutdown;
+      assert.equal(shutdownFinished, true);
+      await transport.close();
+    });
+  }
+});
