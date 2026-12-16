@@ -347,7 +347,14 @@ export function createUpstashStreamsTransport({
                 // continue increasing the reconnect delay instead of looping
                 // at the minimum interval forever.
                 subscriber.reconnectAttempt = 0;
-                await pollOnce();
+                // A wakeup only triggers durable polling; a Redis read or
+                // event-handler failure must not be misclassified as an SSE
+                // disconnect or force a needless Pub/Sub reconnect.
+                try {
+                  await pollOnce();
+                } catch (error) {
+                  try { await onError?.(error); } catch { /* isolate durable error observers */ }
+                }
               }
             }
           }
