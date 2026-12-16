@@ -404,6 +404,7 @@ export function createUpstashStreamsTransport({
         if (subscriber.reconnectTimer) clearTimeout(subscriber.reconnectTimer);
         subscriber.wakeupController?.abort();
         try { await subscriber.wakeupReader?.cancel(); } catch { /* startup cleanup continues */ }
+        await subscriber.wakeupConnectTask?.catch(() => {});
         await subscriber.wakeupTask?.catch(() => {});
         subscribers.delete(consumerId);
         throw error;
@@ -435,6 +436,7 @@ export function createUpstashStreamsTransport({
         if (subscriber.reconnectTimer) clearTimeout(subscriber.reconnectTimer);
         subscriber.wakeupController?.abort();
         try { await subscriber.wakeupReader?.cancel(); } catch { /* shutdown continues */ }
+        await subscriber.wakeupConnectTask?.catch(() => {});
         await subscriber.wakeupTask?.catch(() => {});
         await subscriber.pollTask?.catch(() => {});
       }
