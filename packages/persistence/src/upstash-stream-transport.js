@@ -199,21 +199,22 @@ export function createUpstashStreamsTransport({
       if (subscribers.has(consumerId)) throw new Error("consumerId is already subscribed.");
 
       const subscriber = {
-        cursor, timer: null, stopped: false, polling: false, pendingPoll: false,
+        cursor, timer: null, stopped: false, polling: false, pendingPoll: false, pollTask: null,
         lastGapCheckAt: 0, wakeupController: null, wakeupReader: null,
         wakeupTask: null, reconnectTimer: null, reconnectAttempt: 0, wakeupConnecting: false
       };
       subscribers.set(consumerId, subscriber);
 
-      const pollOnce = async () => {
-        if (subscriber.stopped || closed) return;
+      const pollOnce = () => {
+        if (subscriber.stopped || closed) return Promise.resolve();
         if (subscriber.polling) {
           subscriber.pendingPoll = true;
-          return;
+          return subscriber.pollTask ?? Promise.resolve();
         }
         subscriber.polling = true;
-        try {
-          do {
+        const task = (async () => {
+          try {
+            do {
             subscriber.pendingPoll = false;
             // Periodic REST reconciliation is a fallback for missed Pub/Sub
             // notifications and also detects stream trimming.
@@ -259,10 +260,17 @@ export function createUpstashStreamsTransport({
             }
             if (!subscriber.stopped && !closed) await onReady?.();
             if (entries.length === batchSize) subscriber.pendingPoll = true;
-          } while (subscriber.pendingPoll && !subscriber.stopped && !closed);
-        } finally {
-          subscriber.polling = false;
-        }
+            } while (subscriber.pendingPoll && !subscriber.stopped && !closed);
+          } finally {
+            subscriber.polling = false;
+          }
+        })();
+        subscriber.pollTask = task;
+        task.then(
+          () => { if (subscriber.pollTask === task) subscriber.pollTask = null; },
+          () => { if (subscriber.pollTask === task) subscriber.pollTask = null; }
+        );
+        return task;
       };
 
       const scheduleReconnect = () => {
@@ -330,6 +338,10 @@ export function createUpstashStreamsTransport({
           if (!response.ok) throw new Error("Upstash Pub/Sub subscribe failed: " + String(response.statusText ?? response.status));
           const reader = response.body?.getReader?.();
           if (!reader) throw new TypeError("Upstash Pub/Sub did not return an event stream.");
+          if (subscriber.stopped || closed) {
+            try { await reader.cancel(); } catch { /* late connection cleanup */ }
+            return;
+          }
           subscriber.wakeupReader = reader;
           subscriber.wakeupTask = consumeWakeupStream(reader).catch(async (error) => {
             subscriber.wakeupController = null;
@@ -398,6 +410,7 @@ export function createUpstashStreamsTransport({
         subscriber.wakeupController?.abort();
         try { await subscriber.wakeupReader?.cancel(); } catch { /* shutdown continues */ }
         await subscriber.wakeupTask?.catch(() => {});
+        await subscriber.pollTask?.catch(() => {});
         subscribers.delete(consumerId);
       };
     },
@@ -412,6 +425,7 @@ export function createUpstashStreamsTransport({
         subscriber.wakeupController?.abort();
         try { await subscriber.wakeupReader?.cancel(); } catch { /* shutdown continues */ }
         await subscriber.wakeupTask?.catch(() => {});
+        await subscriber.pollTask?.catch(() => {});
       }
       subscribers.clear();
     }
