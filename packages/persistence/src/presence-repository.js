@@ -308,6 +308,7 @@ export class PostgresPresenceRepository {
            SELECT 1 FROM collaboration_presence_leases
            WHERE gateway_id = $1 AND connection_id = $2 AND session_id = $3
              AND participant_id = $4 AND lease_expires_at > clock_timestamp()
+           FOR KEY SHARE
          )
          ON CONFLICT (gateway_id, connection_id)
          DO UPDATE SET state = EXCLUDED.state, cursor = EXCLUDED.cursor,
@@ -468,6 +469,7 @@ export class PostgresPresenceRepository {
            SELECT 1 FROM collaboration_presence_leases
            WHERE gateway_id = $1 AND connection_id = $2 AND session_id = $3
              AND participant_id = $4 AND lease_expires_at > clock_timestamp()
+           FOR KEY SHARE
          )
          ON CONFLICT (gateway_id, connection_id, document_id)
          DO UPDATE SET state = EXCLUDED.state, updated_at = clock_timestamp()
