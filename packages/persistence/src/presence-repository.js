@@ -580,6 +580,9 @@ export class PostgresPresenceRepository {
   async removeGateway({ gatewayId }) {
     validateUuid(gatewayId, "gatewayId");
     return this.#transaction(async (client) => {
+      // Serialize gateway teardown with admission and heartbeat so cleanup cannot
+      // race a lease creation or renewal for the gateway being removed.
+      await client.query("SELECT pg_advisory_xact_lock($1, 1)", [CONNECTION_ADMISSION_LOCK]);
       const result = await client.query(
         `DELETE FROM collaboration_presence_leases
          WHERE gateway_id = $1
