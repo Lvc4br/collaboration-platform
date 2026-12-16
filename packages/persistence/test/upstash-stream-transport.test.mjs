@@ -677,3 +677,44 @@ test("Upstash unsubscribe and close await an in-flight event handler", async (t)
     });
   }
 });
+
+test("Upstash close waits for a pending Pub/Sub handshake and cancels a late reader", async () => {
+  let resolveHandshake;
+  let readerCancelled = false;
+  const handshake = new Promise((resolve) => { resolveHandshake = resolve; });
+  const reader = {
+    async read() { return { done: true }; },
+    async cancel() { readerCancelled = true; }
+  };
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    pubSubEnabled: true,
+    pollIntervalMs: 60_000,
+    fetchImpl: async (url, init) => {
+      if (url.endsWith("/subscribe/collaboration%3Aevents%3Awakeup")) return handshake;
+      const command = JSON.parse(init.body);
+      if (command[0] === "XRANGE") return response([]);
+      if (command[0] === "XREAD") return response(null);
+      throw new Error("Unexpected Redis command: " + command[0]);
+    }
+  });
+
+  const unsubscribe = await transport.subscribe({
+    consumerId: "gateway-late-handshake",
+    cursor: "1733500000000-5",
+    onEvent() {}
+  });
+  let closeFinished = false;
+  const closing = transport.close().then(() => { closeFinished = true; });
+  await Promise.resolve();
+  assert.equal(closeFinished, false, "close must await the pending handshake");
+  resolveHandshake({
+    ok: true,
+    statusText: "OK",
+    body: { getReader: () => reader }
+  });
+  await closing;
+  assert.equal(readerCancelled, true, "a reader created after shutdown must be cancelled");
+  await unsubscribe();
+});
