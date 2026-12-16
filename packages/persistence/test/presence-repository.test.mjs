@@ -215,6 +215,9 @@ test("Postgres presence repository writes lease changes and publishes transactio
     state: { cursor: { line: 3, character: 7 } }
   };
   assert.equal(await repository.setAwareness(awarenessInput), true);
+  const awarenessInsert = calls.find((call) => call.sql.includes("INSERT INTO collaboration_document_awareness_leases"));
+  assert.match(awarenessInsert.sql, /FOR KEY SHARE/,
+    "awareness insertion must serialize with concurrent parent-lease deletion");
   assert.equal(await repository.removeAwareness({
     gatewayId: gatewayA, connectionId: connectionA, documentId: "src-main.ts"
   }), true);
@@ -602,6 +605,8 @@ test("Postgres presence activity writes a lease-bound state and returns aggregat
   const insert = calls.find((call) => call.sql.includes("INSERT INTO collaboration_presence_activity_leases"));
   assert.deepEqual(insert.values, [gatewayA, connectionA, sessionId, participantId, "idle", JSON.stringify(cursor)]);
   assert.ok(insert.sql.includes("WHERE EXISTS"));
+  assert.match(insert.sql, /FOR KEY SHARE/,
+    "activity insertion must serialize with concurrent parent-lease deletion");
   assert.ok(calls.some((call) => call.sql.includes("pg_notify('collaboration_presence_events'")));
   assert.ok(calls.some((call) => call.sql.includes("DISTINCT ON (activity.participant_id)")));
   assert.ok(calls.some((call) => call.sql === "COMMIT"));
