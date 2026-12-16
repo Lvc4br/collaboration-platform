@@ -718,3 +718,55 @@ test("Upstash close waits for a pending Pub/Sub handshake and cancels a late rea
   assert.equal(readerCancelled, true, "a reader created after shutdown must be cancelled");
   await unsubscribe();
 });
+
+test("Upstash concurrent unsubscribe and close calls share their shutdown work", async () => {
+  let readCount = 0;
+  let resolveHandlerStarted;
+  const handlerStarted = new Promise((resolve) => { resolveHandlerStarted = resolve; });
+  let releaseHandler;
+  const handlerGate = new Promise((resolve) => { releaseHandler = resolve; });
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    pollIntervalMs: 100,
+    fetchImpl: async (_url, init) => {
+      const command = JSON.parse(init.body);
+      if (command[0] === "XRANGE") return response([]);
+      if (command[0] === "XREAD" && readCount++ === 0) return response(null);
+      if (command[0] === "XREAD") {
+        return response([["collaboration:events", [[
+          "1733500000000-6",
+          ["eventId", event.eventId, "type", event.type, "aggregateId", event.aggregateId,
+            "sequence", "7", "payload", JSON.stringify(event.payload)]
+        ]]]]);
+      }
+      throw new Error("Unexpected Redis command: " + command[0]);
+    }
+  });
+  const unsubscribe = await transport.subscribe({
+    consumerId: "gateway-concurrent-stop",
+    cursor: "1733500000000-5",
+    onEvent: async () => {
+      resolveHandlerStarted();
+      await handlerGate;
+    }
+  });
+  await handlerStarted;
+
+  const unsubscribeFirst = unsubscribe();
+  const unsubscribeSecond = unsubscribe();
+  assert.strictEqual(unsubscribeFirst, unsubscribeSecond,
+    "repeated unsubscribe calls must share the same cleanup promise");
+  const closeFirst = transport.close();
+  const closeSecond = transport.close();
+  assert.strictEqual(closeFirst, closeSecond,
+    "repeated close calls must share the same cleanup promise");
+
+  let closedBeforeHandler = false;
+  void closeFirst.then(() => { closedBeforeHandler = true; });
+  await Promise.resolve();
+  assert.equal(closedBeforeHandler, false);
+  releaseHandler();
+  await Promise.all([unsubscribeFirst, closeFirst]);
+  assert.equal(closedBeforeHandler, true);
+});
