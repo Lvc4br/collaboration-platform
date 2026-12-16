@@ -201,7 +201,7 @@ export function createUpstashStreamsTransport({
       const subscriber = {
         cursor, timer: null, stopped: false, polling: false, pendingPoll: false, pollTask: null,
         lastGapCheckAt: 0, wakeupController: null, wakeupReader: null,
-        wakeupTask: null, reconnectTimer: null, reconnectAttempt: 0, wakeupConnecting: false
+        wakeupTask: null, wakeupConnectTask: null, reconnectTimer: null, reconnectAttempt: 0, wakeupConnecting: false
       };
       subscribers.set(consumerId, subscriber);
 
@@ -279,7 +279,7 @@ export function createUpstashStreamsTransport({
         subscriber.reconnectAttempt += 1;
         subscriber.reconnectTimer = setTimeout(() => {
           subscriber.reconnectTimer = null;
-          void connectWakeup();
+          void startWakeupConnection();
         }, delay);
         subscriber.reconnectTimer.unref?.();
       };
@@ -368,6 +368,16 @@ export function createUpstashStreamsTransport({
         }
       };
 
+      const startWakeupConnection = () => {
+        const task = connectWakeup();
+        subscriber.wakeupConnectTask = task;
+        task.then(
+          () => { if (subscriber.wakeupConnectTask === task) subscriber.wakeupConnectTask = null; },
+          () => { if (subscriber.wakeupConnectTask === task) subscriber.wakeupConnectTask = null; }
+        );
+        return task;
+      };
+
       const schedule = () => {
         if (subscriber.stopped || closed || subscriber.timer) return;
         subscriber.timer = setTimeout(async () => {
@@ -384,7 +394,7 @@ export function createUpstashStreamsTransport({
 
       // Start the optional wakeup connection in the background. A slow or
       // stalled SSE handshake must never block the durable XREAD polling path.
-      if (pubSubEnabled) void connectWakeup();
+      if (pubSubEnabled) void startWakeupConnection();
       try {
         await pollOnce();
         subscriber.started = true;
@@ -409,6 +419,7 @@ export function createUpstashStreamsTransport({
         subscriber.reconnectTimer = null;
         subscriber.wakeupController?.abort();
         try { await subscriber.wakeupReader?.cancel(); } catch { /* shutdown continues */ }
+        await subscriber.wakeupConnectTask?.catch(() => {});
         await subscriber.wakeupTask?.catch(() => {});
         await subscriber.pollTask?.catch(() => {});
         subscribers.delete(consumerId);
