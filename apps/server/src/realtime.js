@@ -1464,10 +1464,12 @@ export function attachRealtime(server, {
             await handlePresenceEvent({ ...event.payload, type: event.type });
           }
         },
-        onError: () => {
+        onError: async () => {
           documentEventsHealthy = false;
           presenceEventsHealthy = false;
-          closeRealtimeClientsForEventLoss();
+          // Do not let a later successful poll reopen the gateway until stale
+          // sockets, document replicas, and presence leases have been evicted.
+          await closeRealtimeClientsForEventLoss();
         },
         onReady: () => {
           if (!isClosing) {
@@ -1481,7 +1483,7 @@ export function attachRealtime(server, {
           // Take the new cursor before any reconciliation writes. Events
           // produced by lease cleanup must remain visible after recovery.
           const recoveredCursor = await captureCursor();
-          closeRealtimeClientsForEventLoss();
+          await closeRealtimeClientsForEventLoss();
           await presenceRepository.expireLeases();
           requestOutboxDispatch();
           return recoveredCursor;
