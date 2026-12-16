@@ -324,6 +324,37 @@ test("in-memory presence expiry removes only the requested bounded batch", async
 });
 
 
+test("Postgres heartbeat renews only live leases under the shared admission lock", async () => {
+  const calls = [];
+  const client = {
+    async query(sql, values) {
+      calls.push({ sql, values });
+      if (sql.includes("UPDATE collaboration_presence_leases")) {
+        return { rows: [{ connection_id: connectionA }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+    release() { calls.push({ sql: "RELEASE" }); }
+  };
+  const repository = new PostgresPresenceRepository({
+    async connect() { return client; }
+  });
+
+  assert.deepEqual(await repository.heartbeat({
+    gatewayId: gatewayA, connectionIds: [connectionA, connectionB], leaseMs: 30_000
+  }), [connectionA]);
+  const lockIndex = calls.findIndex((call) => call.sql.includes("pg_advisory_xact_lock_shared($1, 1)"));
+  const updateIndex = calls.findIndex((call) => call.sql.includes("UPDATE collaboration_presence_leases"));
+  assert.ok(lockIndex >= 0, "heartbeat must coordinate with exclusive admission and gateway teardown");
+  assert.ok(updateIndex > lockIndex, "heartbeat must hold the shared lock before updating leases");
+  assert.deepEqual(calls[lockIndex].values, [741923612]);
+  assert.deepEqual(calls[updateIndex].values, [gatewayA, [connectionA, connectionB], 30_000]);
+  assert.match(calls[updateIndex].sql, /lease_expires_at > clock_timestamp\(\)/,
+    "an expired lease must never be resurrected by heartbeat");
+  assert.ok(calls.some((call) => call.sql === "COMMIT"));
+  assert.ok(calls.some((call) => call.sql === "RELEASE"));
+});
+
 test("Postgres presence expiry uses a bounded SKIP LOCKED batch", async () => {
   const calls = [];
   const client = {
