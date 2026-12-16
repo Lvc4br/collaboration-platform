@@ -41,7 +41,9 @@ for (const [name, source] of [["Dockerfile", dockerfile], ["Compose", compose]])
 if (!serverSource.includes('path === "/ready"') ||
     !serverSource.includes('path === "/live"') ||
     !serverSource.includes('path === "/health"') ||
-    !serverSource.includes("await onReadinessCheck()")) {
+    !serverSource.includes("await onReadinessCheck()") ||
+    !serverSource.includes("READINESS_CHECK_TIMEOUT_MS = 2500") ||
+    !serverSource.includes("Promise.race([")) {
   throw new Error("Server liveness and readiness routes are incomplete");
 }
 if (!runtimeSource.includes("onReadinessCheck: async () =>") ||
