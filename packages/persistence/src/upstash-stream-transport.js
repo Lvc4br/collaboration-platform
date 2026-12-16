@@ -240,6 +240,10 @@ export function createUpstashStreamsTransport({
                 if (typeof recoveredCursor !== "string" || !STREAM_ID.test(recoveredCursor)) {
                   throw new TypeError("onGap must return a valid cursor after authoritative reconciliation.");
                 }
+                if (compareStreamIds(recoveredCursor, subscriber.cursor) < 0 ||
+                    compareStreamIds(recoveredCursor, oldestId) < 0) {
+                  throw new RangeError("onGap must return a cursor that does not regress and is at or beyond the oldest retained stream entry.");
+                }
                 subscriber.cursor = recoveredCursor;
               }
             }
@@ -421,15 +425,7 @@ export function createUpstashStreamsTransport({
         }
         subscriber.started = true;
       } catch (error) {
-        subscriber.stopped = true;
-        if (subscriber.timer) clearTimeout(subscriber.timer);
-        if (subscriber.reconnectTimer) clearTimeout(subscriber.reconnectTimer);
-        subscriber.wakeupController?.abort();
-        try { await subscriber.wakeupReader?.cancel(); } catch { /* startup cleanup continues */ }
-        await subscriber.wakeupConnectTask?.catch(() => {});
-        await subscriber.wakeupTask?.catch(() => {});
-        await subscriber.pollTask?.catch(() => {});
-        subscribers.delete(consumerId);
+        await subscriber.stop();
         throw error;
       }
       schedule();
