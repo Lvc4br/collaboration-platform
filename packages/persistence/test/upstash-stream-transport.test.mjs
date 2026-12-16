@@ -770,3 +770,27 @@ test("Upstash concurrent unsubscribe and close calls share their shutdown work",
   await Promise.all([unsubscribeFirst, closeFirst]);
   assert.equal(closedBeforeHandler, true);
 });
+
+test("Upstash subscribe rejects when transport closes during its initial poll", async () => {
+  let resolveInitialRead;
+  const initialRead = new Promise((resolve) => { resolveInitialRead = resolve; });
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    fetchImpl: async (_url, init) => {
+      const command = JSON.parse(init.body);
+      if (command[0] === "XRANGE") return response([]);
+      if (command[0] === "XREAD") return initialRead;
+      throw new Error("Unexpected Redis command: " + command[0]);
+    }
+  });
+  const subscribing = transport.subscribe({
+    consumerId: "gateway-startup-close",
+    cursor: "1733500000000-5",
+    onEvent() {}
+  });
+  const closing = transport.close();
+  resolveInitialRead(response(null));
+  await closing;
+  await assert.rejects(subscribing, /closed while the subscriber was starting/);
+});
