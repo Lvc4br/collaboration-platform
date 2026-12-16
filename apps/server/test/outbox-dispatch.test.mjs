@@ -77,3 +77,37 @@ test("scheduled outbox dispatcher opens a short-lived pool and runs one bounded 
   assert.ok(queries[1].includes("FOR UPDATE SKIP LOCKED"));
   assert.deepEqual(claimValues, [10, "schedule-schedule-execution-1", 30_000]);
 });
+
+test("scheduled dispatcher preserves batch failure when pool cleanup also fails", async () => {
+  const dispatchFailure = new Error("outbox claim query failed");
+  const poolCloseFailure = new Error("scheduler pool close failed");
+  let poolEnded = false;
+  class FailingPool {
+    async query(sql) {
+      if (sql === "SELECT 1") return { rows: [{ "?column?": 1 }] };
+      throw dispatchFailure;
+    }
+    end() {
+      poolEnded = true;
+      throw poolCloseFailure;
+    }
+  }
+
+  await assert.rejects(
+    runOutboxDispatch({
+      env: validEnv,
+      PoolClass: FailingPool,
+      migrate: async () => [],
+      executionId: "schedule-cleanup-failure"
+    }),
+    (error) => {
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.cause, dispatchFailure);
+      assert.equal(error.errors[0], dispatchFailure);
+      assert.equal(error.errors[1].cause, poolCloseFailure);
+      return true;
+    }
+  );
+  assert.equal(poolEnded, true, "pool cleanup must still be attempted");
+});
+
