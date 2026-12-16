@@ -26,6 +26,34 @@ test("runtime shutdown attempts every cleanup step and preserves failures", asyn
   assert.deepEqual(calls, ["http", "realtime", "pool"]);
 });
 
+test("runtime initialization preserves startup failure when pool cleanup also fails", async () => {
+  const startupFailure = new Error("database startup probe failed");
+  const poolCloseFailure = new Error("pool close failed");
+  class FailingPool {
+    constructor() {}
+    async query() { throw startupFailure; }
+    end() { throw poolCloseFailure; }
+  }
+
+  await assert.rejects(
+    createRuntimeServer({
+      env: {
+        NODE_ENV: "test",
+        COLLABORATION_STORAGE: "postgres",
+        DATABASE_URL: "postgresql://localhost/collaboration"
+      },
+      PoolClass: FailingPool
+    }),
+    (error) => {
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.cause, startupFailure);
+      assert.equal(error.errors[0], startupFailure);
+      assert.equal(error.errors[1].cause, poolCloseFailure);
+      return true;
+    }
+  );
+});
+
 test("runtime factory prepares HTTP and realtime without binding a port", async () => {
   const runtime = await createRuntimeServer({
     env: {
