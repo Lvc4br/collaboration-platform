@@ -1020,9 +1020,9 @@ test("Upstash keeps a healthy Pub/Sub stream when a wakeup-triggered durable rea
 });
 
 
-test("Upstash increases durable polling delay after repeated Redis read failures and resets after recovery", async () => {
+test("Upstash exponentially backs off durable polling after Redis failures and resets after recovery", async () => {
   let readCount = 0;
-  let failedAt = 0;
+  const failureTimes = [];
   let recoveredAt = 0;
   let errorCount = 0;
   let resolveRecovery;
@@ -1037,11 +1037,11 @@ test("Upstash increases durable polling delay after repeated Redis read failures
       if (command[0] === "XREAD") {
         readCount += 1;
         if (readCount === 1) return response(null);
-        if (readCount === 2) {
-          failedAt = Date.now();
+        if (readCount === 2 || readCount === 3) {
+          failureTimes.push(Date.now());
           throw new Error("temporary Redis outage");
         }
-        if (readCount === 3) {
+        if (readCount === 4) {
           recoveredAt = Date.now();
           resolveRecovery();
           return response(null);
@@ -1057,18 +1057,25 @@ test("Upstash increases durable polling delay after repeated Redis read failures
     onEvent() {},
     onError: () => { errorCount += 1; }
   });
+  let timeout;
   try {
     await Promise.race([
       recovered,
-      new Promise((_, reject) => setTimeout(
-        () => reject(new Error("durable polling did not recover")), 2_000
-      ))
+      new Promise((_, reject) => {
+        timeout = setTimeout(
+          () => reject(new Error("durable polling did not recover")), 2_000
+        );
+      })
     ]);
-    assert.equal(errorCount, 1);
-    assert.equal(readCount, 3);
-    assert.ok(recoveredAt - failedAt >= 175,
-      "the first failed poll must increase the next delay above the 100ms normal cadence");
+    clearTimeout(timeout);
+    assert.equal(errorCount, 2);
+    assert.equal(readCount, 4);
+    assert.ok(failureTimes[1] - failureTimes[0] >= 175,
+      "the first failure must increase the next delay above the 100ms normal cadence");
+    assert.ok(recoveredAt - failureTimes[1] >= 350,
+      "the second consecutive failure must increase the delay exponentially again");
   } finally {
+    clearTimeout(timeout);
     await unsubscribe();
     await transport.close();
   }
