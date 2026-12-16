@@ -17,6 +17,21 @@ import {
   runMigrations
 } from "../../../packages/persistence/src/index.js";
 
+export async function closeRuntimeResources(steps) {
+  const failures = [];
+  for (const { name, close } of steps) {
+    try {
+      await close();
+    } catch (error) {
+      failures.push(new Error(`Failed to close ${name}.`, { cause: error }));
+    }
+  }
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) {
+    throw new AggregateError(failures, "One or more runtime resources failed to close.");
+  }
+}
+
 function readInteger(env, name, fallback, { min, max, description = name } = {}) {
   const rawValue = env[name] ?? String(fallback);
   const value = Number(rawValue);
@@ -275,30 +290,34 @@ export async function createRuntimeServer({
       storageMode: config.storageMode,
       close() {
         if (closePromise) return closePromise;
-        closePromise = (async () => {
-          // Stop accepting new HTTP requests and drain active requests before
-          // tearing down realtime subscriptions or the shared database pool.
-          if (server.listening) {
-            await new Promise((resolve, reject) => {
-              let settled = false;
-              let forceCloseTimer;
-              const finish = (error) => {
-                if (settled) return;
-                settled = true;
-                clearTimeout(forceCloseTimer);
-                if (error) reject(error);
-                else resolve();
-              };
-              forceCloseTimer = setTimeout(() => {
-                // Do not let stalled HTTP requests hold process shutdown forever.
-                server.closeAllConnections();
-              }, config.httpShutdownTimeoutMs);
-              server.close(finish);
-            });
-          }
-          await realtime.close();
-          await pool?.end();
-        })();
+        closePromise = closeRuntimeResources([
+          {
+            name: "HTTP server",
+            close: async () => {
+              // Stop accepting new HTTP requests and drain active requests before
+              // tearing down realtime subscriptions or the shared database pool.
+              if (!server.listening) return;
+              await new Promise((resolve, reject) => {
+                let settled = false;
+                let forceCloseTimer;
+                const finish = (error) => {
+                  if (settled) return;
+                  settled = true;
+                  clearTimeout(forceCloseTimer);
+                  if (error) reject(error);
+                  else resolve();
+                };
+                forceCloseTimer = setTimeout(() => {
+                  // Do not let stalled HTTP requests hold process shutdown forever.
+                  server.closeAllConnections();
+                }, config.httpShutdownTimeoutMs);
+                server.close(finish);
+              });
+            }
+          },
+          { name: "realtime gateway", close: () => realtime.close() },
+          { name: "PostgreSQL pool", close: () => pool?.end() }
+        ]);
         return closePromise;
       }
     };
