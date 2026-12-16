@@ -81,6 +81,51 @@ test("dispatcher publishes and acknowledges claimed events", async () => {
   assert.deepEqual(acknowledgements, [{ workerId: "gateway-a", eventId: "event-1" }]);
 });
 
+test("dispatcher preserves event identity when publish succeeds but the outbox lease is lost", async () => {
+  const event = {
+    eventId: "presence.changed:stable-retry-id",
+    type: "presence.changed",
+    aggregateId: "presence:participant",
+    sequence: 9,
+    payload: { sessionId: "session", participantId: "participant", change: "expired" },
+    attempts: 1
+  };
+  const published = [];
+  let claims = 0;
+  let acknowledgements = 0;
+  const repository = {
+    async claim() {
+      claims += 1;
+      return claims <= 2 ? [{ ...event }] : [];
+    },
+    async acknowledge() {
+      acknowledgements += 1;
+      return false;
+    },
+    async retry() {
+      assert.fail("a lost acknowledgement lease must not mutate a lease now owned by another worker");
+    }
+  };
+  const transport = {
+    async publish(input) {
+      published.push(input);
+      return { accepted: true, eventId: input.eventId };
+    }
+  };
+
+  const first = await dispatchOutboxBatch({ repository, transport, workerId: "gateway-a" });
+  const second = await dispatchOutboxBatch({ repository, transport, workerId: "gateway-b" });
+
+  assert.equal(first.leaseLost, 1);
+  assert.equal(second.leaseLost, 1);
+  assert.equal(acknowledgements, 2);
+  assert.equal(published.length, 2);
+  assert.equal(published[0].eventId, event.eventId);
+  assert.equal(published[1].eventId, event.eventId,
+    "at-least-once redelivery must retain the durable event ID for consumer deduplication");
+  assert.deepEqual(published[0], published[1]);
+});
+
 test("dispatcher publishes distinct aggregate events with bounded concurrency", async () => {
   let active = 0;
   let maximumActive = 0;
