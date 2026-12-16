@@ -890,3 +890,49 @@ test("Upstash rejects a gap-recovery cursor that regresses or precedes the retai
     await transport.close();
   }
 });
+
+test("Upstash detects trimming between its pre-read check and XREAD before delivering the batch", async () => {
+  const commands = [];
+  const delivered = [];
+  let reconciled = false;
+  const fetchedBatch = [["1733500000000-6", [
+    "eventId", event.eventId, "type", event.type, "aggregateId", event.aggregateId,
+    "sequence", "7", "payload", JSON.stringify(event.payload)
+  ]]];
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    fetchImpl: async (_url, init) => {
+      const command = JSON.parse(init.body);
+      commands.push(command);
+      if (command[0] === "XRANGE") {
+        // First call: no gap. Second call: trimming raced the XREAD.
+        return response(commands.filter(([name]) => name === "XRANGE").length === 1
+          ? [["1733500000000-4", []]]
+          : [["1733500000000-6", []]]);
+      }
+      if (command[0] === "XREAD") return response([["collaboration:events", fetchedBatch]]);
+      if (command[0] === "XREVRANGE") return response([["1733500000000-9", []]]);
+      throw new Error("Unexpected Redis command: " + command[0]);
+    }
+  });
+  const unsubscribe = await transport.subscribe({
+    consumerId: "gateway-trim-race",
+    cursor: "1733500000000-5",
+    onEvent: (item) => delivered.push(item),
+    onGap: async ({ cursor, oldestId, captureCursor }) => {
+      assert.equal(cursor, "1733500000000-5");
+      assert.equal(oldestId, "1733500000000-6");
+      const recoveredCursor = await captureCursor();
+      reconciled = true;
+      return recoveredCursor;
+    }
+  });
+  assert.equal(reconciled, true, "the post-read retention check must trigger reconciliation");
+  assert.deepEqual(delivered, [], "the possibly incomplete fetched batch must be discarded");
+  assert.deepEqual(commands.map((command) => command[0]), [
+    "XRANGE", "XREAD", "XRANGE", "XREVRANGE"
+  ]);
+  await unsubscribe();
+  await transport.close();
+});
