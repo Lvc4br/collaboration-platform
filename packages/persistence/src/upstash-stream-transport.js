@@ -117,6 +117,7 @@ export function createUpstashStreamsTransport({
   const baseUrl = validateOptions({ url, token, streamKey, maxLength, batchSize, pollIntervalMs, gapCheckIntervalMs, pubSubEnabled, wakeupChannel, fetchImpl });
   const subscribers = new Map();
   let closed = false;
+  let closePromise = null;
 
   async function command(parts) {
     const response = await fetchImpl(baseUrl, {
@@ -411,36 +412,34 @@ export function createUpstashStreamsTransport({
       }
       schedule();
 
-      return async () => {
-        if (subscriber.stopped) return;
+      subscriber.stop = () => {
+        if (subscriber.stopPromise) return subscriber.stopPromise;
         subscriber.stopped = true;
-        if (subscriber.timer) clearTimeout(subscriber.timer);
-        if (subscriber.reconnectTimer) clearTimeout(subscriber.reconnectTimer);
-        subscriber.timer = null;
-        subscriber.reconnectTimer = null;
-        subscriber.wakeupController?.abort();
-        try { await subscriber.wakeupReader?.cancel(); } catch { /* shutdown continues */ }
-        await subscriber.wakeupConnectTask?.catch(() => {});
-        await subscriber.wakeupTask?.catch(() => {});
-        await subscriber.pollTask?.catch(() => {});
-        subscribers.delete(consumerId);
+        subscriber.stopPromise = (async () => {
+          if (subscriber.timer) clearTimeout(subscriber.timer);
+          if (subscriber.reconnectTimer) clearTimeout(subscriber.reconnectTimer);
+          subscriber.timer = null;
+          subscriber.reconnectTimer = null;
+          subscriber.wakeupController?.abort();
+          try { await subscriber.wakeupReader?.cancel(); } catch { /* shutdown continues */ }
+          await subscriber.wakeupConnectTask?.catch(() => {});
+          await subscriber.wakeupTask?.catch(() => {});
+          await subscriber.pollTask?.catch(() => {});
+          subscribers.delete(consumerId);
+        })();
+        return subscriber.stopPromise;
       };
+      return subscriber.stop;
     },
 
-    async close() {
-      if (closed) return;
+    close() {
+      if (closePromise) return closePromise;
       closed = true;
-      for (const subscriber of subscribers.values()) {
-        subscriber.stopped = true;
-        if (subscriber.timer) clearTimeout(subscriber.timer);
-        if (subscriber.reconnectTimer) clearTimeout(subscriber.reconnectTimer);
-        subscriber.wakeupController?.abort();
-        try { await subscriber.wakeupReader?.cancel(); } catch { /* shutdown continues */ }
-        await subscriber.wakeupConnectTask?.catch(() => {});
-        await subscriber.wakeupTask?.catch(() => {});
-        await subscriber.pollTask?.catch(() => {});
-      }
-      subscribers.clear();
+      closePromise = (async () => {
+        await Promise.all([...subscribers.values()].map((subscriber) => subscriber.stop()));
+        subscribers.clear();
+      })();
+      return closePromise;
     }
   };
 }
