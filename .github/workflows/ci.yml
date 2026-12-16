@@ -55,7 +55,7 @@ jobs:
           set -euo pipefail
           wait_for_health() {
             for attempt in {1..30}; do
-              if curl --fail --silent --max-time 3 http://127.0.0.1:4317/health >/dev/null; then
+              if curl --fail --silent --max-time 3 http://127.0.0.1:4317/ready >/dev/null; then
                 return 0
               fi
               sleep 2
@@ -64,6 +64,7 @@ jobs:
             return 1
           }
           wait_for_health
+          curl --fail --silent --show-error --max-time 3 http://127.0.0.1:4317/live >/dev/null
           response="$(curl --fail --silent --show-error --max-time 10 \
             -H 'content-type: application/json' \
             -d '{"displayName":"CI Self-host Test"}' \
@@ -72,6 +73,19 @@ jobs:
           access_token="$(jq -r '.accessToken' <<< "$response")"
           test -n "$session_id"
           test -n "$access_token"
+          docker compose stop database
+          readiness_status=""
+          for attempt in {1..15}; do
+            readiness_status="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 3 http://127.0.0.1:4317/ready || true)"
+            if [ "$readiness_status" = "503" ]; then
+              break
+            fi
+            sleep 1
+          done
+          test "$readiness_status" = "503"
+          curl --fail --silent --show-error --max-time 3 http://127.0.0.1:4317/live >/dev/null
+          docker compose start database
+          wait_for_health
           docker compose restart server
           wait_for_health
           curl --fail --silent --show-error --max-time 10 \
