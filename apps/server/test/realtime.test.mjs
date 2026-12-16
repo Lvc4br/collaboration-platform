@@ -3443,3 +3443,116 @@ test("committed document events ignore duplicate and out-of-order sequences afte
     await env.close();
   }
 });
+
+
+test("concurrent durable update prevents a large snapshot transfer from overwriting newer state", { timeout: 20000 }, async () => {
+  const baseDocuments = new InMemoryDocumentRepository();
+  const concurrentState = createSharedDocument();
+  let subscription;
+  let injected = false;
+  const documentRepository = {
+    ensureDocument: (input) => baseDocuments.ensureDocument(input),
+    getDocumentSnapshot: (input) => baseDocuments.getDocumentSnapshot(input),
+    getDocumentState: (input) => baseDocuments.getDocumentState(input),
+    appendUpdate: (input) => baseDocuments.appendUpdate(input),
+    getUpdates: (input) => baseDocuments.getUpdates(input),
+    compactDocument: (input) => baseDocuments.compactDocument(input),
+    storeSnapshot: async (input) => {
+      if (!injected) {
+        injected = true;
+        concurrentState.getText().insert(0, "committed by another gateway");
+        await baseDocuments.appendUpdate({
+          sessionId: input.sessionId,
+          documentId: input.documentId,
+          updateId: "concurrent-gateway-update",
+          update: concurrentState.encodeState()
+        });
+      }
+      return baseDocuments.storeSnapshot(input);
+    }
+  };
+  const eventTransport = {
+    async captureCursor() { return "1733500000000-5"; },
+    async subscribe(input) {
+      subscription = input;
+      await input.onReady?.();
+      return async () => {};
+    },
+    async close() {}
+  };
+  const env = await setup({ documentRepository, eventTransport });
+  const staleTransfer = createSharedDocument();
+  let observerReplica;
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const ownerQueue = createMessageQueue(owner);
+    await once(owner, "open");
+    assert.equal((await ownerQueue.next("session.snapshot")).type, "session.snapshot");
+    const observer = connect(env.wsUrl, host.accessToken);
+    const observerQueue = createMessageQueue(observer);
+    await once(observer, "open");
+    assert.equal((await observerQueue.next("session.snapshot")).type, "session.snapshot");
+
+    for (const socket of [owner, observer]) {
+      sendEnvelope(socket, "document.open", { documentId: "concurrent-transfer-doc" }, host.sessionId);
+      assert.equal((await (socket === owner ? ownerQueue : observerQueue).next("document.sync.response")).type, "document.sync.response");
+    }
+
+    staleTransfer.getText().insert(0, "stale full snapshot");
+    const bytes = Buffer.from(staleTransfer.encodeState());
+    const transferId = randomUUID();
+    sendEnvelope(owner, "document.transfer.start", {
+      documentId: "concurrent-transfer-doc", transferId,
+      totalBytes: bytes.byteLength, chunkSize: 48 * 1024,
+      sha256: createHash("sha256").update(bytes).digest("hex")
+    }, host.sessionId);
+    sendEnvelope(owner, "document.transfer.chunk", {
+      documentId: "concurrent-transfer-doc", transferId,
+      chunkIndex: 0, dataBase64: bytes.toString("base64")
+    }, host.sessionId);
+    const staleErrorPromise = ownerQueue.next("protocol.error");
+    sendEnvelope(owner, "document.transfer.complete", {
+      documentId: "concurrent-transfer-doc", transferId
+    }, host.sessionId);
+    const staleError = await staleErrorPromise;
+    assert.equal(staleError.payload.code, "DOCUMENT_STALE");
+    assert.equal(injected, true);
+
+    const durableBeforeRecovery = await baseDocuments.getDocumentState({
+      sessionId: host.sessionId, documentId: "concurrent-transfer-doc"
+    });
+    assert.equal(durableBeforeRecovery.snapshot, null);
+    assert.deepEqual(durableBeforeRecovery.updates.map((item) => item.sequence), [1]);
+
+    const updatePromise = observerQueue.next("document.update");
+    await subscription.onEvent({
+      eventId: "document.updated:concurrent-transfer",
+      type: "document.updated",
+      aggregateId: "document:concurrent-transfer",
+      sequence: 1,
+      payload: {
+        sessionId: host.sessionId,
+        documentId: "concurrent-transfer-doc",
+        sequence: 1
+      }
+    });
+    const delivered = await updatePromise;
+    observerReplica = createSharedDocument();
+    observerReplica.applyUpdate(new Uint8Array(Buffer.from(delivered.payload.updateBase64, "base64")));
+    assert.equal(observerReplica.getText().toString(), "committed by another gateway");
+
+    const durableAfterRecovery = await baseDocuments.getDocumentState({
+      sessionId: host.sessionId, documentId: "concurrent-transfer-doc"
+    });
+    assert.equal(durableAfterRecovery.snapshot, null);
+    assert.equal(durableAfterRecovery.updates.length, 1);
+    owner.close();
+    observer.close();
+  } finally {
+    concurrentState.destroy();
+    staleTransfer.destroy();
+    observerReplica?.destroy();
+    await env.close();
+  }
+});
