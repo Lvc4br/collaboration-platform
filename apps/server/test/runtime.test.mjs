@@ -207,3 +207,22 @@ test("readiness returns 503 when a dependency explicitly reports false", async (
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
+
+
+test("readiness returns 503 when its dependency check does not settle", async () => {
+  const server = createCollaborationServer({
+    onReadinessCheck: () => new Promise(() => {})
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  try {
+    const startedAt = Date.now();
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/ready`);
+    assert.equal(response.status, 503);
+    assert.ok(Date.now() - startedAt < 4000, "readiness must fail within its bounded timeout");
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
