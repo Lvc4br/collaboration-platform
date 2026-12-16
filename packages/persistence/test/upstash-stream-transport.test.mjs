@@ -865,3 +865,28 @@ test("Upstash retries from the last successfully delivered cursor after a partia
     await transport.close();
   }
 });
+
+test("Upstash rejects a gap-recovery cursor that regresses or precedes the retained stream", async () => {
+  for (const recoveredCursor of ["1733500000000-3", "1733500000000-7"]) {
+    const commands = [];
+    const transport = createUpstashStreamsTransport({
+      url: "https://example.upstash.io",
+      token: "secret",
+      fetchImpl: async (_url, init) => {
+        const command = JSON.parse(init.body);
+        commands.push(command);
+        if (command[0] === "XRANGE") return response([["1733500000000-8", []]]);
+        if (command[0] === "XREAD") return response(null);
+        throw new Error("Unexpected Redis command: " + command[0]);
+      }
+    });
+    await assert.rejects(transport.subscribe({
+      consumerId: "gateway-invalid-gap-" + recoveredCursor.at(-1),
+      cursor: "1733500000000-4",
+      onEvent() {},
+      onGap: async () => recoveredCursor
+    }), /must return a cursor that does not regress and is at or beyond the oldest retained/);
+    assert.deepEqual(commands.map((command) => command[0]), ["XRANGE"]);
+    await transport.close();
+  }
+});
