@@ -382,9 +382,33 @@ test("Postgres presence expiry uses a bounded SKIP LOCKED batch", async () => {
   const expiry = calls.find((call) => call.sql.includes("FOR UPDATE SKIP LOCKED"));
   assert.deepEqual(expiry.values, [7]);
   assert.match(expiry.sql, /LIMIT \$1[\s\S]*FOR UPDATE SKIP LOCKED/);
+  assert.ok(calls.some((call) =>
+    call.sql.includes("INSERT INTO collaboration_event_outbox") &&
+    JSON.parse(call.values[3]).change === "expired"
+  ), "expiry must append a lifecycle event in the same transaction as lease deletion");
+  assert.ok(calls.some((call) =>
+    call.sql.includes("pg_notify('collaboration_presence_events'") &&
+    JSON.parse(call.values[0]).sessionId === sessionId &&
+    JSON.parse(call.values[0]).participantId === participantId
+  ), "expiry must notify gateways to refresh participant snapshots");
   assert.ok(calls.some((call) => call.sql === "COMMIT"));
   assert.ok(calls.some((call) => call.sql === "RELEASE"));
   await assert.rejects(repository.expireLeases({ limit: 5_001 }), /between 1 and 5000/);
+});
+
+test("Postgres presence migrations cascade lease deletion to awareness and activity and notify awareness consumers", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const awarenessMigration = await readFile(new URL("../migrations/006_document_awareness_leases.sql", import.meta.url), "utf8");
+  const activityMigration = await readFile(new URL("../migrations/007_presence_activity_leases.sql", import.meta.url), "utf8");
+
+  assert.match(awarenessMigration, /REFERENCES collaboration_presence_leases\\s*\\([\\s\\S]*?\\)\\s*ON DELETE CASCADE/,
+    "awareness rows must be removed with their exact presence lease");
+  assert.match(awarenessMigration, /CREATE TRIGGER collaboration_awareness_lease_delete_notify\\s+AFTER DELETE ON collaboration_document_awareness_leases/,
+    "awareness deletion must trigger cross-gateway invalidation");
+  assert.match(awarenessMigration, /pg_notify\\(\\s*'collaboration_awareness_events'/,
+    "awareness cleanup must publish a transactional notification");
+  assert.match(activityMigration, /REFERENCES collaboration_presence_leases\\s*\\([\\s\\S]*?\\)\\s*ON DELETE CASCADE/,
+    "activity rows must be removed with their exact presence lease");
 });
 
 test("Postgres gateway cleanup takes the admission lock before deleting leases", async () => {
