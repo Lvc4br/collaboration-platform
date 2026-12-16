@@ -794,3 +794,74 @@ test("Upstash subscribe rejects when transport closes during its initial poll", 
   await closing;
   await assert.rejects(subscribing, /closed while the subscriber was starting/);
 });
+
+test("Upstash retries from the last successfully delivered cursor after a partial handler failure", async () => {
+  const delivered = [];
+  const readCursors = [];
+  let readCount = 0;
+  let failedSecondEvent = false;
+  let resolveThirdDelivery;
+  const thirdDelivery = new Promise((resolve) => { resolveThirdDelivery = resolve; });
+  const entries = [7, 8, 9].map((sequence) => {
+    const item = {
+      ...event,
+      eventId: "document.updated:event-" + sequence,
+      sequence,
+      payload: { ...event.payload, sequence }
+    };
+    return [
+      "1733500000000-" + sequence,
+      ["eventId", item.eventId, "type", item.type, "aggregateId", item.aggregateId,
+        "sequence", String(sequence), "payload", JSON.stringify(item.payload)]
+    ];
+  });
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    pollIntervalMs: 100,
+    gapCheckIntervalMs: 600_000,
+    fetchImpl: async (_url, init) => {
+      const command = JSON.parse(init.body);
+      if (command[0] === "XRANGE") return response([["1733500000000-5", []]]);
+      if (command[0] === "XREAD") {
+        readCursors.push(command.at(-1));
+        if (readCount++ === 0) return response(null);
+        if (readCount === 2) return response([["collaboration:events", entries]]);
+        return response([["collaboration:events", entries.slice(1)]]);
+      }
+      throw new Error("Unexpected Redis command: " + command[0]);
+    }
+  });
+  const unsubscribe = await transport.subscribe({
+    consumerId: "gateway-partial-delivery",
+    cursor: "1733500000000-5",
+    onError() {},
+    onEvent: async (item) => {
+      if (item.sequence === 8 && !failedSecondEvent) {
+        failedSecondEvent = true;
+        throw new Error("simulated handler failure");
+      }
+      delivered.push(item.sequence);
+      if (item.sequence === 9) resolveThirdDelivery();
+    }
+  });
+  try {
+    let timeout;
+    await Promise.race([
+      thirdDelivery,
+      new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error("partial batch was not retried")), 2_000);
+      })
+    ]);
+    clearTimeout(timeout);
+    assert.deepEqual(delivered, [7, 8, 9]);
+    assert.deepEqual(readCursors.slice(0, 3), [
+      "1733500000000-5",
+      "1733500000000-5",
+      "1733500000000-7"
+    ], "retry must resume after the last successfully handled entry");
+  } finally {
+    await unsubscribe();
+    await transport.close();
+  }
+});
