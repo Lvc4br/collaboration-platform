@@ -76,6 +76,14 @@ when the parent presence lease expires, leaves, or is removed. The repository
 subscribes to both presence and awareness notification channels. PR #60 wires
 these leases into document open/close and cross-gateway realtime fan-out.
 
+PostgreSQL awareness and activity writes take a `FOR KEY SHARE` lock on the
+active parent lease while checking and inserting/upserting the ephemeral row.
+This serializes those writes with lease deletion: a write that wins first is
+removed by the lease's cascading delete, while a deletion that wins first
+prevents a stale child row from being created. Awareness cascade deletes emit
+`collaboration_awareness_events`; the parent lease deletion emits the presence
+notification used to refresh participant activity snapshots.
+
 
 ## Distributed participant activity
 
