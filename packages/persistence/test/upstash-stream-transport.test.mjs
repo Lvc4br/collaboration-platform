@@ -936,3 +936,84 @@ test("Upstash detects trimming between its pre-read check and XREAD before deliv
   await unsubscribe();
   await transport.close();
 });
+
+
+test("Upstash keeps a healthy Pub/Sub stream when a wakeup-triggered durable read fails", async () => {
+  const encoder = new TextEncoder();
+  const queued = [{ done: false, value: encoder.encode(
+    "data: subscribe,collaboration:events:wakeup,1\\n\\n"
+  ) }];
+  const waiters = [];
+  const reader = {
+    read() {
+      if (queued.length) return Promise.resolve(queued.shift());
+      return new Promise((resolve) => waiters.push(resolve));
+    },
+    async cancel() {
+      while (waiters.length) waiters.shift()({ done: true });
+    }
+  };
+  let subscriptionCount = 0;
+  let readCount = 0;
+  let durableErrors = 0;
+  let wakeupErrors = 0;
+  let resolveDurableError;
+  const durableError = new Promise((resolve) => { resolveDurableError = resolve; });
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    pubSubEnabled: true,
+    pollIntervalMs: 60_000,
+    fetchImpl: async (url, init) => {
+      if (url.endsWith("/subscribe/collaboration%3Aevents%3Awakeup")) {
+        subscriptionCount += 1;
+        return { ok: true, statusText: "OK", body: { getReader: () => reader } };
+      }
+      const command = JSON.parse(init.body);
+      if (command[0] === "XRANGE") return response([]);
+      if (command[0] === "XREAD" && readCount++ === 1) {
+        throw new Error("temporary durable read failure");
+      }
+      if (command[0] === "XREAD") return response(null);
+      throw new Error("Unexpected Redis command: " + command[0]);
+    }
+  });
+  const sendWakeup = () => {
+    const chunk = {
+      done: false,
+      value: encoder.encode(
+        "data: message,collaboration:events:wakeup,1733500000000-6\\n\\n"
+      )
+    };
+    if (waiters.length) waiters.shift()(chunk);
+    else queued.push(chunk);
+  };
+  const unsubscribe = await transport.subscribe({
+    consumerId: "gateway-wakeup-read-failure",
+    cursor: "1733500000000-5",
+    onEvent() {},
+    onError: () => {
+      durableErrors += 1;
+      resolveDurableError();
+    },
+    onWakeupError: () => { wakeupErrors += 1; }
+  });
+  try {
+    sendWakeup();
+    await Promise.race([
+      durableError,
+      new Promise((_, reject) => setTimeout(
+        () => reject(new Error("durable read failure was not reported")), 1_000
+      ))
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(durableErrors, 1);
+    assert.equal(wakeupErrors, 0,
+      "a failed XREAD must not be reported as a Pub/Sub transport failure");
+    assert.equal(subscriptionCount, 1,
+      "a healthy SSE connection must not reconnect after a durable read failure");
+  } finally {
+    await unsubscribe();
+    await transport.close();
+  }
+});
