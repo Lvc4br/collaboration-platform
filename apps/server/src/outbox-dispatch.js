@@ -45,6 +45,8 @@ export async function runOutboxDispatch({
     fetchImpl
   });
   let pool;
+  let result;
+  let dispatchError;
   try {
     pool = new PoolClass({
       connectionString: env.DATABASE_URL,
@@ -57,7 +59,7 @@ export async function runOutboxDispatch({
     await migrate(pool);
     const repository = new PostgresOutboxRepository(pool);
     const workerId = "schedule-" + (executionId ?? randomUUID());
-    return await dispatchOutboxBatch({
+    result = await dispatchOutboxBatch({
       repository,
       transport,
       workerId,
@@ -65,7 +67,32 @@ export async function runOutboxDispatch({
       // so every leased event starts in the same wave.
       limit: 10
     });
-  } finally {
-    try { await transport.close(); } finally { await pool?.end(); }
+  } catch (error) {
+    dispatchError = error;
   }
+
+  const cleanupFailures = [];
+  for (const { name, close } of [
+    { name: "scheduled event transport", close: () => transport.close() },
+    { name: "scheduled PostgreSQL pool", close: () => pool?.end() }
+  ]) {
+    try {
+      await close();
+    } catch (error) {
+      cleanupFailures.push(new Error(`Failed to close ${name}.`, { cause: error }));
+    }
+  }
+  if (dispatchError && cleanupFailures.length) {
+    throw new AggregateError(
+      [dispatchError, ...cleanupFailures],
+      "Scheduled outbox dispatch failed and one or more cleanup steps also failed.",
+      { cause: dispatchError }
+    );
+  }
+  if (dispatchError) throw dispatchError;
+  if (cleanupFailures.length === 1) throw cleanupFailures[0];
+  if (cleanupFailures.length > 1) {
+    throw new AggregateError(cleanupFailures, "One or more scheduled outbox resources failed to close.");
+  }
+  return result;
 }
