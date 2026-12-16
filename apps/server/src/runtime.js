@@ -322,9 +322,19 @@ export async function createRuntimeServer({
       }
     };
   } catch (error) {
-    await realtime?.close().catch(() => {});
-    await eventTransport?.close().catch(() => {});
-    await pool?.end().catch(() => {});
+    try {
+      await closeRuntimeResources([
+        { name: "partially initialized realtime gateway", close: () => realtime?.close() },
+        { name: "partially initialized event transport", close: () => eventTransport?.close() },
+        { name: "partially initialized PostgreSQL pool", close: () => pool?.end() }
+      ]);
+    } catch (cleanupError) {
+      throw new AggregateError(
+        [error, cleanupError],
+        "Runtime initialization failed and one or more cleanup steps also failed.",
+        { cause: error }
+      );
+    }
     throw error;
   }
 }
