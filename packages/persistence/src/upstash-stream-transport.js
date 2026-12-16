@@ -214,7 +214,7 @@ export function createUpstashStreamsTransport({
 
       const subscriber = {
         cursor, timer: null, stopped: false, polling: false, pendingPoll: false, pollTask: null,
-        lastGapCheckAt: 0, wakeupController: null, wakeupReader: null,
+        lastGapCheckAt: 0, pollFailureAttempt: 0, wakeupController: null, wakeupReader: null,
         wakeupTask: null, wakeupConnectTask: null, reconnectTimer: null, reconnectAttempt: 0, wakeupConnecting: false
       };
       subscribers.set(consumerId, subscriber);
@@ -298,6 +298,12 @@ export function createUpstashStreamsTransport({
               if (!subscriber.stopped && !closed) await onReady?.();
               if (entries.length === batchSize) subscriber.pendingPoll = true;
             } while (subscriber.pendingPoll && !subscriber.stopped && !closed);
+            // Successful durable polling restores the normal cadence. Pub/Sub
+            // handshakes alone never reset this counter.
+            subscriber.pollFailureAttempt = 0;
+          } catch (error) {
+            subscriber.pollFailureAttempt = Math.min(10, subscriber.pollFailureAttempt + 1);
+            throw error;
           } finally {
             subscriber.polling = false;
           }
@@ -424,6 +430,9 @@ export function createUpstashStreamsTransport({
 
       const schedule = () => {
         if (subscriber.stopped || closed || subscriber.timer) return;
+        const delay = subscriber.pollFailureAttempt === 0
+          ? pollIntervalMs
+          : Math.min(60_000, pollIntervalMs * (2 ** Math.min(subscriber.pollFailureAttempt, 10)));
         subscriber.timer = setTimeout(async () => {
           subscriber.timer = null;
           try {
@@ -432,7 +441,7 @@ export function createUpstashStreamsTransport({
             try { await onError?.(error); } catch { /* isolate error observers */ }
           }
           schedule();
-        }, pollIntervalMs);
+        }, delay);
         subscriber.timer.unref?.();
       };
 
