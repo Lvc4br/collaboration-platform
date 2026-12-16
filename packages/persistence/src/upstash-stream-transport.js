@@ -393,6 +393,24 @@ export function createUpstashStreamsTransport({
         subscriber.timer.unref?.();
       };
 
+      subscriber.stop = () => {
+        if (subscriber.stopPromise) return subscriber.stopPromise;
+        subscriber.stopped = true;
+        subscriber.stopPromise = (async () => {
+          if (subscriber.timer) clearTimeout(subscriber.timer);
+          if (subscriber.reconnectTimer) clearTimeout(subscriber.reconnectTimer);
+          subscriber.timer = null;
+          subscriber.reconnectTimer = null;
+          subscriber.wakeupController?.abort();
+          try { await subscriber.wakeupReader?.cancel(); } catch { /* shutdown continues */ }
+          await subscriber.wakeupConnectTask?.catch(() => {});
+          await subscriber.wakeupTask?.catch(() => {});
+          await subscriber.pollTask?.catch(() => {});
+          subscribers.delete(consumerId);
+        })();
+        return subscriber.stopPromise;
+      };
+
       // Start the optional wakeup connection in the background. A slow or
       // stalled SSE handshake must never block the durable XREAD polling path.
       if (pubSubEnabled) void startWakeupConnection();
@@ -416,23 +434,6 @@ export function createUpstashStreamsTransport({
       }
       schedule();
 
-      subscriber.stop = () => {
-        if (subscriber.stopPromise) return subscriber.stopPromise;
-        subscriber.stopped = true;
-        subscriber.stopPromise = (async () => {
-          if (subscriber.timer) clearTimeout(subscriber.timer);
-          if (subscriber.reconnectTimer) clearTimeout(subscriber.reconnectTimer);
-          subscriber.timer = null;
-          subscriber.reconnectTimer = null;
-          subscriber.wakeupController?.abort();
-          try { await subscriber.wakeupReader?.cancel(); } catch { /* shutdown continues */ }
-          await subscriber.wakeupConnectTask?.catch(() => {});
-          await subscriber.wakeupTask?.catch(() => {});
-          await subscriber.pollTask?.catch(() => {});
-          subscribers.delete(consumerId);
-        })();
-        return subscriber.stopPromise;
-      };
       return subscriber.stop;
     },
 
