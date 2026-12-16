@@ -2589,6 +2589,46 @@ test("document open reconciles a commit racing with cross-gateway replica regist
 
 
 
+test("durable transport recovery waits for gateway lease cleanup before becoming healthy", async () => {
+  const presenceRepository = new InMemoryPresenceRepository();
+  const originalRemoveGateway = presenceRepository.removeGateway.bind(presenceRepository);
+  let signalCleanupStarted;
+  const cleanupStarted = new Promise((resolve) => { signalCleanupStarted = resolve; });
+  let releaseCleanup;
+  const cleanupGate = new Promise((resolve) => { releaseCleanup = resolve; });
+  presenceRepository.removeGateway = async (input) => {
+    signalCleanupStarted();
+    await cleanupGate;
+    return originalRemoveGateway(input);
+  };
+  let subscription;
+  const eventTransport = {
+    async captureCursor() { return "1733500000000-5"; },
+    async subscribe(input) {
+      subscription = input;
+      await input.onReady?.();
+      return async () => {};
+    },
+    async close() {}
+  };
+  const env = await setup({ presenceRepository, eventTransport });
+  try {
+    let recoverySettled = false;
+    const recovery = subscription.onError().then(() => { recoverySettled = true; });
+    await cleanupStarted;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(recoverySettled, false,
+      "durable recovery must await gateway lease cleanup");
+    releaseCleanup();
+    await recovery;
+    assert.equal(recoverySettled, true);
+    await subscription.onReady?.();
+  } finally {
+    releaseCleanup();
+    await env.close();
+  }
+});
+
 test("event-stream gap recovery disconnects stale replicas and restores compacted state plus later updates", { timeout: 20000 }, async () => {
   const repository = new InMemorySessionRepository();
   const documentRepository = new InMemoryDocumentRepository();
