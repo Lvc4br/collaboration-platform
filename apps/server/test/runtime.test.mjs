@@ -1,8 +1,30 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { request as httpRequest } from "node:http";
-import { createRuntimeServer } from "../src/runtime.js";
+import { closeRuntimeResources, createRuntimeServer } from "../src/runtime.js";
 import { createCollaborationServer } from "../src/index.js";
+
+test("runtime shutdown attempts every cleanup step and preserves failures", async () => {
+  const calls = [];
+  const realtimeFailure = new Error("realtime transport did not close");
+  const poolFailure = new Error("database pool did not close");
+
+  await assert.rejects(
+    closeRuntimeResources([
+      { name: "HTTP server", close: async () => { calls.push("http"); } },
+      { name: "realtime gateway", close: async () => { calls.push("realtime"); throw realtimeFailure; } },
+      { name: "PostgreSQL pool", close: async () => { calls.push("pool"); throw poolFailure; } }
+    ]),
+    (error) => {
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.errors.length, 2);
+      assert.equal(error.errors[0].cause, realtimeFailure);
+      assert.equal(error.errors[1].cause, poolFailure);
+      return true;
+    }
+  );
+  assert.deepEqual(calls, ["http", "realtime", "pool"]);
+});
 
 test("runtime factory prepares HTTP and realtime without binding a port", async () => {
   const runtime = await createRuntimeServer({
