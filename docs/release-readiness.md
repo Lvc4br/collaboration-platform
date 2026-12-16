@@ -95,3 +95,5 @@ Until GitHub Actions resources return:
 
 
 - Added distinct HTTP liveness and readiness semantics: `/health` and `/live` report process liveness, while `/ready` performs a bounded PostgreSQL `SELECT 1` probe (2-second query timeout) and returns HTTP 503 without leaking connection details when the dependency is unavailable. Both the Docker image and Docker Compose now gate container health on `/ready`, not liveness. Memory mode remains ready without an external dependency. Regression tests cover healthy readiness, dependency failure, explicit false, and liveness remaining available during dependency failure; authored but not executed.
+
+- Extended the Docker/PostgreSQL CI integration workflow to wait on `/ready`, assert `/live` remains responsive, stop the database and require readiness to return HTTP 503, then restart PostgreSQL and require readiness recovery before checking persisted session access. This is an authored CI scenario only; no workflow run or runtime result has been observed for this branch.
