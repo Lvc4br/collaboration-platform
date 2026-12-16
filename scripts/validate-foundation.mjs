@@ -26,11 +26,12 @@ const root = JSON.parse(await readFile(new URL("../package.json", import.meta.ur
 if (root.license !== "Apache-2.0") throw new Error("Expected Apache-2.0 license");
 if (!root.workspaces?.includes("packages/*")) throw new Error("npm workspaces are not configured");
 
-const [dockerfile, compose, ciWorkflow, serverSource] = await Promise.all([
+const [dockerfile, compose, ciWorkflow, serverSource, runtimeSource] = await Promise.all([
   readFile(new URL("../Dockerfile", import.meta.url), "utf8"),
   readFile(new URL("../compose.yaml", import.meta.url), "utf8"),
   readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"),
-  readFile(new URL("../apps/server/src/index.js", import.meta.url), "utf8")
+  readFile(new URL("../apps/server/src/index.js", import.meta.url), "utf8"),
+  readFile(new URL("../apps/server/src/runtime.js", import.meta.url), "utf8")
 ]);
 for (const [name, source] of [["Dockerfile", dockerfile], ["Compose", compose]]) {
   if (!source.includes("127.0.0.1:4317/ready")) {
@@ -39,8 +40,13 @@ for (const [name, source] of [["Dockerfile", dockerfile], ["Compose", compose]])
 }
 if (!serverSource.includes('path === "/ready"') ||
     !serverSource.includes('path === "/live"') ||
-    !serverSource.includes('path === "/health"')) {
+    !serverSource.includes('path === "/health"') ||
+    !serverSource.includes("await onReadinessCheck()")) {
   throw new Error("Server liveness and readiness routes are incomplete");
+}
+if (!runtimeSource.includes("onReadinessCheck: async () =>") ||
+    !runtimeSource.includes('pool.query({ text: "SELECT 1", query_timeout: 2000 })')) {
+  throw new Error("PostgreSQL readiness must be wired to a bounded dependency probe");
 }
 if (!ciWorkflow.includes("127.0.0.1:4317/ready") ||
     !ciWorkflow.includes("127.0.0.1:4317/live") ||
