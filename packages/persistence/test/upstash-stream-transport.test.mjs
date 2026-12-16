@@ -1018,3 +1018,58 @@ test("Upstash keeps a healthy Pub/Sub stream when a wakeup-triggered durable rea
     await transport.close();
   }
 });
+
+
+test("Upstash increases durable polling delay after repeated Redis read failures and resets after recovery", async () => {
+  let readCount = 0;
+  let failedAt = 0;
+  let recoveredAt = 0;
+  let errorCount = 0;
+  let resolveRecovery;
+  const recovered = new Promise((resolve) => { resolveRecovery = resolve; });
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    pollIntervalMs: 100,
+    fetchImpl: async (_url, init) => {
+      const command = JSON.parse(init.body);
+      if (command[0] === "XRANGE") return response([]);
+      if (command[0] === "XREAD") {
+        readCount += 1;
+        if (readCount === 1) return response(null);
+        if (readCount === 2) {
+          failedAt = Date.now();
+          throw new Error("temporary Redis outage");
+        }
+        if (readCount === 3) {
+          recoveredAt = Date.now();
+          resolveRecovery();
+          return response(null);
+        }
+        return response(null);
+      }
+      throw new Error("Unexpected Redis command: " + command[0]);
+    }
+  });
+  const unsubscribe = await transport.subscribe({
+    consumerId: "gateway-durable-poll-backoff",
+    cursor: "0-0",
+    onEvent() {},
+    onError: () => { errorCount += 1; }
+  });
+  try {
+    await Promise.race([
+      recovered,
+      new Promise((_, reject) => setTimeout(
+        () => reject(new Error("durable polling did not recover")), 2_000
+      ))
+    ]);
+    assert.equal(errorCount, 1);
+    assert.equal(readCount, 3);
+    assert.ok(recoveredAt - failedAt >= 175,
+      "the first failed poll must increase the next delay above the 100ms normal cadence");
+  } finally {
+    await unsubscribe();
+    await transport.close();
+  }
+});
