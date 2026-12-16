@@ -365,10 +365,13 @@ export function attachRealtime(server, {
     // Serialize gateway-wide cleanup with both pending and future lease
     // registrations. Merely awaiting the current promise before joinPresence
     // leaves a race if cleanup is enqueued while joinPresence is in flight.
-    gatewayCleanupPromise = gatewayCleanupPromise.then(() =>
+    // Keep failures observable to readiness checks. A later recovery attempt
+    // starts after the failed attempt settles instead of inheriting a rejected
+    // queue or silently reopening the gateway.
+    gatewayCleanupPromise = gatewayCleanupPromise.catch(() => {}).then(() =>
       presenceRepository.removeGateway({ gatewayId })
-    ).then(requestOutboxDispatch).catch(() => {
-      // Lease expiry is the fallback when storage is unavailable during recovery.
+    ).then(() => {
+      requestOutboxDispatch();
     });
     return gatewayCleanupPromise;
   }
@@ -1471,7 +1474,10 @@ export function attachRealtime(server, {
           // sockets, document replicas, and presence leases have been evicted.
           await closeRealtimeClientsForEventLoss();
         },
-        onReady: () => {
+        onReady: async () => {
+          // The durable stream can recover before PostgreSQL cleanup does.
+          // Do not reopen the gateway until stale leases are definitely gone.
+          await gatewayCleanupPromise;
           if (!isClosing) {
             documentEventsHealthy = true;
             presenceEventsHealthy = true;
@@ -1489,10 +1495,8 @@ export function attachRealtime(server, {
           return recoveredCursor;
         }
       });
-      if (!isClosing) {
-        documentEventsHealthy = true;
-        presenceEventsHealthy = true;
-      }
+      // Readiness is granted by onReady after a successful durable poll and
+      // the gateway lease-cleanup barrier.
     })()
     : Promise.resolve();
   const documentSubscription = eventTransport
