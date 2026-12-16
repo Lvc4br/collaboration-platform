@@ -3271,3 +3271,30 @@ test("socket close during initial presence snapshot releases its lease", { timeo
     await env.close();
   }
 });
+
+test("realtime shutdown reports transport close failure after completing WebSocket cleanup", async () => {
+  const transportFailure = new Error("Redis transport failed to close");
+  const eventTransport = {
+    async captureCursor() { return "0-0"; },
+    async subscribe() { return async () => {}; },
+    async close() { throw transportFailure; }
+  };
+  const env = await setup({ eventTransport });
+  try {
+    await assert.rejects(env.realtime.close(), (error) => {
+      assert.match(error.message, /Failed to close realtime event transport/);
+      assert.equal(error.cause, transportFailure);
+      return true;
+    });
+    // The rejected close promise is shared: callers cannot accidentally start
+    // a second teardown while the first one has already completed its cleanup.
+    await assert.rejects(env.realtime.close(), /Failed to close realtime event transport/);
+  } finally {
+    for (const client of realtimeClients) client.terminate();
+    await new Promise((resolve) => {
+      env.server.close(resolve);
+      env.server.closeAllConnections();
+    });
+  }
+});
+
