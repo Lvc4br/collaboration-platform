@@ -216,74 +216,74 @@ export function createUpstashStreamsTransport({
         const task = (async () => {
           try {
             do {
-            subscriber.pendingPoll = false;
-            // Periodic REST reconciliation is a fallback for missed Pub/Sub
-            // notifications and also detects stream trimming.
-            const reconcileTrimmedCursor = async (oldestId) => {
-              if (!oldestId || (subscriber.cursor !== "0-0" &&
-                  compareStreamIds(subscriber.cursor, oldestId) >= 0)) return false;
-              if (!onGap) {
-                throw new Error("Upstash stream cursor was trimmed; onGap reconciliation is required.");
+              subscriber.pendingPoll = false;
+              // Periodic REST reconciliation is a fallback for missed Pub/Sub
+              // notifications and also detects stream trimming.
+              const reconcileTrimmedCursor = async (oldestId) => {
+                if (!oldestId || (subscriber.cursor !== "0-0" &&
+                    compareStreamIds(subscriber.cursor, oldestId) >= 0)) return false;
+                if (!onGap) {
+                  throw new Error("Upstash stream cursor was trimmed; onGap reconciliation is required.");
+                }
+                const recoveredCursor = await onGap({
+                  cursor: subscriber.cursor,
+                  oldestId,
+                  captureCursor
+                });
+                if (typeof recoveredCursor !== "string" || !STREAM_ID.test(recoveredCursor)) {
+                  throw new TypeError("onGap must return a valid cursor after authoritative reconciliation.");
+                }
+                if (compareStreamIds(recoveredCursor, subscriber.cursor) < 0 ||
+                    compareStreamIds(recoveredCursor, oldestId) < 0) {
+                  throw new RangeError("onGap must return a cursor that does not regress and is at or beyond the oldest retained stream entry.");
+                }
+                subscriber.cursor = recoveredCursor;
+                return true;
+              };
+  
+              if (Date.now() - subscriber.lastGapCheckAt >= gapCheckIntervalMs) {
+                const oldestId = parseOldestStreamId(await command([
+                  "XRANGE", streamKey, "-", "+", "COUNT", 1
+                ]));
+                subscriber.lastGapCheckAt = Date.now();
+                // An empty capture has no durable lower bound. If entries now
+                // exist, reconcile authoritative PostgreSQL state before advancing.
+                await reconcileTrimmedCursor(oldestId);
               }
-              const recoveredCursor = await onGap({
-                cursor: subscriber.cursor,
-                oldestId,
-                captureCursor
-              });
-              if (typeof recoveredCursor !== "string" || !STREAM_ID.test(recoveredCursor)) {
-                throw new TypeError("onGap must return a valid cursor after authoritative reconciliation.");
-              }
-              if (compareStreamIds(recoveredCursor, subscriber.cursor) < 0 ||
-                  compareStreamIds(recoveredCursor, oldestId) < 0) {
-                throw new RangeError("onGap must return a cursor that does not regress and is at or beyond the oldest retained stream entry.");
-              }
-              subscriber.cursor = recoveredCursor;
-              return true;
-            };
-
-            if (Date.now() - subscriber.lastGapCheckAt >= gapCheckIntervalMs) {
-              const oldestId = parseOldestStreamId(await command([
+  
+              // Keep the pre-read cursor: trimming can race the periodic XRANGE
+              // above. Recheck the oldest retained ID after XREAD and before
+              // delivering its batch, so a batch cannot silently jump over entries
+              // removed between the two commands.
+              const readCursor = subscriber.cursor;
+              const result = await command([
+                "XREAD", "COUNT", batchSize, "STREAMS", streamKey, readCursor
+              ]);
+              let entries = parseStreamEntries(result, streamKey);
+              const oldestAfterRead = parseOldestStreamId(await command([
                 "XRANGE", streamKey, "-", "+", "COUNT", 1
               ]));
-              subscriber.lastGapCheckAt = Date.now();
-              // An empty capture has no durable lower bound. If entries now
-              // exist, reconcile authoritative PostgreSQL state before advancing.
-              await reconcileTrimmedCursor(oldestId);
-            }
-
-            // Keep the pre-read cursor: trimming can race the periodic XRANGE
-            // above. Recheck the oldest retained ID after XREAD and before
-            // delivering its batch, so a batch cannot silently jump over entries
-            // removed between the two commands.
-            const readCursor = subscriber.cursor;
-            const result = await command([
-              "XREAD", "COUNT", batchSize, "STREAMS", streamKey, readCursor
-            ]);
-            let entries = parseStreamEntries(result, streamKey);
-            const oldestAfterRead = parseOldestStreamId(await command([
-              "XRANGE", streamKey, "-", "+", "COUNT", 1
-            ]));
-            if (oldestAfterRead && (readCursor === "0-0" ||
-                compareStreamIds(readCursor, oldestAfterRead) < 0)) {
-              // The fetched batch may start after trimmed events. Discard it:
-              // onGap rebuilds authoritative state and returns a fresh cursor.
-              await reconcileTrimmedCursor(oldestAfterRead);
-              entries = [];
-            }
-            let previousId = subscriber.cursor;
-            for (const entry of entries) {
-              if (compareStreamIds(entry.id, previousId) <= 0) {
-                throw new Error("Upstash XREAD returned a non-increasing stream ID.");
+              if (oldestAfterRead && (readCursor === "0-0" ||
+                  compareStreamIds(readCursor, oldestAfterRead) < 0)) {
+                // The fetched batch may start after trimmed events. Discard it:
+                // onGap rebuilds authoritative state and returns a fresh cursor.
+                await reconcileTrimmedCursor(oldestAfterRead);
+                entries = [];
               }
-              previousId = entry.id;
-            }
-            for (const entry of entries) {
-              if (subscriber.stopped || closed) break;
-              await onEvent(entry.event);
-              subscriber.cursor = entry.id;
-            }
-            if (!subscriber.stopped && !closed) await onReady?.();
-            if (entries.length === batchSize) subscriber.pendingPoll = true;
+              let previousId = subscriber.cursor;
+              for (const entry of entries) {
+                if (compareStreamIds(entry.id, previousId) <= 0) {
+                  throw new Error("Upstash XREAD returned a non-increasing stream ID.");
+                }
+                previousId = entry.id;
+              }
+              for (const entry of entries) {
+                if (subscriber.stopped || closed) break;
+                await onEvent(entry.event);
+                subscriber.cursor = entry.id;
+              }
+              if (!subscriber.stopped && !closed) await onReady?.();
+              if (entries.length === batchSize) subscriber.pendingPoll = true;
             } while (subscriber.pendingPoll && !subscriber.stopped && !closed);
           } finally {
             subscriber.polling = false;
