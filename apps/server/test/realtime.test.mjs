@@ -2589,6 +2589,41 @@ test("document open reconciles a commit racing with cross-gateway replica regist
 
 
 
+test("durable transport recovery retries failed gateway lease cleanup before becoming healthy", async () => {
+  const presenceRepository = new InMemoryPresenceRepository();
+  const originalRemoveGateway = presenceRepository.removeGateway.bind(presenceRepository);
+  let attempts = 0;
+  presenceRepository.removeGateway = async (input) => {
+    attempts += 1;
+    if (attempts === 1) throw new Error("temporary PostgreSQL failure");
+    return originalRemoveGateway(input);
+  };
+  let subscription;
+  const eventTransport = {
+    async captureCursor() { return "1733500000000-6"; },
+    async subscribe(input) {
+      subscription = input;
+      await input.onReady?.();
+      return async () => {};
+    },
+    async close() {}
+  };
+  const env = await setup({ presenceRepository, eventTransport });
+  try {
+    await assert.rejects(subscription.onError(), /temporary PostgreSQL failure/);
+    assert.equal(attempts, 1);
+    await assert.rejects(subscription.onReady(), /temporary PostgreSQL failure/,
+      "a successful stream poll must not reopen a gateway with stale leases");
+    assert.equal(attempts, 1);
+    await subscription.onError();
+    assert.equal(attempts, 2);
+    await subscription.onReady();
+    assert.equal(attempts, 2);
+  } finally {
+    await env.close();
+  }
+});
+
 test("durable transport recovery waits for gateway lease cleanup before becoming healthy", async () => {
   const presenceRepository = new InMemoryPresenceRepository();
   const originalRemoveGateway = presenceRepository.removeGateway.bind(presenceRepository);
