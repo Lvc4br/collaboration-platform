@@ -401,13 +401,13 @@ test("Postgres presence migrations cascade lease deletion to awareness and activ
   const awarenessMigration = await readFile(new URL("../migrations/006_document_awareness_leases.sql", import.meta.url), "utf8");
   const activityMigration = await readFile(new URL("../migrations/007_presence_activity_leases.sql", import.meta.url), "utf8");
 
-  assert.match(awarenessMigration, /REFERENCES collaboration_presence_leases\\s*\\([\\s\\S]*?\\)\\s*ON DELETE CASCADE/,
+  assert.match(awarenessMigration, /REFERENCES collaboration_presence_leases\s*\([\s\S]*?\)\s*ON DELETE CASCADE/,
     "awareness rows must be removed with their exact presence lease");
-  assert.match(awarenessMigration, /CREATE TRIGGER collaboration_awareness_lease_delete_notify\\s+AFTER DELETE ON collaboration_document_awareness_leases/,
+  assert.match(awarenessMigration, /CREATE TRIGGER collaboration_awareness_lease_delete_notify\s+AFTER DELETE ON collaboration_document_awareness_leases/,
     "awareness deletion must trigger cross-gateway invalidation");
-  assert.match(awarenessMigration, /pg_notify\\(\\s*'collaboration_awareness_events'/,
+  assert.match(awarenessMigration, /pg_notify\(\s*'collaboration_awareness_events'/,
     "awareness cleanup must publish a transactional notification");
-  assert.match(activityMigration, /REFERENCES collaboration_presence_leases\\s*\\([\\s\\S]*?\\)\\s*ON DELETE CASCADE/,
+  assert.match(activityMigration, /REFERENCES collaboration_presence_leases\s*\([\s\S]*?\)\s*ON DELETE CASCADE/,
     "activity rows must be removed with their exact presence lease");
 });
 
