@@ -515,7 +515,8 @@ test("Upstash Pub/Sub reconnect backoff grows when SSE handshakes repeatedly end
     onEvent() {}
   });
   try {
-    // First failure schedules a 1s retry; the second must schedule 2s.
+    // The first retry has a 1s exponential ceiling and the second a 2s
+    // ceiling; stable per-gateway jitter keeps both actual delays in 75–100%.
     // The previous implementation reset the counter at each HTTP 200 and
     // would already have attempted a third connection by this point.
     await new Promise((resolve) => setTimeout(resolve, 2_500));
