@@ -356,6 +356,41 @@ test("Postgres presence expiry uses a bounded SKIP LOCKED batch", async () => {
   await assert.rejects(repository.expireLeases({ limit: 5_001 }), /between 1 and 5000/);
 });
 
+test("Postgres gateway cleanup takes the admission lock before deleting leases", async () => {
+  const calls = [];
+  const client = {
+    async query(sql, values) {
+      calls.push({ sql, values });
+      if (sql.includes("DELETE FROM collaboration_presence_leases")) {
+        return { rows: [
+          { session_id: sessionId, participant_id: participantId, connection_id: connectionA },
+          { session_id: sessionId, participant_id: participantId, connection_id: connectionB }
+        ], rowCount: 2 };
+      }
+      if (sql.includes("INSERT INTO collaboration_event_aggregate_sequences")) {
+        return { rows: [{ last_sequence: "1" }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+    release() { calls.push({ sql: "RELEASE" }); }
+  };
+  const repository = new PostgresPresenceRepository({
+    async connect() { return client; }
+  });
+
+  assert.equal(await repository.removeGateway({ gatewayId: gatewayA }), 2);
+  const lockIndex = calls.findIndex((call) => call.sql.includes("pg_advisory_xact_lock($1, 1)"));
+  const deleteIndex = calls.findIndex((call) => call.sql.includes("DELETE FROM collaboration_presence_leases"));
+  assert.ok(lockIndex >= 0, "gateway cleanup must acquire the shared admission/heartbeat lock");
+  assert.ok(deleteIndex > lockIndex, "the lock must be held before leases are deleted");
+  assert.deepEqual(calls[lockIndex].values, [741923612]);
+  assert.equal(calls.filter((call) => call.sql.includes("INSERT INTO collaboration_event_outbox")).length, 1,
+    "multiple removed connections for one participant produce one lifecycle event");
+  assert.equal(calls.filter((call) => call.sql.includes("pg_notify('collaboration_presence_events'")).length, 1);
+  assert.ok(calls.some((call) => call.sql === "COMMIT"));
+  assert.ok(calls.some((call) => call.sql === "RELEASE"));
+});
+
 test("Postgres presence subscription fails startup and cancels retry when LISTEN disconnects during setup", async () => {
   const client = new EventEmitter();
   let connects = 0;
