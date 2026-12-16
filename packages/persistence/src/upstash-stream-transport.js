@@ -263,7 +263,6 @@ export function createUpstashStreamsTransport({
             const oldestAfterRead = parseOldestStreamId(await command([
               "XRANGE", streamKey, "-", "+", "COUNT", 1
             ]));
-            subscriber.lastGapCheckAt = Date.now();
             if (oldestAfterRead && (readCursor === "0-0" ||
                 compareStreamIds(readCursor, oldestAfterRead) < 0)) {
               // The fetched batch may start after trimmed events. Discard it:
