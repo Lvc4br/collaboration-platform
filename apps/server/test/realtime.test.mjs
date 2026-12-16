@@ -3373,3 +3373,73 @@ test("realtime shutdown reports transport close failure after completing WebSock
   }
 });
 
+
+
+test("committed document events ignore duplicate and out-of-order sequences after reconciliation", { timeout: 20000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const documentRepository = new InMemoryDocumentRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  let subscription;
+  const eventTransport = {
+    async captureCursor() { return "1733500000000-5"; },
+    async subscribe(input) {
+      subscription = input;
+      await input.onReady?.();
+      return async () => {};
+    },
+    async close() {}
+  };
+  const env = await setup({ repository, documentRepository, presenceRepository, eventTransport });
+  const source = createSharedDocument();
+  try {
+    const host = await createSession(env.baseUrl);
+    const owner = connect(env.wsUrl, host.accessToken);
+    const queue = createMessageQueue(owner);
+    await once(owner, "open");
+    assert.equal((await queue.next("session.snapshot")).type, "session.snapshot");
+    sendEnvelope(owner, "document.open", { documentId: "ordered-event-document" }, host.sessionId);
+    assert.equal((await queue.next("document.sync.response")).type, "document.sync.response");
+
+    source.getText().insert(0, "first");
+    const first = await documentRepository.appendUpdate({
+      sessionId: host.sessionId, documentId: "ordered-event-document",
+      updateId: "ordered-event-first", update: source.encodeState()
+    });
+    source.getText().insert(source.getText().length, " second");
+    const second = await documentRepository.appendUpdate({
+      sessionId: host.sessionId, documentId: "ordered-event-document",
+      updateId: "ordered-event-second", update: source.encodeState()
+    });
+    assert.equal(first.sequence, 1);
+    assert.equal(second.sequence, 2);
+
+    let documentUpdates = 0;
+    owner.on("message", (data) => {
+      if (JSON.parse(data.toString()).type === "document.update") documentUpdates += 1;
+    });
+    const event = (sequence) => ({
+      eventId: `document.updated:ordered-${sequence}`,
+      type: "document.updated",
+      aggregateId: "document:ordered-events",
+      sequence,
+      payload: {
+        sessionId: host.sessionId,
+        documentId: "ordered-event-document",
+        sequence
+      }
+    });
+
+    await subscription.onEvent(event(second.sequence));
+    const delivered = await queue.next("document.update");
+    assert.equal(delivered.payload.serverSequence, second.sequence);
+    await subscription.onEvent(event(first.sequence));
+    await subscription.onEvent(event(second.sequence));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(documentUpdates, 1);
+
+    owner.close();
+  } finally {
+    source.destroy();
+    await env.close();
+  }
+});
