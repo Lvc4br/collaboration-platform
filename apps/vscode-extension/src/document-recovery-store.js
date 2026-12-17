@@ -111,7 +111,74 @@ class DocumentRecoveryStore {
     return removed;
   }
 
+  async recoverStaleTemporaryJournal(sessionId, documentId, { olderThanMs = 24 * 60 * 60 * 1000, now = Date.now() } = {}) {
+    const filePath = this.filePath(sessionId, documentId);
+    const directory = this.path.dirname(filePath);
+    const prefix = this.path.basename(filePath) + ".";
+    let entries;
+    try {
+      entries = await this.fs.readdir(directory, { withFileTypes: true });
+    } catch (error) {
+      if (error.code === "ENOENT") return false;
+      throw error;
+    }
+
+    const candidates = [];
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.startsWith(prefix) ||
+          !/^[0-9a-f-]{36}\\.tmp$/i.test(entry.name.slice(prefix.length))) continue;
+      const temporaryPath = this.path.join(directory, entry.name);
+      let stat;
+      try {
+        stat = await this.fs.stat(temporaryPath);
+      } catch (error) {
+        if (error.code === "ENOENT") continue;
+        throw error;
+      }
+      if (now - stat.mtimeMs < olderThanMs) continue;
+      candidates.push({ temporaryPath, mtimeMs: stat.mtimeMs });
+    }
+    if (candidates.length === 0) return false;
+
+    // A committed journal always wins. Stale temporary files are never allowed
+    // to replace it, even if their contents happen to be valid.
+    try {
+      await this.fs.access(filePath);
+      return false;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+
+    const valid = [];
+    for (const candidate of candidates) {
+      let parsed;
+      try {
+        parsed = JSON.parse(await this.fs.readFile(candidate.temporaryPath, "utf8"));
+        decodeOperations(parsed, sessionId, documentId);
+      } catch {
+        throw new Error("An abandoned local recovery temporary file is corrupted or mismatched; it was preserved for manual recovery.");
+      }
+      valid.push(candidate);
+    }
+    if (valid.length !== 1) {
+      throw new Error("Multiple abandoned recovery temporary files exist for this document; none was promoted to avoid choosing an uncertain edit history.");
+    }
+
+    try {
+      // Hard-link creation is exclusive: it cannot overwrite a journal that
+      // another VS Code window committed while this recovery was inspecting it.
+      await this.fs.link(valid[0].temporaryPath, filePath);
+    } catch (error) {
+      if (error.code === "EEXIST") return false;
+      throw error;
+    }
+    await this.fs.rm(valid[0].temporaryPath, { force: true });
+    await syncDirectory(this.fs, directory);
+    return true;
+  }
+
   async load(sessionId, documentId) {
+    await this.recoverStaleTemporaryJournal(sessionId, documentId);
     await this.cleanupStaleTemporaryFiles();
     const filePath = this.filePath(sessionId, documentId);
     let raw;
