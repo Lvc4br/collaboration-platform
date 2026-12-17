@@ -249,23 +249,27 @@ class DocumentRecoveryStore {
     while (true) {
       try {
         await this.fs.mkdir(lockPath);
-        try {
-          await this.fs.writeFile(this.path.join(lockPath, "owner.json"), JSON.stringify({
-            pid: process.pid,
-            acquiredAt: new Date().toISOString()
-          }), { encoding: "utf8", flag: "wx", mode: 0o600 });
-          await syncDirectory(this.fs, base);
-          return await callback();
-        } finally {
-          await this.fs.rm(lockPath, { recursive: true, force: true });
-          await syncDirectory(this.fs, base);
-        }
       } catch (error) {
+        // Only EEXIST from acquiring the lock means contention. An EEXIST
+        // raised by the callback or owner-file write must propagate unchanged.
         if (error.code !== "EEXIST") throw error;
         if (Date.now() - startedAt >= timeoutMs) {
           throw new Error("The local recovery journal is locked by another writer. Pending edits were preserved; retry after the other window finishes or an operator verifies and removes an abandoned .writer-lock directory.");
         }
         await new Promise((resolve) => setTimeout(resolve, retryMs));
+        continue;
+      }
+
+      try {
+        await this.fs.writeFile(this.path.join(lockPath, "owner.json"), JSON.stringify({
+          pid: process.pid,
+          acquiredAt: new Date().toISOString()
+        }), { encoding: "utf8", flag: "wx", mode: 0o600 });
+        await syncDirectory(this.fs, base);
+        return await callback();
+      } finally {
+        await this.fs.rm(lockPath, { recursive: true, force: true });
+        await syncDirectory(this.fs, base);
       }
     }
   }
