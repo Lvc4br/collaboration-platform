@@ -654,3 +654,29 @@ test("journal import refuses to write when a v2 identity already exists", async 
     assert.deepEqual(restored.map((item) => item.operationId), [pending.operationId]);
   });
 });
+
+
+test("concurrent writers serialize the aggregate 16 MiB pending-byte limit", async () => {
+  await withStore(async (_store, root) => {
+    const first = new DocumentRecoveryStore({ storagePath: root });
+    const second = new DocumentRecoveryStore({ storagePath: root });
+    const sessionId = randomUUID();
+    const documentId = "src/concurrent-capacity.js";
+    const existing = { operationId: randomUUID(), bytes: new Uint8Array(15 * 1024 * 1024) };
+    await first.appendOperation(sessionId, documentId, existing);
+
+    const candidates = [
+      { operationId: randomUUID(), bytes: new Uint8Array(1024 * 1024) },
+      { operationId: randomUUID(), bytes: new Uint8Array(1024 * 1024) }
+    ];
+    const outcomes = await Promise.allSettled([
+      first.appendOperation(sessionId, documentId, candidates[0]),
+      second.appendOperation(sessionId, documentId, candidates[1])
+    ]);
+    assert.equal(outcomes.filter((result) => result.status === "fulfilled").length, 1);
+    assert.equal(outcomes.filter((result) => result.status === "rejected" && /16 MiB pending limit/.test(result.reason.message)).length, 1);
+    const restored = await first.load(sessionId, documentId);
+    assert.equal(restored.reduce((total, item) => total + item.bytes.byteLength, 0), 16 * 1024 * 1024);
+    assert.equal(restored.length, 2);
+  });
+});
