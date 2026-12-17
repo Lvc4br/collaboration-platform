@@ -148,3 +148,4 @@ Until GitHub Actions resources return:
 
 
 - **Recovery ACK integrity (2026-12-17):** ACK tombstones are now written only when the operation exists in the merged pending v1+v2 recovery set; an already-durable ACK remains idempotent. This prevents an unknown/stale ACK from preemptively hiding a future operation that reuses the same ID. Regressions cover unknown-ACK rejection, subsequent append visibility, and repeated ACK after removal. Tests are authored but have not been executed; this does not resolve the broader generation-fencing or compaction release blockers.
+- **Recovery record filename validation (2026-12-17):** v2 operation and ACK directory entries now require canonical UUID syntax, not merely a 36-character hexadecimal/dash shape. Regressions cover malformed operation and ACK filenames. Tests are authored but not executed; this is input-integrity hardening, not a substitute for migration/fencing acceptance.
