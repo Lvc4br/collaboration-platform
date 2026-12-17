@@ -41,12 +41,17 @@ function decodeOperations(value, sessionId, documentId) {
     throw new Error("Local document recovery journal has an unsupported or mismatched format.");
   }
   let totalBytes = 0;
+  const operationIds = new Set();
   const operations = value.operations.map((item) => {
     if (!item || typeof item.operationId !== "string" || !UUID_PATTERN.test(item.operationId) ||
         typeof item.updateBase64 !== "string" || !item.updateBase64 ||
         !BASE64_PATTERN.test(item.updateBase64)) {
       throw new Error("Local document recovery journal contains an invalid operation.");
     }
+    if (operationIds.has(item.operationId)) {
+      throw new Error("Local document recovery journal contains duplicate operation IDs.");
+    }
+    operationIds.add(item.operationId);
     const bytes = Buffer.from(item.updateBase64, "base64");
     if (bytes.byteLength === 0 || bytes.toString("base64") !== item.updateBase64) {
       throw new Error("Local document recovery journal contains invalid update bytes.");
@@ -258,11 +263,16 @@ class DocumentRecoveryStore {
       return;
     }
     let totalBytes = 0;
+    const operationIds = new Set();
     const serialized = operations.map((item) => {
       if (!item || typeof item.operationId !== "string" || !UUID_PATTERN.test(item.operationId) ||
           !(item.bytes instanceof Uint8Array) || item.bytes.byteLength === 0) {
         throw new TypeError("A pending document operation is invalid.");
       }
+      if (operationIds.has(item.operationId)) {
+        throw new TypeError("Pending document operations contain duplicate operation IDs.");
+      }
+      operationIds.add(item.operationId);
       totalBytes += item.bytes.byteLength;
       if (totalBytes > MAX_PENDING_BYTES) throw new RangeError("Pending document updates exceed the 16 MiB limit.");
       return { operationId: item.operationId, updateBase64: Buffer.from(item.bytes).toString("base64") };
