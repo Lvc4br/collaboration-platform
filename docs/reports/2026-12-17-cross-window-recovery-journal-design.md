@@ -95,3 +95,4 @@ If an append/ACK repeatedly times out:
 6. Reopen one VS Code window and verify the document's pending recovery queue before allowing normal collaboration to resume. Retain the backup until the recovered edits are confirmed.
 
 A missing or malformed owner file does not make lock removal safe by itself. Never automate this procedure based only on elapsed time or PID checks.
+- Lock acquisition now handles `EEXIST` only around the atomic lock-directory `mkdir`; an `EEXIST` raised by owner metadata creation or the protected callback propagates as the original operation error rather than being retried as contention. A regression asserts one callback invocation, original error identity, and lock cleanup. This test is authored but has not been executed.
