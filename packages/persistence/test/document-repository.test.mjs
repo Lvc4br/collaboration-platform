@@ -1012,3 +1012,78 @@ test("Postgres session repository discards a client when rollback fails", async 
   });
   assert.equal(releasedWith, rollbackError);
 });
+
+test("Postgres snapshot transfer replay after a lost ACK returns its original revision without rewriting state", async () => {
+  const calls = [];
+  let latestSequence = 0;
+  let receipt = null;
+  let snapshotWrites = 0;
+  let outboxWrites = 0;
+  const client = {
+    async query(sql, values = []) {
+      calls.push({ sql, values });
+      if (sql.includes("SELECT GREATEST(snapshot_sequence")) {
+        return { rows: [{ latest_sequence: String(latestSequence) }] };
+      }
+      if (sql.includes("SELECT payload_hash, hash_algorithm, sequence")) {
+        return { rows: receipt ? [receipt] : [] };
+      }
+      if (sql.includes("SELECT nextval(pg_get_serial_sequence")) {
+        return { rows: [{ sequence: String(latestSequence + 1) }] };
+      }
+      if (sql.includes("UPDATE collaboration_documents SET snapshot_data")) {
+        snapshotWrites += 1;
+        latestSequence = Number(values[3]);
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes("INSERT INTO collaboration_document_update_receipts")) {
+        receipt = {
+          payload_hash: values[3],
+          hash_algorithm: "sha256",
+          sequence: String(values[4])
+        };
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes("INSERT INTO collaboration_event_outbox")) {
+        outboxWrites += 1;
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes("INSERT INTO collaboration_event_aggregate_sequences")) {
+        return { rows: [{ last_sequence: "1" }] };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+    release() { calls.push({ sql: "RELEASE" }); }
+  };
+  const repository = new PostgresDocumentRepository({
+    async connect() { return client; }
+  });
+  const transfer = {
+    sessionId: "session-a",
+    documentId: "large-doc",
+    transferId: "123e4567-e89b-42d3-a456-426614174000",
+    update: new Uint8Array([4, 5, 6]),
+    snapshot: new Uint8Array([9, 8, 7]),
+    expectedSequence: 0
+  };
+
+  const committed = await repository.storeSnapshot(transfer);
+  assert.deepEqual(committed, { stored: true, duplicate: false, sequence: 1 });
+
+  // The sender reconnects after the commit but before receiving its ACK.
+  // The retry carries the same transfer ID and bytes, while its local replica
+  // may still report the pre-commit expected sequence.
+  const replayed = await repository.storeSnapshot(transfer);
+  assert.deepEqual(replayed, { stored: false, duplicate: true, sequence: 1 });
+  assert.equal(snapshotWrites, 1, "a replay must not rewrite the committed snapshot");
+  assert.equal(outboxWrites, 1, "a replay must not publish a second durable snapshot event");
+  assert.equal(calls.filter((call) => call.sql === "COMMIT").length, 2);
+  assert.equal(calls.filter((call) => call.sql === "ROLLBACK").length, 0);
+
+  await assert.rejects(repository.storeSnapshot({
+    ...transfer,
+    update: new Uint8Array([4, 5, 0])
+  }), /different payload/);
+  assert.equal(snapshotWrites, 1, "reusing a transfer ID with different bytes must not mutate the snapshot");
+  assert.equal(outboxWrites, 1);
+});
