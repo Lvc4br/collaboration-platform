@@ -132,3 +132,16 @@ Until GitHub Actions resources return:
 
 
 - **Journal compaction decision (2026-12-17):** online compaction is explicitly blocked for the current v2 format. UUID-only operation records and independent ACK tombstones cannot prove that a stale writer will never reintroduce an acknowledged operation; current v2 hosts also ignore generation manifests and therefore cannot be fenced by one. Added a crash/concurrency matrix and prerequisites for a future epoch-fenced format, including contiguous ACK checkpoints, compatibility barrier, immutable generation publication, and delayed reclamation. No records or tombstones are deleted. Capacity exhaustion remains fail-closed; multi-window same-session recovery and compaction remain release blockers.
+
+
+### Journal-generation rollout gate (must be satisfied before implementation is enabled)
+
+- [ ] Specify and implement a manifest schema with strict validation of epoch, generation, parent, snapshot digest/size, sequence watermark, and ACK checkpoint.
+- [ ] Add a verifier that compares the candidate generation's pending operation IDs **and payload bytes** against the existing v1+v2 reconstruction; count/hash-only comparison is insufficient.
+- [ ] Implement lock-scoped sequence allocation and epoch fencing for append, ACK, and generation publication. All mutation paths must reject stale generation tokens.
+- [ ] Define an enforceable minimum-extension compatibility barrier. A manifest alone does not fence older v2 extension hosts.
+- [ ] Inject process termination at each write/fsync/link/rename/publication/cleanup boundary; after restart, assert that one valid generation is selected or recovery fails closed while preserving every source generation.
+- [ ] Exercise independent processes (not merely independent class instances) racing append, ACK, and generation publication on supported Windows and POSIX filesystems.
+- [ ] Prove migration and dual-read parity without source deletion; run export/import parity including ACKed legacy operations.
+- [ ] Keep reclamation disabled until a later release has established the compatibility barrier and a separate acceptance run proves delayed parent-generation cleanup safe.
+- [ ] Execute the extension and persistence test suites in a reproducible dependency environment and attach actual CI/runtime results. Syntax-only review does not satisfy this gate.
