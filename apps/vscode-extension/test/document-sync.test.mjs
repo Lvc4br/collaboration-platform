@@ -190,6 +190,14 @@ test("does not discard pending operation IDs when the recovery byte limit is rea
   assert.equal(persisted.size, 1, "the durable journal keeps its valid prefix");
   assert.equal(entry.retryBlocked, true, "network sync pauses when the durable limit is exceeded");
   assert.ok(entry.persistenceError, "the failed append is surfaced as a persistence error");
+
+  const server = new Y.Doc();
+  entry.initialized = true;
+  entry.serverStateVector = Y.encodeStateVector(server);
+  await env.manager.finishSync(entry);
+  assert.equal(entry.synced, false, "a later sync handshake must not clear the recovery-capacity block");
+  assert.equal(entry.retryBlocked, true);
+  server.destroy();
   env.manager.stop();
 });
 
