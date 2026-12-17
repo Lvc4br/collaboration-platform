@@ -297,20 +297,22 @@ class DocumentRecoveryStore {
     await this.recoverStaleTemporaryJournal(sessionId, documentId);
     await this.cleanupStaleTemporaryFiles();
     const filePath = this.filePath(sessionId, documentId);
+    let legacy = [];
     let raw;
     try {
       raw = await this.fs.readFile(filePath, "utf8");
     } catch (error) {
-      if (error.code === "ENOENT") return [];
-      throw error;
+      if (error.code !== "ENOENT") throw error;
     }
-    let parsed;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      throw new Error("Local document recovery journal is corrupted; pending edits were not discarded.");
+    if (raw !== undefined) {
+      let parsed;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        throw new Error("Local document recovery journal is corrupted; pending edits were not discarded.");
+      }
+      legacy = decodeOperations(parsed, sessionId, documentId);
     }
-    const legacy = decodeOperations(parsed, sessionId, documentId);
     const v2 = await this.loadV2(sessionId, documentId);
     const byId = new Map(legacy.map((operation) => [operation.operationId, operation]));
     for (const operation of v2) {
