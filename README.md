@@ -4,6 +4,8 @@
 
 **Project status: pre-alpha / active development.**
 
+**Mandatory privacy rule:** all development must follow [AGENTS.md](AGENTS.md) and the [LGPD Privacy Engineering Baseline](docs/security/privacy-engineering-lgpd-baseline.md), adapted from [goul4rt/lgpd-skills](https://github.com/goul4rt/lgpd-skills). This is an engineering standard, not a legal compliance certification.
+
 Release decision and acceptance gates: [Marketplace release-readiness report](docs/release-readiness.md). First external-test gates: [friends alpha pilot plan](docs/testing/friends-alpha-pilot.md). The current feature branch chain implements real-time collaborative text editing, participant presence, cursor and selection awareness, session roles, PostgreSQL-backed multi-gateway coordination, invitation expiry/rotation/revocation, rotating session credentials, a VS Code extension, and an early host-approved shared-terminal workflow. The terminal uses a pipe-based shell rather than a true PTY and is not full Live Share parity. Work is developed through stacked draft pull requests; these changes are not yet merged into `main` or declared production-ready.
 
 ## What works on the current feature line
