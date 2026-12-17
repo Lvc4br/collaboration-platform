@@ -283,6 +283,7 @@ class DocumentRecoveryStore {
     const names = await this.fs.readdir(directory).catch((error) => error.code === "ENOENT" ? [] : Promise.reject(error));
     const ids = new Set();
     for (const name of names) {
+      if (name.endsWith(".tmp")) continue;
       if (!/^[0-9a-f-]{36}\.json$/i.test(name)) throw new Error("Local recovery ACK directory contains an invalid filename.");
       const operationId = name.slice(0, -5);
       const record = JSON.parse(await this.fs.readFile(this.path.join(directory, name), "utf8"));
