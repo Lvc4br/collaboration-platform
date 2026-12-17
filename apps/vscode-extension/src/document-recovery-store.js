@@ -126,7 +126,7 @@ class DocumentRecoveryStore {
     const candidates = [];
     for (const entry of entries) {
       if (!entry.isFile() || !entry.name.startsWith(prefix) ||
-          !/^[0-9a-f-]{36}\\.tmp$/i.test(entry.name.slice(prefix.length))) continue;
+          !/^[0-9a-f-]{36}\.tmp$/i.test(entry.name.slice(prefix.length))) continue;
       const temporaryPath = this.path.join(directory, entry.name);
       let stat;
       try {
