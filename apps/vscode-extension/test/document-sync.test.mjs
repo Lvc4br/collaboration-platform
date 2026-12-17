@@ -161,8 +161,9 @@ test("does not discard pending operation IDs when the recovery byte limit is rea
   const firstId = entry.pendingUpdates[0].operationId;
   env.manager.queueLocalUpdate(entry, second);
   await entry.persistenceQueue;
+  const secondId = entry.pendingUpdates[1].operationId;
 
-  assert.deepEqual(entry.pendingUpdates.map((item) => item.operationId), [firstId, entry.pendingUpdates[1].operationId]);
+  assert.deepEqual(entry.pendingUpdates.map((item) => item.operationId), [firstId, secondId]);
   assert.equal(entry.pendingUpdates.length, 2, "the in-memory queue must retain the original operation");
   assert.equal(persisted.size, 1, "the durable journal keeps its valid prefix");
   assert.equal(entry.retryBlocked, true, "network sync pauses when the durable limit is exceeded");
