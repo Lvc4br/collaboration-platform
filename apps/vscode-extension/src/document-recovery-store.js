@@ -328,14 +328,17 @@ class DocumentRecoveryStore {
     const base = this.journalV2Path(sessionId, documentId);
     await this.ensureJournalIdentity(sessionId, documentId);
     await this.withJournalLock(sessionId, documentId, async () => {
-      const operationPath = this.path.join(base, "operations", operationId + ".json");
-      try {
-        await this.fs.access(operationPath);
-      } catch (error) {
-        if (error.code !== "ENOENT") throw error;
-        // The operation may belong to a legacy snapshot. A tombstone remains
-        // safe and prevents a stale writer from reintroducing it.
+      const acknowledged = await this.acknowledgedOperationIds(sessionId, documentId);
+      if (acknowledged.has(operationId)) return; // Idempotent retry after a durable ACK.
+
+      // Accept ACKs only for an operation that is currently part of the merged
+      // v1+v2 recovery set. Writing a tombstone for an unknown ID would poison
+      // that ID: a later append with the same ID would be hidden on recovery.
+      const pending = await this.load(sessionId, documentId);
+      if (!pending.some((operation) => operation.operationId === operationId)) {
+        throw new Error("Cannot acknowledge an unknown recovery operation; no ACK tombstone was written.");
       }
+
       await this.writeImmutableRecord(this.path.join(base, "acks"), operationId + ".json", {
         schemaVersion: 2, kind: "ack", sessionId, documentId, operationId
       });
