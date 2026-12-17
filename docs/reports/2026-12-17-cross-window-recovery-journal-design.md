@@ -40,7 +40,7 @@ The extension must await `appendOperation` before sending an update and await `a
 
 - On load, enumerate only the exact operation/ACK filename patterns, validate every record, reject duplicate or mismatched identities, and compute pending operations by set difference.
 - An operation record without an ACK is pending, including after abrupt process termination.
-- An ACK without a corresponding operation is an integrity error unless a separately specified compaction manifest proves that the operation was compacted.
+- An ACK without a corresponding v2 operation is not automatically an integrity error during the v1 compatibility period: the operation may exist only in the legacy snapshot, and the tombstone must still suppress it. Treat an orphan ACK as invalid only after a migration-complete marker and generation manifest establish that the legacy source is no longer authoritative; compaction must never infer this from absence alone.
 - Export includes pending operations only, preserving operation IDs. Import writes immutable operation records and refuses conflicting IDs.
 - Do not automatically delete ACK tombstones while multiple extension hosts may be active. Safe compaction requires a separate protocol (for example, a durable generation manifest plus proof that no older writer can reappear); age-based deletion alone is unsafe.
 - Keep the existing 16 MiB per-document pending limit and 64/90 MiB export bounds, but calculate them over the reconstructed pending set before returning or writing it.
@@ -146,3 +146,10 @@ A future format must introduce all of the following before it may reclaim v2 rec
 - Reclaim old operation and ACK files in a separate later release, never in the same transaction that first publishes the new generation.
 
 Until these prerequisites are implemented and tested, capacity exhaustion remains a deliberate fail-closed condition. The 16 MiB limit must not be bypassed by dropping tombstones or replacing the journal with an unverified snapshot.
+
+
+## Legacy ACK compatibility clarification (2026-12-17)
+
+A durable ACK tombstone can legitimately have no matching immutable v2 operation record while a v1 snapshot is still part of the recovery set. This occurs when the operation was originally persisted only in v1 and then acknowledged through the v2 ACK path. The tombstone must filter that operation from the v1 snapshot; rejecting the pair as corruption would block recovery of unrelated pending edits.
+
+The regression test `ACK tombstones may refer to operations retained only in a legacy snapshot` fixes this compatibility contract. Once a future migration protocol proves that v1 is retired for a document, the generation metadata may impose stricter orphan-record validation. Until then, absence from the v2 operations directory is not proof of corruption and is never permission to discard the ACK.
