@@ -723,3 +723,24 @@ test("journal writer lock propagates callback EEXIST errors and releases the loc
     );
   });
 });
+
+test("v2 append capacity includes pending operations in a legacy snapshot", async () => {
+  await withStore(async (store) => {
+    const sessionId = randomUUID();
+    const documentId = "src/legacy-capacity.js";
+    const legacy = { operationId: randomUUID(), bytes: new Uint8Array(15 * 1024 * 1024) };
+    await store.save(sessionId, documentId, [legacy]);
+
+    await assert.rejects(
+      store.appendOperation(sessionId, documentId, {
+        operationId: randomUUID(),
+        bytes: new Uint8Array(1024 * 1024 + 1)
+      }),
+      /16 MiB pending limit/
+    );
+    const restored = await store.load(sessionId, documentId);
+    assert.equal(restored.length, 1);
+    assert.equal(restored[0].operationId, legacy.operationId);
+    assert.equal(restored[0].bytes.byteLength, 15 * 1024 * 1024);
+  });
+});
