@@ -145,3 +145,6 @@ Until GitHub Actions resources return:
 - [ ] Prove migration and dual-read parity without source deletion; run export/import parity including ACKed legacy operations.
 - [ ] Keep reclamation disabled until a later release has established the compatibility barrier and a separate acceptance run proves delayed parent-generation cleanup safe.
 - [ ] Execute the extension and persistence test suites in a reproducible dependency environment and attach actual CI/runtime results. Syntax-only review does not satisfy this gate.
+
+
+- **Recovery ACK integrity (2026-12-17):** ACK tombstones are now written only when the operation exists in the merged pending v1+v2 recovery set; an already-durable ACK remains idempotent. This prevents an unknown/stale ACK from preemptively hiding a future operation that reuses the same ID. Regressions cover unknown-ACK rejection, subsequent append visibility, and repeated ACK after removal. Tests are authored but have not been executed; this does not resolve the broader generation-fencing or compaction release blockers.
