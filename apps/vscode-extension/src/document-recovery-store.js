@@ -410,6 +410,13 @@ class DocumentRecoveryStore {
         throw new Error(`Cannot count mismatched recovery journal: ${entry.name}. No journal was changed.`);
       }
       if (parsed.sessionId !== sessionId) continue;
+      const v2Identity = this.path.join(directory, encodeIdentity(parsed.sessionId, parsed.documentId) + ".v2", "identity.json");
+      try {
+        await this.fs.access(v2Identity);
+        continue; // load() below counts the merged legacy + v2 pending set once.
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
       total += decodeOperations(parsed, parsed.sessionId, parsed.documentId).length;
     }
     const v2Identities = await this.listV2Identities(directory);
@@ -451,6 +458,13 @@ class DocumentRecoveryStore {
       if (!parsed || typeof parsed.sessionId !== "string" || typeof parsed.documentId !== "string" ||
           entry.name !== encodeIdentity(parsed.sessionId, parsed.documentId) + ".json") {
         throw new Error(`Cannot export mismatched recovery journal: ${entry.name}. No journal was changed.`);
+      }
+      const v2Identity = this.path.join(directory, encodeIdentity(parsed.sessionId, parsed.documentId) + ".v2", "identity.json");
+      try {
+        await this.fs.access(v2Identity);
+        continue; // Export the merged pending set from v2 below.
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
       }
       const operations = decodeOperations(parsed, parsed.sessionId, parsed.documentId);
       totalExportBytes += operations.reduce((total, operation) => total + operation.bytes.byteLength, 0);
