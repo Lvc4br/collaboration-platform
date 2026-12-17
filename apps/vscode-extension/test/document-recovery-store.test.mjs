@@ -802,3 +802,38 @@ test("ACK tombstones may refer to operations retained only in a legacy snapshot"
     assert.deepEqual([...restored[0].bytes], [63]);
   });
 });
+
+
+test("unknown ACKs are rejected without poisoning a future operation with the same ID", async () => {
+  await withStore(async (store) => {
+    const sessionId = randomUUID();
+    const documentId = "src/unknown-ack.js";
+    const operationId = randomUUID();
+
+    await assert.rejects(
+      store.acknowledgeOperation(sessionId, documentId, operationId),
+      /unknown recovery operation/
+    );
+
+    const operation = { operationId, bytes: new Uint8Array([71, 72, 73]) };
+    await store.appendOperation(sessionId, documentId, operation);
+    const restored = await store.load(sessionId, documentId);
+    assert.equal(restored.length, 1);
+    assert.equal(restored[0].operationId, operationId);
+    assert.deepEqual([...restored[0].bytes], [71, 72, 73]);
+  });
+});
+
+test("repeating an ACK remains idempotent after the operation leaves the pending set", async () => {
+  await withStore(async (store) => {
+    const sessionId = randomUUID();
+    const documentId = "src/repeated-ack-after-removal.js";
+    const operation = { operationId: randomUUID(), bytes: new Uint8Array([74]) };
+
+    await store.appendOperation(sessionId, documentId, operation);
+    await store.acknowledgeOperation(sessionId, documentId, operation.operationId);
+    await store.acknowledgeOperation(sessionId, documentId, operation.operationId);
+
+    assert.deepEqual(await store.load(sessionId, documentId), []);
+  });
+});
