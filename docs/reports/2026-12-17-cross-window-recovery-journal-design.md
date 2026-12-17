@@ -76,7 +76,7 @@ Implemented in the current branch:
 Known gaps:
 - No test suite or Windows/POSIX runtime acceptance has been executed in this environment.
 - The v1 snapshot remains present as a compatibility source; an explicit migration-complete marker and safe compaction protocol are not implemented.
-- Cross-process aggregate 16 MiB capacity reservation is not yet transactional. The loader fails closed if the reconstructed pending set exceeds the existing limit, preserving records but blocking normal recovery until resolved.
+- Cross-process aggregate 16 MiB capacity reservation for v2 append/ACK is serialized under the per-document writer lock and re-read before each append. Legacy v1 snapshot writers do not participate in that lock, so mixed-version writers are not supported. If the pending set reaches capacity, append fails closed and preserves existing records; no compaction or automatic reclamation is implemented.
 - Export/import compatibility with mixed legacy/v2 journals needs end-to-end verification.
 - V2 ACK tombstones are intentionally retained; compaction is not implemented.
 - Multi-window behavior remains a release blocker until these gaps and the acceptance matrix above are closed.
@@ -96,3 +96,7 @@ If an append/ACK repeatedly times out:
 
 A missing or malformed owner file does not make lock removal safe by itself. Never automate this procedure based only on elapsed time or PID checks.
 - Lock acquisition now handles `EEXIST` only around the atomic lock-directory `mkdir`; an `EEXIST` raised by owner metadata creation or the protected callback propagates as the original operation error rather than being retried as contention. A regression asserts one callback invocation, original error identity, and lock cleanup. This test is authored but has not been executed.
+
+- The sync manager no longer replaces an in-memory pending queue with a consolidated Yjs snapshot when the byte limit is exceeded: doing so could discard IDs while immutable v2 records remained on disk. It retains the original pending operation IDs and pauses automatic sending when the in-memory pending set exceeds the cap; failed appends leave the already durable prefix intact and surface a persistence error.
+- A state-vector diff larger than 16 MiB is no longer queued as a single unpersistable operation or marked synchronized. The editor/Yjs state is retained in memory, the document remains unsynchronized, and the user is warned to keep the editor open and recover/export edits before proceeding. A focused regression is authored; not executed.
+- These safeguards prevent the prior snapshot-replacement data-loss path, but they do not solve the capacity exhaustion UX or provide compaction. The next design step must define a durable generation/snapshot manifest and a safe quiescence or fencing protocol before deleting old operations or ACK tombstones.
