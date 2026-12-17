@@ -173,7 +173,14 @@ class DocumentSyncManager {
         operationId: item.operationId,
         bytes: new Uint8Array(item.bytes)
       }));
-      await this.recoveryStore.save(this.session.sessionId, entry.documentId, operations);
+      if (typeof this.recoveryStore.appendOperation === "function") {
+        for (const operation of operations) {
+          await this.recoveryStore.appendOperation(this.session.sessionId, entry.documentId, operation);
+        }
+      } else {
+        // Compatibility for injected test stores and older integrations.
+        await this.recoveryStore.save(this.session.sessionId, entry.documentId, operations);
+      }
       entry.persistenceError = null;
       if (entry.persistenceRevision === revision) this.pendingPersistenceEntries.delete(entry);
     });
@@ -380,6 +387,15 @@ class DocumentSyncManager {
         }
         if (!sent) {
           retryNeeded = true;
+          break;
+        }
+        try {
+          if (typeof this.recoveryStore?.acknowledgeOperation === "function") {
+            await this.recoveryStore.acknowledgeOperation(this.session.sessionId, entry.documentId, pending.operationId);
+          }
+        } catch (error) {
+          entry.persistenceError = error;
+          this.output?.appendLine(`Could not persist acknowledgement for ${entry.path}: ${error.message}`);
           break;
         }
         entry.pendingUpdates.shift();
