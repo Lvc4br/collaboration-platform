@@ -1263,3 +1263,63 @@ test("merges local edits made during asynchronous recovery restore without dropp
     recoveredDocument.destroy();
   }
 });
+
+test("retries the same operation when durable ACK persistence temporarily fails", async () => {
+  const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "collaboration-ack-write-retry-"));
+  const recoveryStore = new DocumentRecoveryStore({ storagePath });
+  const persistAck = recoveryStore.acknowledgeOperation.bind(recoveryStore);
+  let ackAttempts = 0;
+  recoveryStore.acknowledgeOperation = async (...args) => {
+    ackAttempts += 1;
+    if (ackAttempts === 1) throw new Error("temporary disk failure");
+    return persistAck(...args);
+  };
+  const env = fixture({ recoveryStore });
+  const empty = new Y.Doc();
+  const sentOperationIds = [];
+  try {
+    env.setConnected(true);
+    env.manager.retryBaseMs = 10;
+    env.manager.retryMaxMs = 20;
+    env.manager.start();
+    env.manager.openAll();
+    const entry = [...env.manager.entries.values()][0];
+    await entry.recoveryReady;
+    await env.manager.handleMessage({
+      type: "document.sync.response",
+      payload: {
+        documentId: entry.documentId,
+        stateVectorBase64: Buffer.from(Y.encodeStateVector(empty)).toString("base64"),
+        updateBase64: Buffer.from(Y.encodeStateAsUpdate(empty)).toString("base64")
+      }
+    });
+    env.manager.sendDocumentUpdate = async (documentId, bytes, sequence, operationId) => {
+      sentOperationIds.push(operationId);
+      assert.equal((await recoveryStore.load("session-1", documentId)).length, 1,
+        "the operation must be durable before each network send");
+      return true;
+    };
+
+    env.document.text = "retry ACK persistence without losing the operation";
+    env.workspace.fireChange(env.document);
+    await entry.flushPromise;
+    assert.equal(entry.pendingUpdates.length, 1);
+    assert.equal((await recoveryStore.load("session-1", entry.documentId)).length, 1);
+    assert.ok(entry.retryTimer, "a transient ACK persistence failure schedules a retry");
+
+    const deadline = Date.now() + 1000;
+    while (entry.pendingUpdates.length > 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(ackAttempts, 2);
+    assert.equal(sentOperationIds.length, 2);
+    assert.equal(sentOperationIds[0], sentOperationIds[1],
+      "the retry must reuse the original operation ID for server-side deduplication");
+    assert.equal(entry.pendingUpdates.length, 0);
+    assert.deepEqual(await recoveryStore.load("session-1", entry.documentId), []);
+  } finally {
+    env.manager.stop();
+    empty.destroy();
+    await fs.rm(storagePath, { recursive: true, force: true });
+  }
+});
