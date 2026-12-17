@@ -394,7 +394,10 @@ class DocumentSyncManager {
             await this.recoveryStore.acknowledgeOperation(this.session.sessionId, entry.documentId, pending.operationId);
           }
         } catch (error) {
-          entry.persistenceError = error;
+          // The operation record was durably appended before send. Keep the
+          // same operation at the head of the queue and retry it: the server
+          // deduplicates by operationId, and a later ACK write can succeed.
+          retryNeeded = true;
           this.output?.appendLine(`Could not persist acknowledgement for ${entry.path}: ${error.message}`);
           break;
         }
