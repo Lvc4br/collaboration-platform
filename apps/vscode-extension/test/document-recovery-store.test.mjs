@@ -680,3 +680,23 @@ test("concurrent writers serialize the aggregate 16 MiB pending-byte limit", asy
     assert.equal(restored.length, 2);
   });
 });
+
+
+test("journal writer lock times out without stealing another window's lock", async () => {
+  await withStore(async (store) => {
+    const sessionId = randomUUID();
+    const documentId = "src/writer-lock-timeout.js";
+    const base = store.journalV2Path(sessionId, documentId);
+    const lockPath = path.join(base, ".writer-lock");
+    await fs.mkdir(lockPath, { recursive: true });
+    await fs.writeFile(path.join(lockPath, "owner.json"), JSON.stringify({ pid: 999999, acquiredAt: new Date().toISOString() }));
+    await assert.rejects(
+      store.withJournalLock(sessionId, documentId, async () => assert.fail("callback must not run"), {
+        timeoutMs: 30,
+        retryMs: 5
+      }),
+      /locked by another writer/
+    );
+    assert.equal((await fs.stat(lockPath)).isDirectory(), true, "the existing lock must not be removed");
+  });
+});
