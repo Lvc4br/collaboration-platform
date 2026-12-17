@@ -100,3 +100,49 @@ A missing or malformed owner file does not make lock removal safe by itself. Nev
 - The sync manager no longer replaces an in-memory pending queue with a consolidated Yjs snapshot when the byte limit is exceeded: doing so could discard IDs while immutable v2 records remained on disk. It retains the original pending operation IDs and pauses automatic sending when the in-memory pending set exceeds the cap; failed appends leave the already durable prefix intact and surface a persistence error.
 - A state-vector diff larger than 16 MiB is no longer queued as a single unpersistable operation or marked synchronized. The editor/Yjs state is retained in memory, the document remains unsynchronized, and the user is warned to keep the editor open and recover/export edits before proceeding. A focused regression is authored; not executed.
 - These safeguards prevent the prior snapshot-replacement data-loss path, but they do not solve the capacity exhaustion UX or provide compaction. The next design step must define a durable generation/snapshot manifest and a safe quiescence or fencing protocol before deleting old operations or ACK tombstones.
+
+
+## Compaction protocol decision (2026-12-17)
+
+**Decision: do not implement online deletion/compaction in the current v2 format.** The existing UUID-only operation records and independent ACK tombstones do not contain enough information to prove that a removed tombstone can never be needed again. Deleting an ACK because its operation appears in a snapshot is not sufficient: a process that loaded an older pending set may append that operation again after compaction. A filesystem lock serializes current v2 writers, but it does not fence an already-running older extension host that does not understand a generation manifest.
+
+### Required format capabilities before compaction
+
+A future format must introduce all of the following before it may reclaim v2 records:
+
+1. **Monotonic document epoch and operation sequence.** Under the per-document lock, each append obtains a strictly increasing sequence in the active epoch. UUID remains the idempotency key; sequence is the ordering/fencing coordinate.
+2. **Authoritative generation manifest.** The manifest identifies session/document, format version, epoch, generation ID, parent generation, snapshot filename and SHA-256, byte length, highest included sequence, and an exact ACK checkpoint. Readers validate the manifest and snapshot hash before treating the generation as authoritative.
+3. **Writer fencing on every mutation.** Every append and ACK reads the active manifest while holding the lock and must write only to that epoch/generation. A stale generation token is rejected; it must never silently recreate a retired generation directory. The active generation must be re-read after acquiring the lock, not cached from process startup.
+4. **Exact ACK checkpoint semantics.** A checkpoint may advance only over a contiguous prefix of operation sequences for which every operation is durably acknowledged. Out-of-order ACKs remain explicit records above the checkpoint. UUID-only ACK tombstones cannot be discarded merely because their operations are absent from a pending snapshot.
+5. **Compatibility barrier.** Compaction is forbidden while any writer that does not enforce epoch fencing may still access the storage directory. The current v2 writer does not read or enforce a generation manifest, so a manifest added alongside v2 is not a fence. Until a minimum extension version / all-host restart barrier is established and verified, retain the complete v2 journal and tombstones.
+6. **Crash-safe publication.** Build the next generation in a new immutable directory; write and fsync snapshot, hash, and manifest; fsync the generation directory; publish the active-generation pointer with an exclusive/atomic replacement primitive whose behavior is tested on each supported filesystem; fsync the parent directory. Do not mutate or delete the prior generation during publication.
+7. **Delayed reclamation.** Retain the parent generation until a later successful open validates the active generation and proves no process can still hold a writer lease for the parent. Only then may cleanup remove the parent. If that proof is unavailable, retain it indefinitely.
+8. **Fail-closed recovery.** If the active pointer, manifest, snapshot hash, parent chain, or ACK checkpoint is inconsistent, preserve all generations and block writes. Recovery must not guess the newest directory by timestamp or generation name.
+
+### Crash and concurrency acceptance matrix
+
+| Interruption / race | Required recovery result |
+| --- | --- |
+| Crash while writing snapshot temp | Previous active generation remains authoritative; temp is preserved/cleaned only under the established stale-temp policy. |
+| Crash after snapshot fsync but before manifest publication | Previous generation remains active; unreferenced candidate is not promoted by timestamp. |
+| Crash after manifest file fsync but before active-pointer publication | Previous generation remains active; candidate is inert. |
+| Crash during active-pointer replacement | On restart, exactly one valid pointer is readable; otherwise fail closed and preserve both generations. |
+| Crash after pointer publication but before parent-directory fsync | Platform-specific durability test must establish whether old or new pointer survives; either valid generation is acceptable, ambiguity is not. |
+| Crash after new generation activation but before old-generation cleanup | New generation is active; old generation remains available and cleanup is idempotent. |
+| Writer waits across generation switch | It re-reads the active epoch under lock and either appends to the new generation or rejects its stale token; it cannot write into the retired generation. |
+| ACK races with snapshot creation | Both serialize under the same lock; snapshot and ACK checkpoint reflect one consistent prefix. |
+| Older v2 host races with compaction | Compaction must be blocked by the compatibility barrier; current v2 cannot be safely fenced by a manifest it ignores. |
+| Corrupt active snapshot or ACK checkpoint | Fail closed; retain all source records and require explicit recovery. |
+
+### Implementation sequence after the compatibility barrier exists
+
+- Add the new generation schema and strict validators without changing v2 reads.
+- Add a read-only verifier that reconstructs the candidate state and compares exact operation IDs and payload hashes against the v2 pending set.
+- Add sequence assignment and contiguous ACK checkpointing under the same per-document lock.
+- Add a dual-read / new-write transition with no deletion; verify identical pending sets across both formats.
+- Add crash-injection tests at every publication boundary and multi-process tests on Windows and POSIX.
+- Enable generation publication behind an explicit feature gate, still retaining v2.
+- Only after a verified all-writer compatibility barrier, activate generation writes and test stale-token rejection.
+- Reclaim old operation and ACK files in a separate later release, never in the same transaction that first publishes the new generation.
+
+Until these prerequisites are implemented and tested, capacity exhaustion remains a deliberate fail-closed condition. The 16 MiB limit must not be bypassed by dropping tombstones or replacing the journal with an unverified snapshot.
