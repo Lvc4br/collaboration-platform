@@ -300,6 +300,7 @@ class DocumentRecoveryStore {
     }
     const base = this.journalV2Path(sessionId, documentId);
     await this.withJournalLock(sessionId, documentId, async () => {
+      await this.cleanupJournalV2TemporaryFiles(sessionId, documentId);
       await this.ensureJournalIdentity(sessionId, documentId);
       // Include any still-present v1 snapshot in the capacity calculation.
       // A v2 append must not push the merged recovery set over the legacy limit.
@@ -327,6 +328,7 @@ class DocumentRecoveryStore {
     }
     const base = this.journalV2Path(sessionId, documentId);
     await this.withJournalLock(sessionId, documentId, async () => {
+      await this.cleanupJournalV2TemporaryFiles(sessionId, documentId);
       await this.ensureJournalIdentity(sessionId, documentId);
       const acknowledged = await this.acknowledgedOperationIds(sessionId, documentId);
       if (acknowledged.has(operationId)) return; // Idempotent retry after a durable ACK.
@@ -361,6 +363,16 @@ class DocumentRecoveryStore {
       ids.add(operationId);
     }
     return ids;
+  }
+
+  async cleanupJournalV2TemporaryFiles(sessionId, documentId) {
+    // Caller must hold this document's writer lock. Readers never remove
+    // temporary files: a slow but live writer may still be preparing one.
+    const base = this.journalV2Path(sessionId, documentId);
+    await Promise.all([
+      this.cleanupV2TemporaryFiles(this.path.join(base, "operations")),
+      this.cleanupV2TemporaryFiles(this.path.join(base, "acks"))
+    ]);
   }
 
   async cleanupV2TemporaryFiles(directory, { olderThanMs = 24 * 60 * 60 * 1000, now = Date.now() } = {}) {
@@ -408,10 +420,6 @@ class DocumentRecoveryStore {
 
     const operationsPath = this.path.join(base, "operations");
     const acksPath = this.path.join(base, "acks");
-    await Promise.all([
-      this.cleanupV2TemporaryFiles(operationsPath),
-      this.cleanupV2TemporaryFiles(acksPath)
-    ]);
     const [operationNames, ackNames] = await Promise.all([
       this.fs.readdir(operationsPath).catch((error) => error.code === "ENOENT" ? [] : Promise.reject(error)),
       this.fs.readdir(acksPath).catch((error) => error.code === "ENOENT" ? [] : Promise.reject(error))
