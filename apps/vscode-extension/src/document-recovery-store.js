@@ -241,6 +241,35 @@ class DocumentRecoveryStore {
     return identities;
   }
 
+  async withJournalLock(sessionId, documentId, callback, { timeoutMs = 5000, retryMs = 25 } = {}) {
+    const base = this.journalV2Path(sessionId, documentId);
+    await this.fs.mkdir(base, { recursive: true });
+    const lockPath = this.path.join(base, ".writer-lock");
+    const startedAt = Date.now();
+    while (true) {
+      try {
+        await this.fs.mkdir(lockPath);
+        try {
+          await this.fs.writeFile(this.path.join(lockPath, "owner.json"), JSON.stringify({
+            pid: process.pid,
+            acquiredAt: new Date().toISOString()
+          }), { encoding: "utf8", flag: "wx", mode: 0o600 });
+          await syncDirectory(this.fs, base);
+          return await callback();
+        } finally {
+          await this.fs.rm(lockPath, { recursive: true, force: true });
+          await syncDirectory(this.fs, base);
+        }
+      } catch (error) {
+        if (error.code !== "EEXIST") throw error;
+        if (Date.now() - startedAt >= timeoutMs) {
+          throw new Error("The local recovery journal is locked by another writer. Pending edits were preserved; retry after the other window finishes or an operator verifies and removes an abandoned .writer-lock directory.");
+        }
+        await new Promise((resolve) => setTimeout(resolve, retryMs));
+      }
+    }
+  }
+
   async appendOperation(sessionId, documentId, operation) {
     validateIdentity(sessionId, documentId);
     if (!operation || typeof operation.operationId !== "string" || !UUID_PATTERN.test(operation.operationId) ||
@@ -250,10 +279,21 @@ class DocumentRecoveryStore {
     }
     const base = this.journalV2Path(sessionId, documentId);
     await this.ensureJournalIdentity(sessionId, documentId);
-    await this.writeImmutableRecord(this.path.join(base, "operations"), operation.operationId + ".json", {
-      schemaVersion: 2, kind: "operation", sessionId, documentId,
-      operationId: operation.operationId,
-      updateBase64: Buffer.from(operation.bytes).toString("base64")
+    await this.withJournalLock(sessionId, documentId, async () => {
+      const pending = await this.loadV2(sessionId, documentId);
+      const acknowledged = await this.acknowledgedOperationIds(sessionId, documentId);
+      const alreadyPending = pending.some((item) => item.operationId === operation.operationId);
+      if (!alreadyPending && !acknowledged.has(operation.operationId)) {
+        const pendingBytes = pending.reduce((total, item) => total + item.bytes.byteLength, 0);
+        if (pendingBytes + operation.bytes.byteLength > MAX_PENDING_BYTES) {
+          throw new RangeError("Local document recovery journal would exceed the 16 MiB pending limit.");
+        }
+      }
+      await this.writeImmutableRecord(this.path.join(base, "operations"), operation.operationId + ".json", {
+        schemaVersion: 2, kind: "operation", sessionId, documentId,
+        operationId: operation.operationId,
+        updateBase64: Buffer.from(operation.bytes).toString("base64")
+      });
     });
   }
 
@@ -264,17 +304,18 @@ class DocumentRecoveryStore {
     }
     const base = this.journalV2Path(sessionId, documentId);
     await this.ensureJournalIdentity(sessionId, documentId);
-    const operationPath = this.path.join(base, "operations", operationId + ".json");
-    try {
-      await this.fs.access(operationPath);
-    } catch (error) {
-      if (error.code === "ENOENT") {
-        // The operation may belong to a legacy snapshot. A tombstone is still
-        // safe and prevents a stale writer from reintroducing it during migration.
-      } else throw error;
-    }
-    await this.writeImmutableRecord(this.path.join(base, "acks"), operationId + ".json", {
-      schemaVersion: 2, kind: "ack", sessionId, documentId, operationId
+    await this.withJournalLock(sessionId, documentId, async () => {
+      const operationPath = this.path.join(base, "operations", operationId + ".json");
+      try {
+        await this.fs.access(operationPath);
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+        // The operation may belong to a legacy snapshot. A tombstone remains
+        // safe and prevents a stale writer from reintroducing it.
+      }
+      await this.writeImmutableRecord(this.path.join(base, "acks"), operationId + ".json", {
+        schemaVersion: 2, kind: "ack", sessionId, documentId, operationId
+      });
     });
   }
 
