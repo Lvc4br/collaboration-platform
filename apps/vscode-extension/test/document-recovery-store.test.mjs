@@ -701,6 +701,23 @@ test("journal writer lock times out without stealing another window's lock", asy
   });
 });
 
+test("journal writer lock does not remove a replacement lock it no longer owns", async () => {
+  await withStore(async (store) => {
+    const sessionId = randomUUID();
+    const documentId = "src/writer-lock-ownership.js";
+    const lockPath = path.join(store.journalV2Path(sessionId, documentId), ".writer-lock");
+    await store.withJournalLock(sessionId, documentId, async () => {
+      await fs.rm(lockPath, { recursive: true, force: true });
+      await fs.mkdir(lockPath);
+      await fs.writeFile(path.join(lockPath, "owner.json"), JSON.stringify({
+        token: randomUUID(), pid: 12345, acquiredAt: new Date().toISOString()
+      }));
+    });
+    const replacementOwner = JSON.parse(await fs.readFile(path.join(lockPath, "owner.json"), "utf8"));
+    assert.equal(replacementOwner.pid, 12345, "the replacement writer's lock must survive prior owner's cleanup");
+  });
+});
+
 test("journal writer lock rejects invalid timeout and retry settings", async () => {
   await withStore(async (store) => {
     const sessionId = randomUUID();
