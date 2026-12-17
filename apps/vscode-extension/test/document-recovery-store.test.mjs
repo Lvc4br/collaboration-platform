@@ -605,3 +605,52 @@ test("v2 reconstruction fails closed when its identity record is missing or mism
     await assert.rejects(store.loadV2(sessionId, documentId), /identity record is mismatched/);
   });
 });
+
+
+test("repeated durable ACK writes are idempotent", async () => {
+  await withStore(async (store) => {
+    const sessionId = randomUUID();
+    const documentId = "src/repeated-ack.js";
+    const operationId = randomUUID();
+    await store.appendOperation(sessionId, documentId, {
+      operationId,
+      bytes: new Uint8Array([41, 42])
+    });
+    await Promise.all([
+      store.acknowledgeOperation(sessionId, documentId, operationId),
+      store.acknowledgeOperation(sessionId, documentId, operationId)
+    ]);
+    assert.deepEqual(await store.load(sessionId, documentId), []);
+    const ackNames = await fs.readdir(path.join(store.journalV2Path(sessionId, documentId), "acks"));
+    assert.deepEqual(ackNames.filter((name) => name.endsWith(".json")), [operationId + ".json"]);
+  });
+});
+
+test("journal import refuses to write when a v2 identity already exists", async () => {
+  await withStore(async (store) => {
+    const sessionId = randomUUID();
+    const documentId = "src/import-over-v2.js";
+    const pending = { operationId: randomUUID(), bytes: new Uint8Array([51]) };
+    const imported = { operationId: randomUUID(), bytes: new Uint8Array([52]) };
+    await store.appendOperation(sessionId, documentId, pending);
+    const archive = {
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      journals: [{
+        sessionId,
+        documentId,
+        updatedAt: new Date().toISOString(),
+        operations: [{
+          operationId: imported.operationId,
+          updateBase64: Buffer.from(imported.bytes).toString("base64")
+        }]
+      }]
+    };
+    await assert.rejects(
+      store.importJournal(archive, sessionId, documentId),
+      /already exists/
+    );
+    const restored = await store.load(sessionId, documentId);
+    assert.deepEqual(restored.map((item) => item.operationId), [pending.operationId]);
+  });
+});
