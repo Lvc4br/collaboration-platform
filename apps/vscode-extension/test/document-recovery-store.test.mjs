@@ -783,3 +783,22 @@ test("v2 append capacity includes pending operations in a legacy snapshot", asyn
     assert.equal(restored[0].bytes.byteLength, 15 * 1024 * 1024);
   });
 });
+
+
+test("ACK tombstones may refer to operations retained only in a legacy snapshot", async () => {
+  await withStore(async (store) => {
+    const sessionId = randomUUID();
+    const documentId = "src/legacy-ack-only.js";
+    const acknowledged = { operationId: randomUUID(), bytes: new Uint8Array([61, 62]) };
+    const stillPending = { operationId: randomUUID(), bytes: new Uint8Array([63]) };
+
+    await store.save(sessionId, documentId, [acknowledged, stillPending]);
+    // Simulate migration/compatibility history where the ACK is durable but
+    // no immutable v2 operation record was ever written for the legacy item.
+    await store.acknowledgeOperation(sessionId, documentId, acknowledged.operationId);
+
+    const restored = await store.load(sessionId, documentId);
+    assert.deepEqual(restored.map((item) => item.operationId), [stillPending.operationId]);
+    assert.deepEqual([...restored[0].bytes], [63]);
+  });
+});
