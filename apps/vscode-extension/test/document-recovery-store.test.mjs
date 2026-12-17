@@ -942,3 +942,72 @@ test("repeating an ACK remains idempotent after the operation leaves the pending
     assert.deepEqual(await store.load(sessionId, documentId), []);
   });
 });
+
+
+test("recovery export waits for the per-document writer barrier", async () => {
+  await withStore(async (store) => {
+    const sessionId = randomUUID();
+    const documentId = "src/export-read-barrier.js";
+    const operation = { operationId: randomUUID(), bytes: new Uint8Array([81, 82]) };
+    await store.appendOperation(sessionId, documentId, operation);
+
+    let entered;
+    let release;
+    const enteredLock = new Promise((resolve) => { entered = resolve; });
+    const holdLock = new Promise((resolve) => { release = resolve; });
+    const blocker = store.withJournalLock(sessionId, documentId, async () => {
+      entered();
+      await holdLock;
+    });
+    await enteredLock;
+
+    let settled = false;
+    const exporting = store.exportAll().then((archive) => {
+      settled = true;
+      return archive;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(settled, false, "export must wait while a document writer owns the lock");
+
+    release();
+    await blocker;
+    const archive = await exporting;
+    const journal = archive.journals.find((item) => item.sessionId === sessionId && item.documentId === documentId);
+    assert.equal(journal.operations.length, 1);
+    assert.equal(journal.operations[0].operationId, operation.operationId);
+  });
+});
+
+test("recovery count waits for the per-document writer barrier and excludes durable ACKs", async () => {
+  await withStore(async (store) => {
+    const sessionId = randomUUID();
+    const documentId = "src/count-read-barrier.js";
+    const operation = { operationId: randomUUID(), bytes: new Uint8Array([91]) };
+    await store.appendOperation(sessionId, documentId, operation);
+
+    let entered;
+    let release;
+    const enteredLock = new Promise((resolve) => { entered = resolve; });
+    const holdLock = new Promise((resolve) => { release = resolve; });
+    const blocker = store.withJournalLock(sessionId, documentId, async () => {
+      entered();
+      await holdLock;
+    });
+    await enteredLock;
+
+    let settled = false;
+    const counting = store.countOperations(sessionId).then((count) => {
+      settled = true;
+      return count;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(settled, false, "count must wait while a document writer owns the lock");
+
+    release();
+    await blocker;
+    assert.equal(await counting, 1);
+    await store.acknowledgeOperation(sessionId, documentId, operation.operationId);
+    assert.equal(await store.countOperations(sessionId), 0);
+    assert.deepEqual((await store.exportAll()).journals, []);
+  });
+});
