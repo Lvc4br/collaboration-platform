@@ -496,6 +496,41 @@ test("independent recovery stores preserve concurrent immutable operations", asy
   });
 });
 
+test("v2 operation filenames must contain canonical UUIDs", async () => {
+  await withStore(async (store) => {
+    const sessionId = randomUUID();
+    const documentId = "src/invalid-operation-filename.js";
+    await store.appendOperation(sessionId, documentId, {
+      operationId: randomUUID(), bytes: new Uint8Array([1, 2, 3])
+    });
+    const invalidId = "a".repeat(36);
+    const operationsPath = path.join(store.journalV2Path(sessionId, documentId), "operations");
+    await fs.writeFile(path.join(operationsPath, invalidId + ".json"), JSON.stringify({
+      schemaVersion: 2, kind: "operation", sessionId, documentId,
+      operationId: invalidId, updateBase64: Buffer.from([4]).toString("base64")
+    }));
+    await assert.rejects(store.load(sessionId, documentId), /operation directory contains an invalid filename/);
+  });
+});
+
+test("v2 ACK filenames must contain canonical UUIDs", async () => {
+  await withStore(async (store) => {
+    const sessionId = randomUUID();
+    const documentId = "src/invalid-ack-filename.js";
+    const operationId = randomUUID();
+    await store.appendOperation(sessionId, documentId, {
+      operationId, bytes: new Uint8Array([1, 2, 3])
+    });
+    const invalidId = "a".repeat(36);
+    const acksPath = path.join(store.journalV2Path(sessionId, documentId), "acks");
+    await fs.mkdir(acksPath, { recursive: true });
+    await fs.writeFile(path.join(acksPath, invalidId + ".json"), JSON.stringify({
+      schemaVersion: 2, kind: "ack", sessionId, documentId, operationId: invalidId
+    }));
+    await assert.rejects(store.load(sessionId, documentId), /ACK directory contains an invalid filename/);
+  });
+});
+
 test("ACK tombstones prevent stale legacy snapshots from resurrecting acknowledged edits", async () => {
   await withStore(async (store) => {
     const sessionId = randomUUID();
