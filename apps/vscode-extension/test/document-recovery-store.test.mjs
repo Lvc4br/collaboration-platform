@@ -546,3 +546,25 @@ test("v2 pending operations are included in recovery counts and exports", async 
     assert.deepEqual(archive.journals[0].operations.map((item) => item.operationId), [pending.operationId]);
   });
 });
+
+
+test("mixed legacy and v2 recovery exports merge pending IDs and honor ACK tombstones", async () => {
+  await withStore(async (store) => {
+    const sessionId = randomUUID();
+    const documentId = "src/mixed-journal.js";
+    const acknowledged = { operationId: randomUUID(), bytes: new Uint8Array([21]) };
+    const legacyPending = { operationId: randomUUID(), bytes: new Uint8Array([22]) };
+    const v2Pending = { operationId: randomUUID(), bytes: new Uint8Array([23]) };
+
+    await store.save(sessionId, documentId, [acknowledged, legacyPending]);
+    await store.appendOperation(sessionId, documentId, v2Pending);
+    await store.acknowledgeOperation(sessionId, documentId, acknowledged.operationId);
+
+    assert.equal(await store.countOperations(sessionId), 2);
+    const archive = await store.exportAll();
+    assert.equal(archive.journals.length, 1);
+    assert.deepEqual(new Set(archive.journals[0].operations.map((item) => item.operationId)), new Set([
+      legacyPending.operationId, v2Pending.operationId
+    ]));
+  });
+});
