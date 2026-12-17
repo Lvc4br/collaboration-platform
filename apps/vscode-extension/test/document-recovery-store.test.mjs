@@ -661,6 +661,49 @@ test("repeated durable ACK writes are idempotent", async () => {
   });
 });
 
+test("journal import and concurrent append are linearized by the same writer lock", async () => {
+  await withStore(async (store) => {
+    const sessionId = randomUUID();
+    const documentId = "src/import-append-race.js";
+    const imported = { operationId: randomUUID(), bytes: new Uint8Array([61]) };
+    const appended = { operationId: randomUUID(), bytes: new Uint8Array([62]) };
+    const archive = {
+      schemaVersion: 1,
+      journals: [{
+        sessionId,
+        documentId,
+        operations: [{
+          operationId: imported.operationId,
+          updateBase64: Buffer.from(imported.bytes).toString("base64")
+        }]
+      }]
+    };
+
+    let entered;
+    let release;
+    const enteredLock = new Promise((resolve) => { entered = resolve; });
+    const holdLock = new Promise((resolve) => { release = resolve; });
+    const blocker = store.withJournalLock(sessionId, documentId, async () => {
+      entered();
+      await holdLock;
+    });
+    await enteredLock;
+
+    const importing = store.importJournal(archive, sessionId, documentId);
+    const appending = store.appendOperation(sessionId, documentId, appended);
+    release();
+    await blocker;
+    const result = await importing;
+    await appending;
+
+    assert.equal(result.importedOperations, 1);
+    const restored = await store.load(sessionId, documentId);
+    assert.deepEqual(new Set(restored.map((item) => item.operationId)), new Set([
+      imported.operationId, appended.operationId
+    ]));
+  });
+});
+
 test("journal import refuses to write when a v2 identity already exists", async () => {
   await withStore(async (store) => {
     const sessionId = randomUUID();
