@@ -586,3 +586,22 @@ test("concurrent stores treat identical operation IDs and payloads as idempotent
     assert.deepEqual([...restored[0].bytes], [31, 32, 33]);
   });
 });
+
+
+test("v2 reconstruction fails closed when its identity record is missing or mismatched", async () => {
+  await withStore(async (store, root) => {
+    const sessionId = randomUUID();
+    const documentId = "src/v2-identity-integrity.js";
+    const base = store.journalV2Path(sessionId, documentId);
+    await fs.mkdir(path.join(base, "operations"), { recursive: true });
+    await assert.rejects(store.loadV2(sessionId, documentId), /missing or has a corrupted identity record/);
+
+    await fs.writeFile(path.join(base, "identity.json"), JSON.stringify({
+      schemaVersion: 2,
+      kind: "identity",
+      sessionId,
+      documentId: "src/another-document.js"
+    }), "utf8");
+    await assert.rejects(store.loadV2(sessionId, documentId), /identity record is mismatched/);
+  });
+});
