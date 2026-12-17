@@ -284,7 +284,9 @@ class DocumentRecoveryStore {
     const base = this.journalV2Path(sessionId, documentId);
     await this.ensureJournalIdentity(sessionId, documentId);
     await this.withJournalLock(sessionId, documentId, async () => {
-      const pending = await this.loadV2(sessionId, documentId);
+      // Include any still-present v1 snapshot in the capacity calculation.
+      // A v2 append must not push the merged recovery set over the legacy limit.
+      const pending = await this.load(sessionId, documentId);
       const acknowledged = await this.acknowledgedOperationIds(sessionId, documentId);
       const alreadyPending = pending.some((item) => item.operationId === operation.operationId);
       if (!alreadyPending && !acknowledged.has(operation.operationId)) {
