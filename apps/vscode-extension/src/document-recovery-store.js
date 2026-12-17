@@ -305,6 +305,7 @@ class DocumentRecoveryStore {
     ]);
     const acknowledged = new Set();
     for (const name of ackNames) {
+      if (name.endsWith(".tmp")) continue;
       if (!/^[0-9a-f-]{36}\.json$/i.test(name)) throw new Error("Local recovery ACK directory contains an invalid filename.");
       const record = JSON.parse(await this.fs.readFile(this.path.join(acksPath, name), "utf8"));
       const operationId = name.slice(0, -5);
@@ -318,6 +319,7 @@ class DocumentRecoveryStore {
     const ids = new Set();
     let totalBytes = 0;
     for (const name of operationNames) {
+      if (name.endsWith(".tmp")) continue;
       if (!/^[0-9a-f-]{36}\.json$/i.test(name)) throw new Error("Local recovery operation directory contains an invalid filename.");
       const record = JSON.parse(await this.fs.readFile(this.path.join(operationsPath, name), "utf8"));
       const operationId = name.slice(0, -5);
@@ -530,6 +532,12 @@ class DocumentRecoveryStore {
     if (operations.length === 0) throw new Error("The selected recovery journal contains no pending operations.");
 
     const destination = this.filePath(sessionId, documentId);
+    try {
+      await this.fs.access(this.path.join(this.journalV2Path(sessionId, documentId), "identity.json"));
+      throw new Error("A local recovery journal already exists for this session and document. Import was not applied.");
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
     try {
       await this.fs.access(destination);
       throw new Error("A local recovery journal already exists for this session and document. Import was not applied.");
