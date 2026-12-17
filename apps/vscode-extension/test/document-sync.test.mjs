@@ -137,6 +137,28 @@ function fixture({ text = "", role = "owner", path = "src/app.js", recoveryStore
 }
 
 
+
+test("keeps an oversized state-vector diff unsynchronized instead of queueing an unpersistable transfer", async () => {
+  const env = fixture();
+  env.manager.start();
+  const entry = [...env.manager.entries.values()][0];
+  const server = new Y.Doc();
+  const oversizedText = "x".repeat(MAX_PENDING_BYTES + 32);
+  entry.text.insert(0, oversizedText);
+  entry.document.text = oversizedText;
+  entry.initialized = true;
+  entry.serverStateVector = Y.encodeStateVector(server);
+
+  await env.manager.finishSync(entry);
+
+  assert.equal(entry.synced, false, "the document must not be marked synchronized");
+  assert.equal(entry.retryBlocked, true, "automatic transfer remains blocked");
+  assert.equal(entry.pendingUpdates.length, 0, "no operation larger than the journal limit is queued");
+  assert.equal(entry.text.toString(), oversizedText, "the in-memory editor state remains intact");
+  env.manager.stop();
+  server.destroy();
+});
+
 test("does not discard pending operation IDs when the recovery byte limit is reached", async () => {
   const persisted = new Map();
   const recoveryStore = {
