@@ -688,12 +688,21 @@ class DocumentSyncManager {
       await this.queueApplyText(entry);
     }
 
+    let oversizedRecoveryState = false;
     if (this.session.role !== "viewer" && entry.serverStateVector && entry.pendingUpdates.length === 0) {
       const missingFromServer = Y.encodeStateAsUpdate(entry.ydoc, entry.serverStateVector);
       if (missingFromServer.byteLength > MAX_PENDING_BYTES) {
-        this.output?.appendLine("Unsynchronized Yjs state for " + entry.path + " exceeds the 16 MiB transfer limit.");
-      }
-      if (missingFromServer.byteLength > 2) {
+        // Do not create an operation that cannot be durably appended to the
+        // recovery journal or accepted as one bounded transfer. Keep the Yjs
+        // document/editor state intact and require a later bounded recovery
+        // strategy rather than marking this document synchronized.
+        oversizedRecoveryState = true;
+        entry.retryBlocked = true;
+        this.output?.appendLine(
+          "Unsynchronized Yjs state for " + entry.path +
+          " exceeds the 16 MiB recovery/transfer limit. The document remains unsynchronized; keep this editor open and export/recover the edits before continuing."
+        );
+      } else if (missingFromServer.byteLength > 2) {
         entry.pendingUpdates = [{ bytes: missingFromServer, operationId: randomUUID() }];
         entry.pendingBytes = missingFromServer.byteLength;
       } else {
@@ -701,9 +710,9 @@ class DocumentSyncManager {
         entry.pendingBytes = 0;
       }
     }
-    entry.synced = true;
+    entry.synced = !oversizedRecoveryState;
     this.sendAwarenessForEntry(entry);
-    await this.flushPending(entry);
+    if (!oversizedRecoveryState) await this.flushPending(entry);
   }
 
   queueApplyText(entry) {
