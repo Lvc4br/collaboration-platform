@@ -212,6 +212,35 @@ class DocumentRecoveryStore {
     }
   }
 
+  async ensureJournalIdentity(sessionId, documentId) {
+    await this.writeImmutableRecord(this.journalV2Path(sessionId, documentId), "identity.json", {
+      schemaVersion: 2, kind: "identity", sessionId, documentId
+    });
+  }
+
+  async listV2Identities(directory) {
+    const entries = await this.fs.readdir(directory, { withFileTypes: true });
+    const identities = [];
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !/^[0-9a-f]{64}\.v2$/i.test(entry.name)) continue;
+      const identityPath = this.path.join(directory, entry.name, "identity.json");
+      let identity;
+      try {
+        identity = JSON.parse(await this.fs.readFile(identityPath, "utf8"));
+      } catch (error) {
+        if (error.code === "ENOENT") throw new Error("A v2 recovery directory is missing its identity record; recovery failed closed.");
+        throw new Error("A v2 recovery identity record is corrupted; recovery failed closed.");
+      }
+      if (!identity || identity.schemaVersion !== 2 || identity.kind !== "identity" ||
+          typeof identity.sessionId !== "string" || typeof identity.documentId !== "string" ||
+          entry.name !== encodeIdentity(identity.sessionId, identity.documentId) + ".v2") {
+        throw new Error("A v2 recovery identity record is mismatched; recovery failed closed.");
+      }
+      identities.push(identity);
+    }
+    return identities;
+  }
+
   async appendOperation(sessionId, documentId, operation) {
     validateIdentity(sessionId, documentId);
     if (!operation || typeof operation.operationId !== "string" || !UUID_PATTERN.test(operation.operationId) ||
@@ -220,6 +249,7 @@ class DocumentRecoveryStore {
       throw new TypeError("A pending document operation is invalid.");
     }
     const base = this.journalV2Path(sessionId, documentId);
+    await this.ensureJournalIdentity(sessionId, documentId);
     await this.writeImmutableRecord(this.path.join(base, "operations"), operation.operationId + ".json", {
       schemaVersion: 2, kind: "operation", sessionId, documentId,
       operationId: operation.operationId,
@@ -233,6 +263,7 @@ class DocumentRecoveryStore {
       throw new TypeError("A recovery acknowledgement requires a valid operation ID.");
     }
     const base = this.journalV2Path(sessionId, documentId);
+    await this.ensureJournalIdentity(sessionId, documentId);
     const operationPath = this.path.join(base, "operations", operationId + ".json");
     try {
       await this.fs.access(operationPath);
@@ -381,6 +412,11 @@ class DocumentRecoveryStore {
       if (parsed.sessionId !== sessionId) continue;
       total += decodeOperations(parsed, parsed.sessionId, parsed.documentId).length;
     }
+    const v2Identities = await this.listV2Identities(directory);
+    for (const identity of v2Identities) {
+      if (identity.sessionId !== sessionId) continue;
+      total += (await this.load(identity.sessionId, identity.documentId)).length;
+    }
     return total;
   }
 
@@ -430,6 +466,28 @@ class DocumentRecoveryStore {
           updateBase64: Buffer.from(operation.bytes).toString("base64")
         }))
       });
+    }
+    const v2Identities = await this.listV2Identities(directory);
+    for (const identity of v2Identities) {
+      const operations = await this.load(identity.sessionId, identity.documentId);
+      const existingIndex = journals.findIndex((journal) =>
+        journal.sessionId === identity.sessionId && journal.documentId === identity.documentId
+      );
+      const exportedOperations = operations.map((operation) => ({
+        operationId: operation.operationId,
+        updateBase64: Buffer.from(operation.bytes).toString("base64")
+      }));
+      if (existingIndex >= 0) journals.splice(existingIndex, 1);
+      totalExportBytes += operations.reduce((sum, operation) => sum + operation.bytes.byteLength, 0);
+      if (totalExportBytes > MAX_EXPORT_BYTES) {
+        throw new RangeError("Local recovery export exceeds the 64 MiB safety limit. Export smaller recovery sets separately.");
+      }
+      if (exportedOperations.length > 0) {
+        journals.push({
+          sessionId: identity.sessionId, documentId: identity.documentId,
+          updatedAt: new Date().toISOString(), operations: exportedOperations
+        });
+      }
     }
     return { schemaVersion: 1, exportedAt: new Date().toISOString(), journals };
   }
