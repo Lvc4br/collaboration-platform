@@ -177,6 +177,122 @@ class DocumentRecoveryStore {
     return true;
   }
 
+  journalV2Path(sessionId, documentId) {
+    validateIdentity(sessionId, documentId);
+    return this.path.join(this.storagePath, "document-recovery", encodeIdentity(sessionId, documentId) + ".v2");
+  }
+
+  async writeImmutableRecord(directory, filename, record) {
+    await this.fs.mkdir(directory, { recursive: true });
+    const destination = this.path.join(directory, filename);
+    const temporary = destination + "." + randomUUID() + ".tmp";
+    let handle;
+    const data = JSON.stringify(record);
+    try {
+      handle = await this.fs.open(temporary, "wx", 0o600);
+      await handle.writeFile(data, "utf8");
+      await handle.sync();
+      await handle.close();
+      handle = null;
+      try {
+        await this.fs.link(temporary, destination);
+      } catch (error) {
+        if (error.code !== "EEXIST") throw error;
+        const existing = await this.fs.readFile(destination, "utf8");
+        if (existing !== data) {
+          throw new Error("Conflicting immutable recovery record; pending edits were preserved and recovery failed closed.");
+        }
+      }
+      await this.fs.rm(temporary, { force: true });
+      await syncDirectory(this.fs, directory);
+    } catch (error) {
+      await handle?.close().catch(() => {});
+      await this.fs.rm(temporary, { force: true }).catch(() => {});
+      throw error;
+    }
+  }
+
+  async appendOperation(sessionId, documentId, operation) {
+    validateIdentity(sessionId, documentId);
+    if (!operation || typeof operation.operationId !== "string" || !UUID_PATTERN.test(operation.operationId) ||
+        !(operation.bytes instanceof Uint8Array) || operation.bytes.byteLength === 0 ||
+        operation.bytes.byteLength > MAX_PENDING_BYTES) {
+      throw new TypeError("A pending document operation is invalid.");
+    }
+    const base = this.journalV2Path(sessionId, documentId);
+    await this.writeImmutableRecord(this.path.join(base, "operations"), operation.operationId + ".json", {
+      schemaVersion: 2, kind: "operation", sessionId, documentId,
+      operationId: operation.operationId,
+      updateBase64: Buffer.from(operation.bytes).toString("base64")
+    });
+  }
+
+  async acknowledgeOperation(sessionId, documentId, operationId) {
+    validateIdentity(sessionId, documentId);
+    if (typeof operationId !== "string" || !UUID_PATTERN.test(operationId)) {
+      throw new TypeError("A recovery acknowledgement requires a valid operation ID.");
+    }
+    const base = this.journalV2Path(sessionId, documentId);
+    const operationPath = this.path.join(base, "operations", operationId + ".json");
+    try {
+      await this.fs.access(operationPath);
+    } catch (error) {
+      if (error.code === "ENOENT") {
+        // The operation may belong to a legacy snapshot. A tombstone is still
+        // safe and prevents a stale writer from reintroducing it during migration.
+      } else throw error;
+    }
+    await this.writeImmutableRecord(this.path.join(base, "acks"), operationId + ".json", {
+      schemaVersion: 2, kind: "ack", sessionId, documentId, operationId
+    });
+  }
+
+  async loadV2(sessionId, documentId) {
+    const base = this.journalV2Path(sessionId, documentId);
+    const operationsPath = this.path.join(base, "operations");
+    const acksPath = this.path.join(base, "acks");
+    const [operationNames, ackNames] = await Promise.all([
+      this.fs.readdir(operationsPath).catch((error) => error.code === "ENOENT" ? [] : Promise.reject(error)),
+      this.fs.readdir(acksPath).catch((error) => error.code === "ENOENT" ? [] : Promise.reject(error))
+    ]);
+    const acknowledged = new Set();
+    for (const name of ackNames) {
+      if (!/^[0-9a-f-]{36}\.json$/i.test(name)) throw new Error("Local recovery ACK directory contains an invalid filename.");
+      const record = JSON.parse(await this.fs.readFile(this.path.join(acksPath, name), "utf8"));
+      const operationId = name.slice(0, -5);
+      if (!record || record.schemaVersion !== 2 || record.kind !== "ack" ||
+          record.sessionId !== sessionId || record.documentId !== documentId || record.operationId !== operationId) {
+        throw new Error("Local recovery ACK record is corrupted or mismatched.");
+      }
+      acknowledged.add(operationId);
+    }
+    const operations = [];
+    const ids = new Set();
+    let totalBytes = 0;
+    for (const name of operationNames) {
+      if (!/^[0-9a-f-]{36}\.json$/i.test(name)) throw new Error("Local recovery operation directory contains an invalid filename.");
+      const record = JSON.parse(await this.fs.readFile(this.path.join(operationsPath, name), "utf8"));
+      const operationId = name.slice(0, -5);
+      if (!record || record.schemaVersion !== 2 || record.kind !== "operation" ||
+          record.sessionId !== sessionId || record.documentId !== documentId || record.operationId !== operationId ||
+          typeof record.updateBase64 !== "string" || !BASE64_PATTERN.test(record.updateBase64)) {
+        throw new Error("Local recovery operation record is corrupted or mismatched.");
+      }
+      const bytes = Buffer.from(record.updateBase64, "base64");
+      if (!bytes.length || bytes.toString("base64") !== record.updateBase64) {
+        throw new Error("Local recovery operation record contains invalid update bytes.");
+      }
+      if (ids.has(operationId)) throw new Error("Local recovery contains duplicate operation IDs.");
+      ids.add(operationId);
+      if (!acknowledged.has(operationId)) {
+        totalBytes += bytes.byteLength;
+        if (totalBytes > MAX_PENDING_BYTES) throw new RangeError("Local document recovery journal exceeds the 16 MiB limit.");
+        operations.push({ operationId, bytes: new Uint8Array(bytes) });
+      }
+    }
+    return operations;
+  }
+
   async load(sessionId, documentId) {
     await this.recoverStaleTemporaryJournal(sessionId, documentId);
     await this.cleanupStaleTemporaryFiles();
@@ -194,7 +310,17 @@ class DocumentRecoveryStore {
     } catch {
       throw new Error("Local document recovery journal is corrupted; pending edits were not discarded.");
     }
-    return decodeOperations(parsed, sessionId, documentId);
+    const legacy = decodeOperations(parsed, sessionId, documentId);
+    const v2 = await this.loadV2(sessionId, documentId);
+    const byId = new Map(legacy.map((operation) => [operation.operationId, operation]));
+    for (const operation of v2) {
+      const existing = byId.get(operation.operationId);
+      if (existing && Buffer.compare(Buffer.from(existing.bytes), Buffer.from(operation.bytes)) !== 0) {
+        throw new Error("Legacy and v2 recovery records conflict for the same operation ID.");
+      }
+      byId.set(operation.operationId, operation);
+    }
+    return [...byId.values()];
   }
 
   async countOperations(sessionId) {
