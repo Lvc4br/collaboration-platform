@@ -1,0 +1,39 @@
+# Privacy and release gap register
+
+**Review date:** 2026-12-17  
+**Status:** open; items below are not declared fixed.
+
+## P0 — required before public production release
+
+- [ ] **End-to-end credential and invitation audit.** Trace create/join/refresh/revoke/leave flows and prove tokens/invitation values never enter logs, output channels, URLs, telemetry, crash reports or exports. Add redaction tests.
+- [ ] **Server-side data lifecycle.** Document and test deletion/retention for sessions, participants, invitations, documents, presence, outbox/retry events, backups and replicas.
+- [ ] **Workspace authorization and scope.** Prove server-side document membership/role checks and file/workspace containment for every sync and transfer path; test unauthorized cross-session/document access.
+- [ ] **Terminal threat acceptance.** Keep shared terminal experimental and disabled unless explicitly requested; document its host-OS authority, inspect command/input/output exposure, verify revocation and emergency-stop under process/network failure, and obtain human security review. It is not a sandbox.
+- [ ] **Operational logging review.** Inspect extension output, server logs, HTTP errors, WebSocket protocol errors, outbox and deployment logs; add synthetic tests asserting absence of tokens, invitations, source text and personal-data payloads.
+- [ ] **Recovery lifecycle and concurrency.** Complete cross-window read/write consistency, export/count barriers, v1 migration, import/export limits, local deletion and Windows/POSIX crash/race tests. Preserve unacknowledged edits.
+- [ ] **Privacy notice and human review.** Publish accurate data-use/retention information only after the data map is verified; obtain owner and qualified privacy/legal review for controller/processor roles, legal basis, minors, vendors and incident duties.
+
+## P1 — required before broad beta
+
+- [ ] Verify consent default, refusal, withdrawal, session switching, restart and reconnect behavior with automated tests.
+- [ ] Verify SecretStorage migration, credential rotation, logout, failed refresh and cleanup behavior on supported VS Code platforms.
+- [ ] Define retention and access rules for presence, participant metadata and cursor/activity data.
+- [ ] Inventory all external processors and hosting regions, contracts, subprocessors and international transfers.
+- [ ] Establish user-facing export/correction/deletion request handling and support escalation.
+- [ ] Verify localization/accessibility of all consent and sensitive-capability prompts (English and pt-BR).
+- [ ] Establish dependency/SBOM/license review and vulnerability response process.
+
+## P2 — ongoing governance
+
+- [ ] Assign accountable controller/operator and privacy/security contacts.
+- [ ] Establish incident triage, evidence preservation and decision escalation with current ANPD requirements.
+- [ ] Review the goul4rt/lgpd-skills toolkit revision and primary legal sources on a scheduled basis.
+- [ ] Re-run source discovery after material architecture changes and keep evidence current.
+
+## Non-technical decisions (must not be guessed by implementation)
+
+- Intended age range and whether minors are likely users.
+- Controller/processor roles and legal basis for each processing purpose.
+- Applicable notices, rights-request channel and response ownership.
+- Provider contracts, processing regions and international-transfer safeguards.
+- Incident severity assessment and any notification decision.
