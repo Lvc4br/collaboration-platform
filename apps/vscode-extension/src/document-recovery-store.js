@@ -264,16 +264,29 @@ class DocumentRecoveryStore {
         continue;
       }
 
+      const ownerToken = randomUUID();
       try {
         await this.fs.writeFile(this.path.join(lockPath, "owner.json"), JSON.stringify({
+          token: ownerToken,
           pid: process.pid,
           acquiredAt: new Date().toISOString()
         }), { encoding: "utf8", flag: "wx", mode: 0o600 });
         await syncDirectory(this.fs, base);
         return await callback();
       } finally {
-        await this.fs.rm(lockPath, { recursive: true, force: true });
-        await syncDirectory(this.fs, base);
+        // Never remove a lock directory that another process may have
+        // recreated after an operator intervention or filesystem race.
+        let ownsLock = false;
+        try {
+          const owner = JSON.parse(await this.fs.readFile(this.path.join(lockPath, "owner.json"), "utf8"));
+          ownsLock = owner?.token === ownerToken;
+        } catch {
+          // If ownership cannot be proven, preserve the lock for manual review.
+        }
+        if (ownsLock) {
+          await this.fs.rm(lockPath, { recursive: true, force: true });
+          await syncDirectory(this.fs, base);
+        }
       }
     }
   }
