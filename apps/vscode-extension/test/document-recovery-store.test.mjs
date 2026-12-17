@@ -473,3 +473,54 @@ test("multiple abandoned recovery temps are not arbitrarily selected", async () 
     assert.deepEqual((await fs.readdir(path.dirname(committedPath))).filter((name) => name.endsWith(".tmp")).length, 2);
   });
 });
+
+
+test("independent recovery stores preserve concurrent immutable operations", async () => {
+  await withStore(async (_store, root) => {
+    const first = new DocumentRecoveryStore({ storagePath: root });
+    const second = new DocumentRecoveryStore({ storagePath: root });
+    const sessionId = randomUUID();
+    const documentId = "src/multi-window.js";
+    const operationA = { operationId: randomUUID(), bytes: new Uint8Array([1, 2, 3]) };
+    const operationB = { operationId: randomUUID(), bytes: new Uint8Array([4, 5, 6]) };
+
+    await Promise.all([
+      first.appendOperation(sessionId, documentId, operationA),
+      second.appendOperation(sessionId, documentId, operationB)
+    ]);
+
+    const restored = await first.load(sessionId, documentId);
+    assert.deepEqual(new Set(restored.map((item) => item.operationId)), new Set([
+      operationA.operationId, operationB.operationId
+    ]));
+  });
+});
+
+test("ACK tombstones prevent stale legacy snapshots from resurrecting acknowledged edits", async () => {
+  await withStore(async (store) => {
+    const sessionId = randomUUID();
+    const documentId = "src/ack-tombstone.js";
+    const acknowledged = { operationId: randomUUID(), bytes: new Uint8Array([8, 9]) };
+    const stillPending = { operationId: randomUUID(), bytes: new Uint8Array([10, 11]) };
+
+    await store.save(sessionId, documentId, [acknowledged, stillPending]);
+    await store.acknowledgeOperation(sessionId, documentId, acknowledged.operationId);
+
+    const restored = await store.load(sessionId, documentId);
+    assert.deepEqual(restored.map((item) => item.operationId), [stillPending.operationId]);
+  });
+});
+
+test("immutable recovery records reject conflicting payloads for the same operation ID", async () => {
+  await withStore(async (store) => {
+    const sessionId = randomUUID();
+    const documentId = "src/conflicting-operation.js";
+    const operationId = randomUUID();
+    await store.appendOperation(sessionId, documentId, { operationId, bytes: new Uint8Array([1]) });
+    await assert.rejects(
+      store.appendOperation(sessionId, documentId, { operationId, bytes: new Uint8Array([2]) }),
+      /Conflicting immutable recovery record/
+    );
+    assert.deepEqual([...(await store.load(sessionId, documentId))[0].bytes], [1]);
+  });
+});
