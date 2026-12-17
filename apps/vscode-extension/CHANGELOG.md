@@ -6,6 +6,9 @@ This project is pre-alpha. Versions and features may change before the first sta
 
 ## [Unreleased]
 
+- Serialize recovery count/export reads with per-document append/ACK writers; reject partially initialized v2 journals and preserve imported legacy journal identity.
+- Add count/export read-barrier regressions and establish mandatory privacy-engineering rules and source-backed data-flow inventory for the extension.
+
 - Bind pending document acknowledgements to their originating WebSocket and ignore stale connection events after reconnect.
 - Make large document transfer replay idempotent after uncertain sends and transient persistence failures.
 - Correlate document operation protocol errors with pending updates/transfers so failed sends settle immediately instead of waiting for the ACK timeout.
