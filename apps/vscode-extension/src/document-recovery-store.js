@@ -247,6 +247,23 @@ class DocumentRecoveryStore {
     });
   }
 
+  async acknowledgedOperationIds(sessionId, documentId) {
+    const directory = this.path.join(this.journalV2Path(sessionId, documentId), "acks");
+    const names = await this.fs.readdir(directory).catch((error) => error.code === "ENOENT" ? [] : Promise.reject(error));
+    const ids = new Set();
+    for (const name of names) {
+      if (!/^[0-9a-f-]{36}\.json$/i.test(name)) throw new Error("Local recovery ACK directory contains an invalid filename.");
+      const operationId = name.slice(0, -5);
+      const record = JSON.parse(await this.fs.readFile(this.path.join(directory, name), "utf8"));
+      if (!record || record.schemaVersion !== 2 || record.kind !== "ack" ||
+          record.sessionId !== sessionId || record.documentId !== documentId || record.operationId !== operationId) {
+        throw new Error("Local recovery ACK record is corrupted or mismatched.");
+      }
+      ids.add(operationId);
+    }
+    return ids;
+  }
+
   async loadV2(sessionId, documentId) {
     const base = this.journalV2Path(sessionId, documentId);
     const operationsPath = this.path.join(base, "operations");
@@ -313,6 +330,8 @@ class DocumentRecoveryStore {
       }
       legacy = decodeOperations(parsed, sessionId, documentId);
     }
+    const acknowledged = await this.acknowledgedOperationIds(sessionId, documentId);
+    legacy = legacy.filter((operation) => !acknowledged.has(operation.operationId));
     const v2 = await this.loadV2(sessionId, documentId);
     const byId = new Map(legacy.map((operation) => [operation.operationId, operation]));
     for (const operation of v2) {
