@@ -700,3 +700,26 @@ test("journal writer lock times out without stealing another window's lock", asy
     assert.equal((await fs.stat(lockPath)).isDirectory(), true, "the existing lock must not be removed");
   });
 });
+
+test("journal writer lock propagates callback EEXIST errors and releases the lock", async () => {
+  await withStore(async (store) => {
+    const sessionId = randomUUID();
+    const documentId = "src/writer-lock-callback-error.js";
+    const expected = Object.assign(new Error("callback collision"), { code: "EEXIST" });
+    let calls = 0;
+
+    await assert.rejects(
+      store.withJournalLock(sessionId, documentId, async () => {
+        calls += 1;
+        throw expected;
+      }, { timeoutMs: 30, retryMs: 5 }),
+      (error) => error === expected
+    );
+
+    assert.equal(calls, 1, "callback must not be retried as if lock acquisition failed");
+    await assert.rejects(
+      fs.access(path.join(store.journalV2Path(sessionId, documentId), ".writer-lock")),
+      { code: "ENOENT" }
+    );
+  });
+});
