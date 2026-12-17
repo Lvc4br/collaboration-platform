@@ -64,3 +64,8 @@
 ## Current pre-alpha limitations
 
 The current feature line has PostgreSQL support, while local development defaults to in-memory state. PostgreSQL-backed presence, document awareness, and document-update fan-out support multi-gateway coordination; the supplied self-host Compose deployment still starts a single server instance, and shared-terminal relay remains same-gateway only. Workspace exclusions are defense-in-depth, not a guarantee that every secret is detected. The shared shell is not a sandbox: commands run with the host user's OS permissions. The extension and server are not security-certified. Do not expose the prototype to untrusted networks or use it with sensitive workspaces.
+
+
+## Privacy engineering baseline
+
+Privacy-by-design requirements are mandatory for new and changed features. See [`AGENTS.md`](../../AGENTS.md) and [`privacy-engineering-lgpd-baseline.md`](./privacy-engineering-lgpd-baseline.md), adapted from [goul4rt/lgpd-skills](https://github.com/goul4rt/lgpd-skills). Additional threat categories to assess for relevant flows include unnecessary personal-data collection, identity or presence metadata leakage, sensitive workspace content in logs/telemetry, over-retention across snapshots/backups/outbox/recovery journals, failure to honor data-subject requests, third-party/international data transfer, and processing involving minors. The baseline is an engineering rule and does not establish legal compliance; unresolved matters require documented human/privacy/legal review.
