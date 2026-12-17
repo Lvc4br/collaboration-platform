@@ -80,3 +80,18 @@ Known gaps:
 - Export/import compatibility with mixed legacy/v2 journals needs end-to-end verification.
 - V2 ACK tombstones are intentionally retained; compaction is not implemented.
 - Multi-window behavior remains a release blocker until these gaps and the acceptance matrix above are closed.
+
+## Abandoned writer-lock recovery procedure (operator-only)
+
+A `.writer-lock` directory is intentionally never stolen automatically. Its `owner.json` PID and timestamp are diagnostic hints, not proof that the owner is dead: PIDs can be reused, the file can be missing after a crash, and a shared/network filesystem may be accessed from another host.
+
+If an append/ACK repeatedly times out:
+
+1. Stop editing and close **every** VS Code window/extension host that uses this same global-storage directory. If the storage directory is shared across OS accounts, machines, containers, or network mounts, stop all of those writers too. The current protocol is not accepted for shared/network filesystems.
+2. Preserve a backup copy of the entire affected `<hash>.v2` directory, including `operations`, `acks`, `identity.json`, and `.writer-lock`. Do not edit or delete operation or ACK records.
+3. Inspect `.writer-lock/owner.json` if present. Use the PID only to help identify the former process; do not use PID absence, PID age, or lock-directory age as the sole basis for declaring it abandoned.
+4. Verify independently that no process or host capable of writing to this storage location remains active. If that cannot be established, do not remove the lock; escalate for manual recovery.
+5. Only after all writers are stopped and the backup is secured, remove **only** the `.writer-lock` directory. Leave the journal contents untouched.
+6. Reopen one VS Code window and verify the document's pending recovery queue before allowing normal collaboration to resume. Retain the backup until the recovered edits are confirmed.
+
+A missing or malformed owner file does not make lock removal safe by itself. Never automate this procedure based only on elapsed time or PID checks.
