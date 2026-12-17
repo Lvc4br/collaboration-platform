@@ -309,17 +309,21 @@ class DocumentSyncManager {
 
   queueLocalUpdate(entry, update) {
     const bytes = new Uint8Array(update);
-    if (entry.pendingBytes + bytes.byteLength > MAX_PENDING_BYTES) {
-      const consolidated = Y.encodeStateAsUpdate(entry.ydoc);
-      if (consolidated.byteLength > MAX_PENDING_BYTES) {
-        this.output?.appendLine(`Local pending state for ${entry.path} exceeds 16 MiB; waiting for reconnection is unsafe.`);
-        return;
-      }
-      entry.pendingUpdates = [{ bytes: consolidated, operationId: randomUUID() }];
-      entry.pendingBytes = consolidated.byteLength;
-    } else {
-      entry.pendingUpdates.push({ bytes, operationId: randomUUID() });
-      entry.pendingBytes += bytes.byteLength;
+    // The v2 recovery journal is append-only: replacing this in-memory queue
+    // with a consolidated Yjs snapshot is not a compaction protocol. The old
+    // immutable operations would still consume the on-disk 16 MiB budget, so
+    // the snapshot append could fail while the old queue had already been
+    // discarded. Preserve every operation ID instead; persistence/flush will
+    // fail closed at the capacity boundary and leave the durable prefix intact.
+    entry.pendingUpdates.push({ bytes, operationId: randomUUID() });
+    entry.pendingBytes += bytes.byteLength;
+    if (entry.pendingBytes > MAX_PENDING_BYTES) {
+      entry.retryBlocked = true;
+      entry.synced = false;
+      this.cancelPendingRetry(entry);
+      this.output?.appendLine(
+        `Local pending edits for ${entry.path} exceed the 16 MiB recovery limit. Automatic sync is paused; do not close the editor until the recovery journal is exported or space is safely reclaimed.`
+      );
     }
     void this.persistPending(entry).catch(() => {});
     void this.flushPending(entry);
