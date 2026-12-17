@@ -496,6 +496,33 @@ test("independent recovery stores preserve concurrent immutable operations", asy
   });
 });
 
+test("v2 readers preserve old temp files until a writer lock is held", async () => {
+  await withStore(async (store) => {
+    const sessionId = randomUUID();
+    const documentId = "src/v2-temp-reader-race.js";
+    const first = { operationId: randomUUID(), bytes: new Uint8Array([81]) };
+    await store.appendOperation(sessionId, documentId, first);
+
+    const operationsPath = path.join(store.journalV2Path(sessionId, documentId), "operations");
+    const staleTemp = path.join(operationsPath, randomUUID() + ".json." + randomUUID() + ".tmp");
+    await fs.writeFile(staleTemp, "partial writer payload", "utf8");
+    const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
+    await fs.utimes(staleTemp, old, old);
+
+    const restored = await store.load(sessionId, documentId);
+    assert.deepEqual(restored.map((item) => item.operationId), [first.operationId]);
+    assert.equal(await fs.readFile(staleTemp, "utf8"), "partial writer payload",
+      "a read-only load must not delete a potentially active writer's temp file");
+
+    await store.appendOperation(sessionId, documentId, {
+      operationId: randomUUID(),
+      bytes: new Uint8Array([82])
+    });
+    await assert.rejects(fs.access(staleTemp), { code: "ENOENT" },
+      "the next exclusive writer may clean stale temp files while holding the lock");
+  });
+});
+
 test("v2 operation filenames must contain canonical UUIDs", async () => {
   await withStore(async (store) => {
     const sessionId = randomUUID();
