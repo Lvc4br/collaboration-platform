@@ -498,133 +498,90 @@ class DocumentRecoveryStore {
     return [...byId.values()];
   }
 
+  async loadConsistent(sessionId, documentId) {
+    validateIdentity(sessionId, documentId);
+    return this.withJournalLock(sessionId, documentId, async () => {
+      const base = this.journalV2Path(sessionId, documentId);
+      const identityPath = this.path.join(base, "identity.json");
+      try {
+        await this.fs.readFile(identityPath, "utf8");
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+        // Only an otherwise empty directory may be initialized. Do not bless
+        // a partially written operation/ACK directory as an empty journal.
+        const entries = await this.fs.readdir(base);
+        if (entries.some((name) => name !== ".writer-lock")) {
+          throw new Error("A v2 recovery directory is partially initialized; recovery failed closed.");
+        }
+        await this.ensureJournalIdentity(sessionId, documentId);
+      }
+      // Append and ACK share this lock, so both v2 listings form one read snapshot.
+      return this.load(sessionId, documentId);
+    });
+  }
+
   async countOperations(sessionId) {
     if (typeof sessionId !== "string" || !sessionId.trim()) {
       throw new TypeError("A session ID is required to count pending recovery operations.");
     }
     const directory = this.path.join(this.storagePath, "document-recovery");
     let entries;
-    try {
-      entries = await this.fs.readdir(directory, { withFileTypes: true });
-    } catch (error) {
-      if (error.code === "ENOENT") return 0;
-      throw error;
-    }
-    let total = 0;
+    try { entries = await this.fs.readdir(directory, { withFileTypes: true }); }
+    catch (error) { if (error.code === "ENOENT") return 0; throw error; }
+    const documents = new Map();
     for (const entry of entries) {
       if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
       const filePath = this.path.join(directory, entry.name);
       const stat = await this.fs.stat(filePath);
-      if (stat.size > MAX_EXPORT_ARCHIVE_BYTES) {
-        throw new RangeError(`Cannot count oversized recovery journal: ${entry.name} exceeds the 90 MiB safety limit.`);
-      }
-      const raw = await this.fs.readFile(filePath, "utf8");
+      if (stat.size > MAX_EXPORT_ARCHIVE_BYTES) throw new RangeError(`Cannot count oversized recovery journal: ${entry.name} exceeds the 90 MiB safety limit.`);
       let parsed;
-      try {
-        parsed = JSON.parse(raw);
-      } catch {
-        throw new Error(`Cannot count corrupted recovery journal: ${entry.name}. No journal was changed.`);
-      }
-      if (!parsed || typeof parsed.sessionId !== "string" || typeof parsed.documentId !== "string") {
-        throw new Error(`Cannot count mismatched recovery journal: ${entry.name}. No journal was changed.`);
-      }
+      try { parsed = JSON.parse(await this.fs.readFile(filePath, "utf8")); }
+      catch { throw new Error(`Cannot count corrupted recovery journal: ${entry.name}. No journal was changed.`); }
+      if (!parsed || typeof parsed.sessionId !== "string" || typeof parsed.documentId !== "string") throw new Error(`Cannot count mismatched recovery journal: ${entry.name}. No journal was changed.`);
       validateIdentity(parsed.sessionId, parsed.documentId);
-      if (entry.name !== encodeIdentity(parsed.sessionId, parsed.documentId) + ".json") {
-        throw new Error(`Cannot count mismatched recovery journal: ${entry.name}. No journal was changed.`);
-      }
-      if (parsed.sessionId !== sessionId) continue;
-      const v2Identity = this.path.join(directory, encodeIdentity(parsed.sessionId, parsed.documentId) + ".v2", "identity.json");
-      try {
-        await this.fs.access(v2Identity);
-        continue; // load() below counts the merged legacy + v2 pending set once.
-      } catch (error) {
-        if (error.code !== "ENOENT") throw error;
-      }
-      total += decodeOperations(parsed, parsed.sessionId, parsed.documentId).length;
+      if (entry.name !== encodeIdentity(parsed.sessionId, parsed.documentId) + ".json") throw new Error(`Cannot count mismatched recovery journal: ${entry.name}. No journal was changed.`);
+      if (parsed.sessionId === sessionId) documents.set(JSON.stringify([parsed.sessionId, parsed.documentId]), { sessionId: parsed.sessionId, documentId: parsed.documentId });
     }
-    const v2Identities = await this.listV2Identities(directory);
-    for (const identity of v2Identities) {
-      if (identity.sessionId !== sessionId) continue;
-      total += (await this.load(identity.sessionId, identity.documentId)).length;
+    for (const identity of await this.listV2Identities(directory)) {
+      if (identity.sessionId === sessionId) documents.set(JSON.stringify([identity.sessionId, identity.documentId]), { sessionId: identity.sessionId, documentId: identity.documentId });
     }
+    let total = 0;
+    for (const identity of documents.values()) total += (await this.loadConsistent(identity.sessionId, identity.documentId)).length;
     return total;
   }
 
   async exportAll() {
     const directory = this.path.join(this.storagePath, "document-recovery");
     let entries;
-    try {
-      entries = await this.fs.readdir(directory, { withFileTypes: true });
-    } catch (error) {
-      if (error.code === "ENOENT") return { schemaVersion: 1, exportedAt: new Date().toISOString(), journals: [] };
-      throw error;
-    }
-
-    const journals = [];
-    let totalExportBytes = 0;
+    try { entries = await this.fs.readdir(directory, { withFileTypes: true }); }
+    catch (error) { if (error.code === "ENOENT") return { schemaVersion: 1, exportedAt: new Date().toISOString(), journals: [] }; throw error; }
+    const documents = new Map();
     let totalSourceBytes = 0;
     for (const entry of entries) {
       if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
       const filePath = this.path.join(directory, entry.name);
       const stat = await this.fs.stat(filePath);
       totalSourceBytes += stat.size;
-      if (totalSourceBytes > MAX_EXPORT_ARCHIVE_BYTES) {
-        throw new RangeError("Local recovery archive exceeds the 90 MiB safety limit. Export a smaller recovery set.");
-      }
-      const raw = await this.fs.readFile(filePath, "utf8");
+      if (totalSourceBytes > MAX_EXPORT_ARCHIVE_BYTES) throw new RangeError("Local recovery archive exceeds the 90 MiB safety limit. Export a smaller recovery set.");
       let parsed;
-      try {
-        parsed = JSON.parse(raw);
-      } catch {
-        throw new Error(`Cannot export corrupted recovery journal: ${entry.name}. No journal was changed.`);
-      }
-      if (!parsed || typeof parsed.sessionId !== "string" || typeof parsed.documentId !== "string" ||
-          entry.name !== encodeIdentity(parsed.sessionId, parsed.documentId) + ".json") {
-        throw new Error(`Cannot export mismatched recovery journal: ${entry.name}. No journal was changed.`);
-      }
-      const v2Identity = this.path.join(directory, encodeIdentity(parsed.sessionId, parsed.documentId) + ".v2", "identity.json");
-      try {
-        await this.fs.access(v2Identity);
-        continue; // Export the merged pending set from v2 below.
-      } catch (error) {
-        if (error.code !== "ENOENT") throw error;
-      }
-      const operations = decodeOperations(parsed, parsed.sessionId, parsed.documentId);
-      totalExportBytes += operations.reduce((total, operation) => total + operation.bytes.byteLength, 0);
-      if (totalExportBytes > MAX_EXPORT_BYTES) {
-        throw new RangeError("Local recovery export exceeds the 64 MiB safety limit. Export smaller recovery sets separately.");
-      }
-      journals.push({
-        sessionId: parsed.sessionId,
-        documentId: parsed.documentId,
-        updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : null,
-        operations: operations.map((operation) => ({
-          operationId: operation.operationId,
-          updateBase64: Buffer.from(operation.bytes).toString("base64")
-        }))
-      });
+      try { parsed = JSON.parse(await this.fs.readFile(filePath, "utf8")); }
+      catch { throw new Error(`Cannot export corrupted recovery journal: ${entry.name}. No journal was changed.`); }
+      if (!parsed || typeof parsed.sessionId !== "string" || typeof parsed.documentId !== "string" || entry.name !== encodeIdentity(parsed.sessionId, parsed.documentId) + ".json") throw new Error(`Cannot export mismatched recovery journal: ${entry.name}. No journal was changed.`);
+      validateIdentity(parsed.sessionId, parsed.documentId);
+      documents.set(JSON.stringify([parsed.sessionId, parsed.documentId]), { sessionId: parsed.sessionId, documentId: parsed.documentId, updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : null });
     }
-    const v2Identities = await this.listV2Identities(directory);
-    for (const identity of v2Identities) {
-      const operations = await this.load(identity.sessionId, identity.documentId);
-      const existingIndex = journals.findIndex((journal) =>
-        journal.sessionId === identity.sessionId && journal.documentId === identity.documentId
-      );
-      const exportedOperations = operations.map((operation) => ({
-        operationId: operation.operationId,
-        updateBase64: Buffer.from(operation.bytes).toString("base64")
-      }));
-      if (existingIndex >= 0) journals.splice(existingIndex, 1);
-      totalExportBytes += operations.reduce((sum, operation) => sum + operation.bytes.byteLength, 0);
-      if (totalExportBytes > MAX_EXPORT_BYTES) {
-        throw new RangeError("Local recovery export exceeds the 64 MiB safety limit. Export smaller recovery sets separately.");
-      }
-      if (exportedOperations.length > 0) {
-        journals.push({
-          sessionId: identity.sessionId, documentId: identity.documentId,
-          updatedAt: new Date().toISOString(), operations: exportedOperations
-        });
-      }
+    for (const identity of await this.listV2Identities(directory)) {
+      const key = JSON.stringify([identity.sessionId, identity.documentId]);
+      if (!documents.has(key)) documents.set(key, { sessionId: identity.sessionId, documentId: identity.documentId, updatedAt: null });
+    }
+    const journals = [];
+    let totalExportBytes = 0;
+    for (const identity of documents.values()) {
+      const operations = await this.loadConsistent(identity.sessionId, identity.documentId);
+      totalExportBytes += operations.reduce((total, operation) => total + operation.bytes.byteLength, 0);
+      if (totalExportBytes > MAX_EXPORT_BYTES) throw new RangeError("Local recovery export exceeds the 64 MiB safety limit. Export smaller recovery sets separately.");
+      if (operations.length === 0) continue;
+      journals.push({ sessionId: identity.sessionId, documentId: identity.documentId, updatedAt: identity.updatedAt ?? new Date().toISOString(), operations: operations.map((operation) => ({ operationId: operation.operationId, updateBase64: Buffer.from(operation.bytes).toString("base64") })) });
     }
     return { schemaVersion: 1, exportedAt: new Date().toISOString(), journals };
   }
