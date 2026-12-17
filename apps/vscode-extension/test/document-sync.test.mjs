@@ -403,6 +403,44 @@ test("applies a verified chunked sync transfer and closes document subscriptions
   env.manager.stop();
 });
 
+test("persists a reconstructed reconnect diff before attempting network delivery", async () => {
+  const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "collaboration-reconnect-durable-"));
+  const recoveryStore = new DocumentRecoveryStore({ storagePath });
+  const env = fixture({ recoveryStore });
+  const empty = new Y.Doc();
+  let observedDurableBeforeSend = false;
+  try {
+    env.setConnected(true);
+    env.manager.start();
+    const entry = [...env.manager.entries.values()][0];
+    await entry.recoveryReady;
+
+    // Simulate an already initialized local Yjs document whose state is ahead
+    // of the server, without a local editor-change event in this process.
+    entry.text.insert(0, "local state reconstructed after reconnect");
+    entry.initialized = true;
+    entry.serverStateVector = Y.encodeStateVector(empty);
+    env.manager.sendDocumentUpdate = async (documentId) => {
+      const durable = await recoveryStore.load("session-1", documentId);
+      observedDurableBeforeSend = durable.length === 1;
+      return false;
+    };
+
+    await env.manager.finishSync(entry);
+
+    assert.equal(observedDurableBeforeSend, true,
+      "the reconstructed operation must be durable before the network send starts");
+    assert.equal(entry.pendingUpdates.length, 1,
+      "a rejected send keeps the reconstructed operation pending");
+    assert.equal((await recoveryStore.load("session-1", entry.documentId)).length, 1,
+      "the recovery journal retains the exact operation for retry");
+  } finally {
+    env.manager.stop();
+    empty.destroy();
+    await fs.rm(storagePath, { recursive: true, force: true });
+  }
+});
+
 test("reconnect sync recomputes local updates missing from the server state vector", async () => {
   const env = fixture();
   env.manager.start();
