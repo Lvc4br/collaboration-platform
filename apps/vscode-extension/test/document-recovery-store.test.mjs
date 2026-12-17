@@ -332,3 +332,43 @@ test("pending operation counting fails closed on corrupted recovery journals", a
     await assert.rejects(store.countOperations(sessionId), /Cannot count corrupted recovery journal/);
   });
 });
+
+
+test("recovery journal rejects duplicate operation IDs when saving", async () => {
+  await withStore(async (store) => {
+    const sessionId = randomUUID();
+    const operationId = randomUUID();
+    await assert.rejects(
+      store.save(sessionId, "src/duplicate-save.js", [
+        { operationId, bytes: new Uint8Array([1]) },
+        { operationId, bytes: new Uint8Array([2]) }
+      ]),
+      /duplicate operation IDs/
+    );
+    assert.deepEqual(await store.load(sessionId, "src/duplicate-save.js"), []);
+  });
+});
+
+test("recovery journal fails closed when restored data repeats an operation ID", async () => {
+  await withStore(async (store, root) => {
+    const sessionId = randomUUID();
+    const documentId = "src/duplicate-restore.js";
+    const filePath = store.filePath(sessionId, documentId);
+    const operationId = randomUUID();
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    const journal = {
+      schemaVersion: 1,
+      sessionId,
+      documentId,
+      updatedAt: new Date().toISOString(),
+      operations: [
+        { operationId, updateBase64: Buffer.from([1]).toString("base64") },
+        { operationId, updateBase64: Buffer.from([2]).toString("base64") }
+      ]
+    };
+    const raw = JSON.stringify(journal);
+    await fs.writeFile(filePath, raw, "utf8");
+    await assert.rejects(store.load(sessionId, documentId), /duplicate operation IDs/);
+    assert.equal(await fs.readFile(filePath, "utf8"), raw, "corrupt journal must remain available for manual recovery");
+  });
+});
