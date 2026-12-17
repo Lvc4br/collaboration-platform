@@ -372,3 +372,104 @@ test("recovery journal fails closed when restored data repeats an operation ID",
     assert.equal(await fs.readFile(filePath, "utf8"), raw, "corrupt journal must remain available for manual recovery");
   });
 });
+
+
+test("restores a complete abandoned journal temp file when no committed journal exists", async () => {
+  await withStore(async (store, root) => {
+    const sessionId = randomUUID();
+    const documentId = "src/abandoned-write.js";
+    const committedPath = store.filePath(sessionId, documentId);
+    const directory = path.dirname(committedPath);
+    await fs.mkdir(directory, { recursive: true });
+    const operation = { operationId: randomUUID(), bytes: new Uint8Array([8, 5, 3, 1]) };
+    const temporaryPath = committedPath + "." + randomUUID() + ".tmp";
+    await fs.writeFile(temporaryPath, JSON.stringify({
+      schemaVersion: 1,
+      sessionId,
+      documentId,
+      updatedAt: new Date().toISOString(),
+      operations: [{
+        operationId: operation.operationId,
+        updateBase64: Buffer.from(operation.bytes).toString("base64")
+      }]
+    }), "utf8");
+    const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
+    await fs.utimes(temporaryPath, old, old);
+
+    const restored = await store.load(sessionId, documentId);
+    assert.equal(restored.length, 1);
+    assert.equal(restored[0].operationId, operation.operationId);
+    assert.deepEqual([...restored[0].bytes], [8, 5, 3, 1]);
+    await assert.rejects(fs.access(temporaryPath), { code: "ENOENT" });
+    assert.equal((await fs.stat(committedPath)).isFile(), true);
+  });
+});
+
+test("a committed recovery journal always wins over a valid abandoned temp file", async () => {
+  await withStore(async (store, root) => {
+    const sessionId = randomUUID();
+    const documentId = "src/committed-wins.js";
+    const committed = { operationId: randomUUID(), bytes: new Uint8Array([1, 1]) };
+    const abandoned = { operationId: randomUUID(), bytes: new Uint8Array([2, 2]) };
+    await store.save(sessionId, documentId, [committed]);
+    const committedPath = store.filePath(sessionId, documentId);
+    const temporaryPath = committedPath + "." + randomUUID() + ".tmp";
+    await fs.writeFile(temporaryPath, JSON.stringify({
+      schemaVersion: 1,
+      sessionId,
+      documentId,
+      updatedAt: new Date().toISOString(),
+      operations: [{
+        operationId: abandoned.operationId,
+        updateBase64: Buffer.from(abandoned.bytes).toString("base64")
+      }]
+    }), "utf8");
+    const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
+    await fs.utimes(temporaryPath, old, old);
+
+    const restored = await store.load(sessionId, documentId);
+    assert.deepEqual([...restored[0].bytes], [1, 1]);
+    await assert.rejects(fs.access(temporaryPath), { code: "ENOENT" });
+  });
+});
+
+test("corrupt abandoned recovery temp files fail closed and remain available", async () => {
+  await withStore(async (store, root) => {
+    const sessionId = randomUUID();
+    const documentId = "src/corrupt-abandoned.js";
+    const committedPath = store.filePath(sessionId, documentId);
+    await fs.mkdir(path.dirname(committedPath), { recursive: true });
+    const temporaryPath = committedPath + "." + randomUUID() + ".tmp";
+    await fs.writeFile(temporaryPath, "{truncated", "utf8");
+    const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
+    await fs.utimes(temporaryPath, old, old);
+
+    await assert.rejects(store.load(sessionId, documentId), /temporary file is corrupted or mismatched/);
+    assert.equal(await fs.readFile(temporaryPath, "utf8"), "{truncated");
+    await assert.rejects(fs.access(committedPath), { code: "ENOENT" });
+  });
+});
+
+test("multiple abandoned recovery temps are not arbitrarily selected", async () => {
+  await withStore(async (store) => {
+    const sessionId = randomUUID();
+    const documentId = "src/ambiguous-abandoned.js";
+    const committedPath = store.filePath(sessionId, documentId);
+    const operationId = randomUUID();
+    const payload = JSON.stringify({
+      schemaVersion: 1,
+      sessionId,
+      documentId,
+      updatedAt: new Date().toISOString(),
+      operations: [{ operationId, updateBase64: Buffer.from([4]).toString("base64") }]
+    });
+    const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
+    for (let index = 0; index < 2; index += 1) {
+      const temporaryPath = committedPath + "." + randomUUID() + ".tmp";
+      await fs.writeFile(temporaryPath, payload, "utf8");
+      await fs.utimes(temporaryPath, old, old);
+    }
+    await assert.rejects(store.load(sessionId, documentId), /Multiple abandoned recovery temporary files/);
+    assert.deepEqual((await fs.readdir(path.dirname(committedPath))).filter((name) => name.endsWith(".tmp")).length, 2);
+  });
+});
