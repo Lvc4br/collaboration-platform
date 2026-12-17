@@ -717,6 +717,22 @@ class DocumentSyncManager {
         entry.pendingBytes = 0;
       }
     }
+    // A reconnect may reconstruct a fresh operation from the local Yjs
+    // state vector even when no editor change event fired in this process.
+    // Persist that operation before flushPending can send it; otherwise the
+    // server may accept an update that has no durable recovery record/ACK target.
+    if (!oversizedRecoveryState && this.recoveryStore && entry.pendingUpdates.length > 0) {
+      try {
+        await this.persistPending(entry);
+      } catch (error) {
+        oversizedRecoveryState = true;
+        entry.retryBlocked = true;
+        entry.synced = false;
+        this.output?.appendLine(
+          `Could not persist reconstructed pending edits for ${entry.path}: ${error.message}`
+        );
+      }
+    }
     entry.synced = !oversizedRecoveryState;
     this.sendAwarenessForEntry(entry);
     if (!oversizedRecoveryState) await this.flushPending(entry);
