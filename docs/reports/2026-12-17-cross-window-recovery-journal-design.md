@@ -1,6 +1,6 @@
 # Cross-window document recovery journal redesign
 
-Status: design proposal; not implemented. The current snapshot journal remains supported only for a single extension-host writer per session/document.
+Status: partially implemented on the active branch. Immutable v2 operation records, ACK tombstones, cross-instance append tests, and v2-aware load/count/export paths have been added. Runtime tests, migration/compaction acceptance, Windows/POSIX verification, and full compatibility review remain outstanding. Do not yet claim the multi-window scenario production-ready.
 
 ## Problem and invariants
 
@@ -61,3 +61,22 @@ The extension must await `appendOperation` before sending an update and await `a
 ## Rollout constraints
 
 Do not claim multi-window same-session recovery support until the v2 protocol, migration, tests, and Windows/POSIX acceptance are complete. Keep the current pilot gate closed for this scenario. Do not solve this by merely adding a lock around `save()` or by merging full snapshots.
+
+
+## Implementation progress (2026-12-17)
+
+Implemented in the current branch:
+- Immutable v2 operation records are committed with exclusive hard links; concurrent writes of different operation IDs coexist.
+- Reusing an operation ID with identical content is idempotent; a different payload for the same ID fails closed.
+- ACK tombstones are immutable and filter both v2 records and stale v1 snapshot entries, preventing a legacy snapshot from resurrecting an acknowledged operation.
+- The VS Code sync queue now appends pending operations before send and persists the ACK tombstone before removing an acknowledged operation from memory.
+- Load, pending counts, and export now include the reconstructed v2 pending set; imports refuse to overwrite an existing v2 journal.
+- Added deterministic tests for independent store instances, ACK tombstones, operation-ID conflicts, and v2 count/export behavior.
+
+Known gaps:
+- No test suite or Windows/POSIX runtime acceptance has been executed in this environment.
+- The v1 snapshot remains present as a compatibility source; an explicit migration-complete marker and safe compaction protocol are not implemented.
+- Cross-process aggregate 16 MiB capacity reservation is not yet transactional. The loader fails closed if the reconstructed pending set exceeds the existing limit, preserving records but blocking normal recovery until resolved.
+- Export/import compatibility with mixed legacy/v2 journals needs end-to-end verification.
+- V2 ACK tombstones are intentionally retained; compaction is not implemented.
+- Multi-window behavior remains a release blocker until these gaps and the acceptance matrix above are closed.
