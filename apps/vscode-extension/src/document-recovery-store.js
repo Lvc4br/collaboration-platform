@@ -318,6 +318,27 @@ class DocumentRecoveryStore {
 
   async loadV2(sessionId, documentId) {
     const base = this.journalV2Path(sessionId, documentId);
+    try {
+      await this.fs.stat(base);
+    } catch (error) {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    }
+
+    // A v2 directory is only authoritative when its immutable identity record
+    // exists and matches the requested session/document. Never interpret a
+    // partially-created or transplanted directory as an empty valid journal.
+    let identity;
+    try {
+      identity = JSON.parse(await this.fs.readFile(this.path.join(base, "identity.json"), "utf8"));
+    } catch {
+      throw new Error("A v2 recovery directory is missing or has a corrupted identity record; recovery failed closed.");
+    }
+    if (!identity || identity.schemaVersion !== 2 || identity.kind !== "identity" ||
+        identity.sessionId !== sessionId || identity.documentId !== documentId) {
+      throw new Error("A v2 recovery identity record is mismatched; recovery failed closed.");
+    }
+
     const operationsPath = this.path.join(base, "operations");
     const acksPath = this.path.join(base, "acks");
     await Promise.all([
