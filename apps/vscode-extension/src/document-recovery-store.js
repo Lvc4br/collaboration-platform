@@ -299,8 +299,8 @@ class DocumentRecoveryStore {
       throw new TypeError("A pending document operation is invalid.");
     }
     const base = this.journalV2Path(sessionId, documentId);
-    await this.ensureJournalIdentity(sessionId, documentId);
     await this.withJournalLock(sessionId, documentId, async () => {
+      await this.ensureJournalIdentity(sessionId, documentId);
       // Include any still-present v1 snapshot in the capacity calculation.
       // A v2 append must not push the merged recovery set over the legacy limit.
       const pending = await this.load(sessionId, documentId);
@@ -326,8 +326,8 @@ class DocumentRecoveryStore {
       throw new TypeError("A recovery acknowledgement requires a valid operation ID.");
     }
     const base = this.journalV2Path(sessionId, documentId);
-    await this.ensureJournalIdentity(sessionId, documentId);
     await this.withJournalLock(sessionId, documentId, async () => {
+      await this.ensureJournalIdentity(sessionId, documentId);
       const acknowledged = await this.acknowledgedOperationIds(sessionId, documentId);
       if (acknowledged.has(operationId)) return; // Idempotent retry after a durable ACK.
 
@@ -645,19 +645,24 @@ class DocumentRecoveryStore {
     if (operations.length === 0) throw new Error("The selected recovery journal contains no pending operations.");
 
     const destination = this.filePath(sessionId, documentId);
-    try {
-      await this.fs.access(this.path.join(this.journalV2Path(sessionId, documentId), "identity.json"));
-      throw new Error("A local recovery journal already exists for this session and document. Import was not applied.");
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-    }
-    try {
-      await this.fs.access(destination);
-      throw new Error("A local recovery journal already exists for this session and document. Import was not applied.");
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-    }
-    await this.save(sessionId, documentId, operations, { exclusive: true });
+    await this.withJournalLock(sessionId, documentId, async () => {
+      // Import and every v2 mutation share this lock. Check both formats only
+      // after acquiring it, so an append cannot create a v2 journal between
+      // the existence check and the exclusive v1 snapshot publication.
+      try {
+        await this.fs.access(this.path.join(this.journalV2Path(sessionId, documentId), "identity.json"));
+        throw new Error("A local recovery journal already exists for this session and document. Import was not applied.");
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+      try {
+        await this.fs.access(destination);
+        throw new Error("A local recovery journal already exists for this session and document. Import was not applied.");
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+      await this.save(sessionId, documentId, operations, { exclusive: true });
+    });
     return { importedOperations: operations.length, importedBytes: operations.reduce((total, item) => total + item.bytes.byteLength, 0) };
   }
 
