@@ -54,6 +54,7 @@ PostgreSQL snapshot transfer receipts make a retry after a lost ACK idempotent a
 | Two-machine acceptance | Not tested | Two independent machines, real network, session join, role downgrade, simultaneous edits, reconnect, and host shutdown. |
 | Production deployment | Not accepted | HTTPS reverse proxy, PostgreSQL, backups and restore drill, secrets, monitoring, rate limits, and recovery exercise. |
 | Security review | Incomplete | Review auth/session lifecycle, cross-gateway authorization, durable transfer ACK semantics, dependency supply chain, and terminal isolation/removal decision. |
+| Privacy/LGPD engineering review | Required baseline documented; feature-level evidence incomplete | Apply `AGENTS.md` and `docs/security/privacy-engineering-lgpd-baseline.md`; produce evidence-backed data-flow inventory, minimization/consent and logging review, retention/deletion analysis, DSAR/incident implications, and human privacy/legal review where material. Do not claim legal compliance based on repository inspection alone. |
 | Reliability under failure | Not fully verified | Exercise DB outage/restart, partial and full transfer replay with the same transfer ID, disconnect during durable snapshot persistence, gateway loss, delayed event transport, duplicate delivery, automatic retry/backoff, stale-operation blocking/resync, leave with unacknowledged edits (including closed documents), and recovery without losing acknowledged edits. Confirm correlated operation errors settle only the correct socket-owned ACK. Verify dead-lettered aggregate heads visibly alert operators and have a documented, audited replay/repair procedure before later events for that aggregate are allowed to proceed. |
 | Support and release operations | Incomplete | Public support/security contact, documented compatibility policy, release notes, rollback procedure, and incident handling. |
 
@@ -67,6 +68,8 @@ PostgreSQL snapshot transfer receipts make a retry after a lost ACK idempotent a
 6. **Self-hosting:** clean Docker Compose deployment with HTTPS; health check; persistent data after restart; backup and restore; verify no secret appears in logs or repository.
 7. **Package:** inspect VSIX contents, size, dependencies, manifest, icon, license, localization, and clean install/upgrade.
 8. **Release:** all automated checks green on the exact release commit; manual acceptance signed off; security findings resolved or explicitly accepted; then create a signed-off release candidate before stable publication.
+
+- **Privacy engineering baseline (2026-12-17):** added repository-wide `AGENTS.md` rules and `docs/security/privacy-engineering-lgpd-baseline.md`, using [goul4rt/lgpd-skills](https://github.com/goul4rt/lgpd-skills) as an engineering reference. Feature work now has mandatory requirements for data minimization, transparent/opt-in telemetry, explicit consent, data-flow mapping, least privilege, log redaction, secure storage/transmission, retention/deletion, data-subject and incident workflows, conditional minors assessment, synthetic privacy tests, and human checkpoints. Documentation establishes the rule; the project has not yet completed a comprehensive code audit or legal compliance assessment.
 
 ## CI freeze procedure
 
