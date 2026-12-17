@@ -351,7 +351,7 @@ class DocumentRecoveryStore {
     const ids = new Set();
     for (const name of names) {
       if (name.endsWith(".tmp")) continue;
-      if (!/^[0-9a-f-]{36}\.json$/i.test(name)) throw new Error("Local recovery ACK directory contains an invalid filename.");
+      if (!name.endsWith(".json") || !UUID_PATTERN.test(name.slice(0, -5))) throw new Error("Local recovery ACK directory contains an invalid filename.");
       const operationId = name.slice(0, -5);
       const record = JSON.parse(await this.fs.readFile(this.path.join(directory, name), "utf8"));
       if (!record || record.schemaVersion !== 2 || record.kind !== "ack" ||
@@ -419,7 +419,7 @@ class DocumentRecoveryStore {
     const acknowledged = new Set();
     for (const name of ackNames) {
       if (name.endsWith(".tmp")) continue;
-      if (!/^[0-9a-f-]{36}\.json$/i.test(name)) throw new Error("Local recovery ACK directory contains an invalid filename.");
+      if (!name.endsWith(".json") || !UUID_PATTERN.test(name.slice(0, -5))) throw new Error("Local recovery ACK directory contains an invalid filename.");
       const record = JSON.parse(await this.fs.readFile(this.path.join(acksPath, name), "utf8"));
       const operationId = name.slice(0, -5);
       if (!record || record.schemaVersion !== 2 || record.kind !== "ack" ||
@@ -433,7 +433,7 @@ class DocumentRecoveryStore {
     let totalBytes = 0;
     for (const name of operationNames) {
       if (name.endsWith(".tmp")) continue;
-      if (!/^[0-9a-f-]{36}\.json$/i.test(name)) throw new Error("Local recovery operation directory contains an invalid filename.");
+      if (!name.endsWith(".json") || !UUID_PATTERN.test(name.slice(0, -5))) throw new Error("Local recovery operation directory contains an invalid filename.");
       const record = JSON.parse(await this.fs.readFile(this.path.join(operationsPath, name), "utf8"));
       const operationId = name.slice(0, -5);
       if (!record || record.schemaVersion !== 2 || record.kind !== "operation" ||
