@@ -410,7 +410,17 @@ class DocumentRecoveryStore {
     let identity;
     try {
       identity = JSON.parse(await this.fs.readFile(this.path.join(base, "identity.json"), "utf8"));
-    } catch {
+    } catch (error) {
+      if (error.code === "ENOENT") {
+        const entries = await this.fs.readdir(base);
+        // An empty directory can be left by an interrupted lock-only legacy
+        // import. A live writer lock or any journal artifact is not empty:
+        // do not mistake an in-progress/partial v2 journal for no data.
+        if (entries.length === 0) return [];
+        if (entries.length === 1 && entries[0] === ".writer-lock") {
+          throw new Error("A v2 recovery journal is still being initialized; retry recovery after the writer finishes.");
+        }
+      }
       throw new Error("A v2 recovery directory is missing or has a corrupted identity record; recovery failed closed.");
     }
     if (!identity || identity.schemaVersion !== 2 || identity.kind !== "identity" ||
@@ -626,7 +636,25 @@ class DocumentRecoveryStore {
       } catch (error) {
         if (error.code !== "ENOENT") throw error;
       }
-      await this.save(sessionId, documentId, operations, { exclusive: true });
+      // The lock itself creates the v2 directory. Publish its identity
+      // before the legacy snapshot so subsequent readers can distinguish this
+      // intentional mixed-format journal from a partial v2 initialization.
+      await this.ensureJournalIdentity(sessionId, documentId);
+      try {
+        await this.save(sessionId, documentId, operations, { exclusive: true });
+      } catch (error) {
+        // Keep the identity if the legacy snapshot was committed despite a
+        // later durability error; otherwise remove the empty marker so a
+        // retry can safely import again.
+        const committed = await this.fs.access(destination).then(() => true, (readError) => {
+          if (readError.code === "ENOENT") return false;
+          throw readError;
+        });
+        if (!committed) {
+          await this.fs.rm(this.path.join(this.journalV2Path(sessionId, documentId), "identity.json"), { force: true });
+        }
+        throw error;
+      }
     });
     return { importedOperations: operations.length, importedBytes: operations.reduce((total, item) => total + item.bytes.byteLength, 0) };
   }
