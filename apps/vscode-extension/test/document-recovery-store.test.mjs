@@ -568,3 +568,21 @@ test("mixed legacy and v2 recovery exports merge pending IDs and honor ACK tombs
     ]));
   });
 });
+
+
+test("concurrent stores treat identical operation IDs and payloads as idempotent", async () => {
+  await withStore(async (_store, root) => {
+    const first = new DocumentRecoveryStore({ storagePath: root });
+    const second = new DocumentRecoveryStore({ storagePath: root });
+    const sessionId = randomUUID();
+    const documentId = "src/idempotent-operation.js";
+    const operation = { operationId: randomUUID(), bytes: new Uint8Array([31, 32, 33]) };
+    await Promise.all([
+      first.appendOperation(sessionId, documentId, operation),
+      second.appendOperation(sessionId, documentId, operation)
+    ]);
+    const restored = await first.load(sessionId, documentId);
+    assert.equal(restored.length, 1);
+    assert.deepEqual([...restored[0].bytes], [31, 32, 33]);
+  });
+});
