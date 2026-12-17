@@ -242,6 +242,10 @@ class DocumentRecoveryStore {
   }
 
   async withJournalLock(sessionId, documentId, callback, { timeoutMs = 5000, retryMs = 25 } = {}) {
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0 ||
+        !Number.isSafeInteger(retryMs) || retryMs < 1) {
+      throw new RangeError("Journal lock timeout must be a non-negative safe integer and retry interval must be a positive safe integer.");
+    }
     const base = this.journalV2Path(sessionId, documentId);
     await this.fs.mkdir(base, { recursive: true });
     const lockPath = this.path.join(base, ".writer-lock");
