@@ -1205,3 +1205,61 @@ test("flushPendingAndVerify succeeds when every pending operation receives its A
     await fs.rm(storagePath, { recursive: true, force: true });
   }
 });
+
+test("merges local edits made during asynchronous recovery restore without dropping restored operation IDs", async () => {
+  let releaseLoad;
+  let markLoadStarted;
+  const loadStarted = new Promise((resolve) => { markLoadStarted = resolve; });
+  const blockedLoad = new Promise((resolve) => { releaseLoad = resolve; });
+  let savedOperations = [];
+  const recoveredDocument = new Y.Doc();
+  recoveredDocument.getText("content").insert(0, "previously saved edit");
+  const recoveredBytes = Y.encodeStateAsUpdate(recoveredDocument);
+  const recoveredOperationId = "123e4567-e89b-42d3-a456-426614174000";
+  const recoveryStore = {
+    async load() {
+      markLoadStarted();
+      await blockedLoad;
+      return [{ operationId: recoveredOperationId, bytes: new Uint8Array(recoveredBytes) }];
+    },
+    async save(sessionId, documentId, operations) {
+      savedOperations = operations.map((operation) => ({
+        operationId: operation.operationId,
+        bytes: new Uint8Array(operation.bytes)
+      }));
+    }
+  };
+  const env = fixture({ recoveryStore });
+  try {
+    env.manager.start();
+    const entry = [...env.manager.entries.values()][0];
+    await loadStarted;
+
+    // The user continues editing while the existing recovery journal is loading.
+    env.document.text = "new edit during restore";
+    env.workspace.fireChange(env.document);
+    const locallyQueuedId = entry.pendingUpdates[0].operationId;
+    assert.ok(locallyQueuedId, "the concurrent local edit receives its own idempotency key");
+
+    releaseLoad();
+    await entry.recoveryReady;
+    await env.manager.flushRecovery();
+
+    assert.deepEqual(
+      entry.pendingUpdates.map((operation) => operation.operationId),
+      [recoveredOperationId, locallyQueuedId],
+      "restored operations must remain ahead of edits queued during restore"
+    );
+    assert.deepEqual(
+      savedOperations.map((operation) => operation.operationId),
+      [recoveredOperationId, locallyQueuedId],
+      "the durable journal must contain both operation IDs"
+    );
+    assert.equal(entry.text.toString().includes("previously saved edit"), true);
+    assert.equal(entry.text.toString().includes("new edit during restore"), true);
+  } finally {
+    releaseLoad?.();
+    env.manager.stop();
+    recoveredDocument.destroy();
+  }
+});
