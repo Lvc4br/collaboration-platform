@@ -524,3 +524,25 @@ test("immutable recovery records reject conflicting payloads for the same operat
     assert.deepEqual([...(await store.load(sessionId, documentId))[0].bytes], [1]);
   });
 });
+
+
+test("v2 pending operations are included in recovery counts and exports", async () => {
+  await withStore(async (store) => {
+    const sessionId = randomUUID();
+    const documentId = "src/v2-export.js";
+    const pending = { operationId: randomUUID(), bytes: new Uint8Array([12, 13, 14]) };
+    const acknowledged = { operationId: randomUUID(), bytes: new Uint8Array([15]) };
+    await Promise.all([
+      store.appendOperation(sessionId, documentId, pending),
+      store.appendOperation(sessionId, documentId, acknowledged)
+    ]);
+    await store.acknowledgeOperation(sessionId, documentId, acknowledged.operationId);
+
+    assert.equal(await store.countOperations(sessionId), 1);
+    const archive = await store.exportAll();
+    assert.equal(archive.journals.length, 1);
+    assert.equal(archive.journals[0].sessionId, sessionId);
+    assert.equal(archive.journals[0].documentId, documentId);
+    assert.deepEqual(archive.journals[0].operations.map((item) => item.operationId), [pending.operationId]);
+  });
+});
