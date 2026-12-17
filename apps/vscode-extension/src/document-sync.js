@@ -688,8 +688,15 @@ class DocumentSyncManager {
       await this.queueApplyText(entry);
     }
 
-    let oversizedRecoveryState = false;
-    if (this.session.role !== "viewer" && entry.serverStateVector && entry.pendingUpdates.length === 0) {
+    let oversizedRecoveryState = entry.pendingBytes > MAX_PENDING_BYTES || Boolean(entry.persistenceError);
+    if (oversizedRecoveryState) {
+      entry.retryBlocked = true;
+      this.output?.appendLine(
+        "Pending recovery for " + entry.path +
+        " is not durably writable within the 16 MiB limit or due to a prior storage error. The document remains unsynchronized; keep this editor open and resolve recovery before continuing."
+      );
+    }
+    if (!oversizedRecoveryState && this.session.role !== "viewer" && entry.serverStateVector && entry.pendingUpdates.length === 0) {
       const missingFromServer = Y.encodeStateAsUpdate(entry.ydoc, entry.serverStateVector);
       if (missingFromServer.byteLength > MAX_PENDING_BYTES) {
         // Do not create an operation that cannot be durably appended to the
