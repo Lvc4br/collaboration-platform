@@ -9,6 +9,7 @@ const require = createRequire(import.meta.url);
 const Y = require("yjs");
 const { DocumentSyncManager } = require("../src/document-sync.js");
 const { DocumentRecoveryStore } = require("../src/document-recovery-store.js");
+const { MAX_PENDING_BYTES } = require("../src/document-recovery-store.js");
 
 class FakeDocument {
   constructor(text = "", path = "src/app.js") {
@@ -134,6 +135,40 @@ function fixture({ text = "", role = "owner", path = "src/app.js", recoveryStore
     setConnected(value) { connected = value; }
   };
 }
+
+
+test("does not discard pending operation IDs when the recovery byte limit is reached", async () => {
+  const persisted = new Map();
+  const recoveryStore = {
+    async load() { return []; },
+    async appendOperation(sessionId, documentId, operation) {
+      const current = [...persisted.values()].reduce((total, item) => total + item.bytes.byteLength, 0);
+      if (!persisted.has(operation.operationId) && current + operation.bytes.byteLength > MAX_PENDING_BYTES) {
+        throw new RangeError("recovery capacity reached");
+      }
+      persisted.set(operation.operationId, { ...operation, bytes: new Uint8Array(operation.bytes) });
+    }
+  };
+  const env = fixture({ recoveryStore });
+  env.manager.start();
+  const entry = [...env.manager.entries.values()][0];
+  await entry.recoveryReady;
+
+  const first = new Uint8Array(MAX_PENDING_BYTES);
+  const second = new Uint8Array([1, 2, 3]);
+  env.manager.queueLocalUpdate(entry, first);
+  await entry.persistenceQueue;
+  const firstId = entry.pendingUpdates[0].operationId;
+  env.manager.queueLocalUpdate(entry, second);
+  await entry.persistenceQueue;
+
+  assert.deepEqual(entry.pendingUpdates.map((item) => item.operationId), [firstId, entry.pendingUpdates[1].operationId]);
+  assert.equal(entry.pendingUpdates.length, 2, "the in-memory queue must retain the original operation");
+  assert.equal(persisted.size, 1, "the durable journal keeps its valid prefix");
+  assert.equal(entry.retryBlocked, true, "network sync pauses when the durable limit is exceeded");
+  assert.ok(entry.persistenceError, "the failed append is surfaced as a persistence error");
+  env.manager.stop();
+});
 
 test("keeps a regular file inside the canonical workspace shareable", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "collaboration-workspace-contained-"));
