@@ -295,10 +295,34 @@ class DocumentRecoveryStore {
     return ids;
   }
 
+  async cleanupV2TemporaryFiles(directory, { olderThanMs = 24 * 60 * 60 * 1000, now = Date.now() } = {}) {
+    let names;
+    try {
+      names = await this.fs.readdir(directory, { withFileTypes: true });
+    } catch (error) {
+      if (error.code === "ENOENT") return;
+      throw error;
+    }
+    let removed = false;
+    for (const entry of names) {
+      if (!entry.isFile() || !/^[0-9a-f-]{36}\.json\.[0-9a-f-]{36}\.tmp$/i.test(entry.name)) continue;
+      const file = this.path.join(directory, entry.name);
+      const stat = await this.fs.stat(file).catch((error) => error.code === "ENOENT" ? null : Promise.reject(error));
+      if (!stat || now - stat.mtimeMs < olderThanMs) continue;
+      await this.fs.rm(file, { force: true });
+      removed = true;
+    }
+    if (removed) await syncDirectory(this.fs, directory);
+  }
+
   async loadV2(sessionId, documentId) {
     const base = this.journalV2Path(sessionId, documentId);
     const operationsPath = this.path.join(base, "operations");
     const acksPath = this.path.join(base, "acks");
+    await Promise.all([
+      this.cleanupV2TemporaryFiles(operationsPath),
+      this.cleanupV2TemporaryFiles(acksPath)
+    ]);
     const [operationNames, ackNames] = await Promise.all([
       this.fs.readdir(operationsPath).catch((error) => error.code === "ENOENT" ? [] : Promise.reject(error)),
       this.fs.readdir(acksPath).catch((error) => error.code === "ENOENT" ? [] : Promise.reject(error))
