@@ -1,0 +1,16 @@
+# VS Code Extension — Mandatory Privacy Rules
+
+These scoped rules supplement the repository root [AGENTS.md](../../AGENTS.md) and [Privacy Engineering Baseline](../../docs/security/privacy-engineering-lgpd-baseline.md). They apply to every feature, command, view, setting, notification, and extension-host interaction.
+
+- **Workspace sharing must be explicit and understandable.** Before sharing text, communicate the scope and collaboration session. Never auto-share a workspace or expand the set of shared files silently. Keep exclusions and canonical workspace containment checks as defense-in-depth.
+- **Separate consent by capability.** Joining a text-collaboration session is not approval to use terminal, local agent, filesystem, debugger, or port-forwarding capabilities. Each such feature needs a distinct scoped approval, visible status, bounded lifetime, and revocation/emergency-stop path.
+- **No hidden telemetry.** Do not add analytics or diagnostics upload by default. If proposed, specify the exact fields, purpose, retention, endpoint, opt-in, and withdrawal path; never include source text, file contents, tokens, invitation codes, environment secrets, or identifiable protocol payloads.
+- **Credentials belong in VS Code SecretStorage.** Do not put bearer or refresh tokens in settings, workspace files, global state, logs, URLs, clipboard, or user-visible notifications. Never expose invite/access credentials except the deliberate user flow needed to share an invitation.
+- **Minimize user and participant data.** UI and API should only surface fields necessary for the active workflow. Presence, participant lists, names, email-like identifiers, and activity metadata are personal data and require appropriate purpose, access restriction, and lifecycle.
+- **Safe notifications and diagnostics.** Error messages must be actionable without echoing sensitive request bodies, workspace paths beyond what is necessary, user content, or credentials. Logs should use safe allowlisted metadata and redaction.
+- **Retention and deletion.** Any local journal, cached participant/session metadata, or diagnostic record introduced or changed must define expiration/deletion behavior and preserve unacknowledged edits. Explain user-facing recovery/export behavior honestly.
+- **Privacy-respecting UX.** Notices and consent prompts must be accessible, localized (English and pt-BR), non-coercive, and describe the practical consequence. Do not use preselected opt-ins for telemetry or sensitive capability grants.
+- **Tests must use synthetic fixtures.** Add regression tests for consent defaults, revocation, credential/data redaction, access boundaries, and retention/deletion where the feature applies. Do not commit real workspace content or user/session archives.
+- **Do not make legal claims in the UI.** Do not label the extension “LGPD compliant” or promise certification. Legal basis, controller/processor duties, DSAR, incident notification, and minors-related decisions require appropriate human/privacy/legal review.
+
+Before completing a privacy-impacting extension change, record the applicable checklist from the baseline, update relevant docs/threat model, and clearly state validation actually performed.
