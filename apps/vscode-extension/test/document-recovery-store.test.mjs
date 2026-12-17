@@ -701,6 +701,28 @@ test("journal writer lock times out without stealing another window's lock", asy
   });
 });
 
+test("journal writer lock rejects invalid timeout and retry settings", async () => {
+  await withStore(async (store) => {
+    const sessionId = randomUUID();
+    const documentId = "src/writer-lock-options.js";
+    for (const options of [
+      { timeoutMs: -1 },
+      { timeoutMs: Number.POSITIVE_INFINITY },
+      { retryMs: 0 },
+      { retryMs: 1.5 }
+    ]) {
+      await assert.rejects(
+        store.withJournalLock(sessionId, documentId, async () => assert.fail("callback must not run"), options),
+        /timeout must be a non-negative safe integer/
+      );
+    }
+    await assert.rejects(
+      fs.access(path.join(store.journalV2Path(sessionId, documentId), ".writer-lock")),
+      { code: "ENOENT" }
+    );
+  });
+});
+
 test("journal writer lock propagates callback EEXIST errors and releases the lock", async () => {
   await withStore(async (store) => {
     const sessionId = randomUUID();
