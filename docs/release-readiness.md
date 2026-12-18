@@ -159,6 +159,10 @@ Until GitHub Actions resources return:
 
 - **Initial recovery count/export race finding (2026-12-17; per-document portion addressed):** source review found that v2 operation and ACK directory listings were read separately without a shared read barrier. The subsequent per-document `loadConsistent()` implementation now serializes count/export reconstruction against append/ACK and rejects partial v2 initialization. This closes the stale-positive ACK race for each discovered document. The archive is still not a globally atomic snapshot across all documents because the inventory is enumerated before per-document locks; counts remain advisory. Windows/POSIX multi-process validation and actual execution of the new tests remain outstanding.
 
+## HTTP rate-limit deployment gate (2026-12-18)
+
+The HTTP API limiter in `apps/server/src/index.js` is an in-memory map local to one server process and keys requests by `request.socket.remoteAddress`. It therefore does not aggregate abuse across gateways, and common reverse-proxy deployments can group unrelated users behind one peer address. Do not treat this as production-grade distributed rate limiting. Before public exposure, configure a shared edge/WAF policy or a distributed limiter, define a trusted-proxy boundary (never trust arbitrary client-supplied forwarding headers), and test multi-instance and NAT/proxy behavior. No forwarding-header trust was added in this pass.
+
 ## Privacy engineering review (2026-12-17)
 
 The repository now has a mandatory privacy engineering baseline adapted from goul4rt/lgpd-skills, root and VS Code-scoped contributor rules, and provisional living artifacts under .lgpd/ (STATUS, discovery, data map, and prioritized gaps). A selected source review found positive controls for VS Code SecretStorage, session-scoped explicit workspace-sharing consent, separate local host approval for shared terminal, and short-lived scoped capability grants. These are source observations only; they do not establish LGPD compliance or end-to-end effectiveness.
