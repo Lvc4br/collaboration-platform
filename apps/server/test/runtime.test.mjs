@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { request as httpRequest } from "node:http";
 import { closeRuntimeResources, createRuntimeServer } from "../src/runtime.js";
 import { createCollaborationServer } from "../src/index.js";
+import { InMemorySessionRepository, PostgresHttpRateLimiter } from "../../../packages/persistence/src/index.js";
 
 test("runtime shutdown attempts every cleanup step and preserves failures", async () => {
   const calls = [];
@@ -272,6 +273,66 @@ test("readiness returns 503 when its dependency check does not settle", async ()
     const response = await fetch(`http://127.0.0.1:${server.address().port}/ready`);
     assert.equal(response.status, 503);
     assert.ok(Date.now() - startedAt < 4000, "readiness must fail within its bounded timeout");
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+
+test("PostgreSQL HTTP rate limiter uses atomic shared buckets and returns retry delay", async () => {
+  const calls = [];
+  const pool = {
+    async query(sql, values) {
+      calls.push({ sql, values });
+      return { rows: [{ allowed: false, retry_after_seconds: 23 }] };
+    }
+  };
+  const limiter = new PostgresHttpRateLimiter(pool, { pruneEvery: 100_000 });
+  const decision = await limiter.consume({ bucketHash: "a".repeat(64), limit: 10, windowMs: 60_000 });
+  assert.deepEqual(decision, { allowed: false, retryAfterSeconds: 23 });
+  assert.match(calls[0].sql, /ON CONFLICT \(bucket_hash, window_started_at\)/);
+  assert.match(calls[0].sql, /hit_count < \$2/);
+  assert.deepEqual(calls[0].values, ["a".repeat(64), 10, 60_000]);
+});
+
+test("HTTP API uses the injected shared limiter and ignores untrusted forwarded IP headers", async () => {
+  const decisions = [];
+  const server = createCollaborationServer({
+    repository: new InMemorySessionRepository(),
+    rateLimits: { createSession: 1 },
+    consumeHttpRateLimit: async (input) => {
+      decisions.push(input);
+      return decisions.length === 1
+        ? { allowed: true, retryAfterSeconds: 60 }
+        : { allowed: false, retryAfterSeconds: 17 };
+    }
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/v1/sessions`;
+    const request = (forwardedFor) => fetch(url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-forwarded-for": forwardedFor
+      },
+      body: JSON.stringify({ displayName: "Rate limit test" })
+    });
+    const first = await request("198.51.100.10");
+    assert.equal(first.status, 201);
+    const second = await request("203.0.113.20");
+    assert.equal(second.status, 429);
+    assert.equal(second.headers.get("retry-after"), "17");
+    assert.deepEqual(await second.json(), {
+      error: "Too many requests. Retry after the rate-limit window."
+    });
+    assert.equal(decisions.length, 2);
+    assert.equal(decisions[0].bucketHash, decisions[1].bucketHash,
+      "client-controlled forwarding headers must not change the rate-limit identity");
+    assert.match(decisions[0].bucketHash, /^[a-f0-9]{64}$/);
   } finally {
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
