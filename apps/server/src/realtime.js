@@ -862,6 +862,10 @@ export function attachRealtime(server, {
         return;
       }
       if (participant.role === "viewer") {
+        // A transfer may have been started while this participant was an
+        // editor. Release its reserved memory as soon as the downgraded
+        // participant attempts to continue it.
+        try { socket.transferAssembler.abort(payload); } catch { /* no matching active transfer */ }
         sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.", { transferId: payload.transferId });
         return;
       }
@@ -884,6 +888,9 @@ export function attachRealtime(server, {
         return;
       }
       if (participant.role === "viewer") {
+        // Do not retain a fully assembled snapshot after write permission was
+        // revoked while the transfer was in progress.
+        try { socket.transferAssembler.abort(payload); } catch { /* no matching active transfer */ }
         sendProtocolError(socket, socket.sessionId, "READ_ONLY", "Viewer participants cannot modify documents.", { transferId: payload.transferId });
         return;
       }
