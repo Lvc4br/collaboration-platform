@@ -161,7 +161,7 @@ Until GitHub Actions resources return:
 
 ## HTTP rate-limit deployment gate (2026-12-18)
 
-The HTTP API limiter in `apps/server/src/index.js` is an in-memory map local to one server process and keys requests by `request.socket.remoteAddress`. It therefore does not aggregate abuse across gateways, and common reverse-proxy deployments can group unrelated users behind one peer address. Do not treat this as production-grade distributed rate limiting. Before public exposure, configure a shared edge/WAF policy or a distributed limiter, define a trusted-proxy boundary (never trust arbitrary client-supplied forwarding headers), and test multi-instance and NAT/proxy behavior. No forwarding-header trust was added in this pass.
+The production PostgreSQL runtime now uses `PostgresHttpRateLimiter`, backed by atomic fixed-window upserts in `collaboration_http_rate_limit_buckets`; counters are shared across server replicas, bucket keys are SHA-256 hashes rather than raw IP addresses, and expired rows are pruned in bounded batches. The HTTP layer continues to derive the client key from `request.socket.remoteAddress` and deliberately ignores untrusted forwarding headers. This avoids spoofable `X-Forwarded-For` handling, but reverse-proxy deployments must provide a documented trusted network boundary or apply edge/WAF controls so unrelated users are not collapsed onto one peer address. The in-memory development runtime retains process-local limits. PostgreSQL integration/multi-instance acceptance and actual test execution remain required; the new unit/HTTP regressions are authored but not executed.
 
 ## Privacy engineering review (2026-12-17)
 
