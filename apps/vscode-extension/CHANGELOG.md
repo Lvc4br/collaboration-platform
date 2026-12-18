@@ -6,6 +6,8 @@ This project is pre-alpha. Versions and features may change before the first sta
 
 ## [Unreleased]
 
+- Redact unexpected HTTP 500 details and raw realtime repository/provider exceptions from operational logs; add regression coverage for generic HTTP failures and sanitized realtime failure logs.
+
 - Prevent unexpected server and repository exceptions from leaking internal details through HTTP 500 responses; preserve only explicitly classified client errors and add an HTTP regression test.
 
 - Serialize recovery count/export reads with per-document append/ACK writers; reject partially initialized v2 journals and preserve imported legacy journal identity.
