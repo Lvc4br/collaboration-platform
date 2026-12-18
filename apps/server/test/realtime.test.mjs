@@ -2800,19 +2800,31 @@ test("failed committed-event fan-out evicts stale cached replicas before reconne
     assert.equal(committed.sequence, 1);
 
     const oldSocketClosed = once(owner, "close");
-    failNextStateRead = true;
-    await subscription.onEvent({
-      eventId: "document.updated:fan-out-failure",
-      type: "document.updated",
-      aggregateId: "document:fan-out-failure",
-      sequence: 1,
-      payload: {
-        sessionId: host.sessionId,
-        documentId: "fan-out-failure-document",
-        sequence: committed.sequence
-      }
-    });
-    await oldSocketClosed;
+    let capturedLog = "";
+    const originalWrite = process.stderr.write;
+    process.stderr.write = function (chunk, ...args) {
+      capturedLog += String(chunk);
+      return true;
+    };
+    try {
+      failNextStateRead = true;
+      await subscription.onEvent({
+        eventId: "document.updated:fan-out-failure",
+        type: "document.updated",
+        aggregateId: "document:fan-out-failure",
+        sequence: 1,
+        payload: {
+          sessionId: host.sessionId,
+          documentId: "fan-out-failure-document",
+          sequence: committed.sequence
+        }
+      });
+      await oldSocketClosed;
+    } finally {
+      process.stderr.write = originalWrite;
+    }
+    assert.match(capturedLog, /Realtime document fan-out failed/);
+    assert.doesNotMatch(capturedLog, /simulated transient durable-state read failure/);
 
     const reconnected = connect(env.wsUrl, host.accessToken);
     const reconnectQueue = createMessageQueue(reconnected);
