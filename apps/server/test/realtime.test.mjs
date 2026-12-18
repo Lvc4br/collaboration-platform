@@ -22,6 +22,7 @@ async function setup({
   eventRateLimits = {},
   maxConnectionsPerSession,
   maxTotalConnections,
+  maxPendingMessagesPerGateway,
   allowedOrigins,
   maxPendingUpgrades,
   terminalEnabled,
@@ -62,6 +63,7 @@ async function setup({
     eventRateLimits,
     ...(maxConnectionsPerSession === undefined ? {} : { maxConnectionsPerSession }),
     ...(maxTotalConnections === undefined ? {} : { maxTotalConnections }),
+    ...(maxPendingMessagesPerGateway === undefined ? {} : { maxPendingMessagesPerGateway }),
     ...(allowedOrigins === undefined ? {} : { allowedOrigins }),
     ...(maxPendingUpgrades === undefined ? {} : { maxPendingUpgrades }),
     ...(terminalEnabled === undefined ? {} : { terminalEnabled })
@@ -536,6 +538,39 @@ function expectNoMessage(socket, durationMs = 150) {
 function sendEnvelope(socket, type, payload, sessionId, senderId = "client") {
   socket.send(JSON.stringify(createEnvelope({ type, payload, sessionId, senderId })));
 }
+
+test("realtime gateway enforces an aggregate pending-message cap", { timeout: 15000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const env = await setup({ repository, maxPendingMessagesPerGateway: 2 });
+  let releaseAuthorization;
+  try {
+    const host = await createSession(env.baseUrl);
+    const socket = connect(env.wsUrl, host.accessToken);
+    await once(socket, "open");
+    await nextMessageType(socket, "session.snapshot");
+
+    const originalGetAccessIdentity = repository.getAccessIdentity.bind(repository);
+    let authorizationStarted;
+    const started = new Promise((resolve) => { authorizationStarted = resolve; });
+    const blocked = new Promise((resolve) => { releaseAuthorization = resolve; });
+    repository.getAccessIdentity = async (...args) => {
+      authorizationStarted();
+      await blocked;
+      return originalGetAccessIdentity(...args);
+    };
+
+    sendEnvelope(socket, "presence.update", { state: "active" }, host.sessionId);
+    await started;
+    sendEnvelope(socket, "presence.update", { state: "idle" }, host.sessionId);
+    sendEnvelope(socket, "presence.update", { state: "focused" }, host.sessionId);
+
+    const [code] = await once(socket, "close");
+    assert.equal(code, 1013);
+  } finally {
+    releaseAuthorization?.();
+    await env.close();
+  }
+});
 
 test("realtime sockets reject envelopes that claim another session", { timeout: 15000 }, async () => {
   const env = await setup();
