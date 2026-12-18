@@ -54,3 +54,5 @@ This preview is for controlled development testing only. It is not a stable or p
 - Review distributed outbox ordering, lease-based dispatch, at-least-once replay, stream-gap reconciliation, and session-scoped document aggregate identity. Add PostgreSQL integration coverage for identical document IDs across sessions; execution and multi-gateway fault-injection remain pending.
 
 - Realtime resource hardening: add a configurable gateway-wide pending-message ceiling in addition to the per-socket cap, preventing queued work from scaling as the per-socket allowance multiplied by every connected client. Default 1,024; environment variable `COLLABORATION_MAX_PENDING_MESSAGES_PER_GATEWAY`. Regression and config tests added; not yet executed.
+
+- Realtime reliability: authorization heartbeat checks now run in bounded batches of 25, preventing a slow per-connection database lookup from serially delaying ping scheduling for all remaining clients. Regression test added; execution and load profiling pending.
