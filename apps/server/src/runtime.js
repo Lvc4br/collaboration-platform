@@ -59,6 +59,9 @@ export function readRuntimeConfig(env) {
   const maxPendingUpgrades = readInteger(env, "COLLABORATION_MAX_PENDING_UPGRADES", 64, {
     min: 1, max: 1000
   });
+  const maxPendingMessagesPerGateway = readInteger(
+    env, "COLLABORATION_MAX_PENDING_MESSAGES_PER_GATEWAY", 1024, { min: 1, max: 100_000 }
+  );
   const maxConnectionsPerSession = readInteger(env, "COLLABORATION_MAX_CONNECTIONS_PER_SESSION", 32, {
     min: 1, max: 1000
   });
@@ -141,6 +144,7 @@ export function readRuntimeConfig(env) {
     terminalEnabled,
     httpShutdownTimeoutMs,
     maxPendingUpgrades,
+    maxPendingMessagesPerGateway,
     maxConnectionsPerSession,
     maxTotalConnections,
     poolMax,
@@ -276,6 +280,7 @@ export async function createRuntimeServer({
       presenceRepository,
       allowedOrigins: config.allowedOrigins,
       maxPendingUpgrades: config.maxPendingUpgrades,
+      maxPendingMessagesPerGateway: config.maxPendingMessagesPerGateway,
       presenceLeaseMs: config.presenceLeaseMs,
       maxConnectionsPerSession: config.maxConnectionsPerSession,
       maxTotalConnections: config.maxTotalConnections,
