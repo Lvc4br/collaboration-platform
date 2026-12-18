@@ -13,6 +13,7 @@ const HEARTBEAT_INTERVAL_MS = 30_000;
 const MAX_OUTBOUND_BUFFER_BYTES = 2 * 1024 * 1024;
 const TRANSFER_CHUNK_BYTES = 48 * 1024;
 const MAX_PENDING_MESSAGES_PER_SOCKET = 416;
+const DEFAULT_MAX_PENDING_MESSAGES_PER_GATEWAY = 1024;
 const DEFAULT_EVENT_RATE_LIMITS = Object.freeze({
   "presence.update": 120,
   "document.open": 60,
@@ -120,6 +121,7 @@ export function attachRealtime(server, {
   eventRateLimits = {},
   maxConnectionsPerSession = 32,
   maxTotalConnections = 500,
+  maxPendingMessagesPerGateway = DEFAULT_MAX_PENDING_MESSAGES_PER_GATEWAY,
   allowedOrigins = [],
   maxPendingUpgrades = 64,
   terminalEnabled = false,
@@ -131,6 +133,10 @@ export function attachRealtime(server, {
   }
   if (!Number.isSafeInteger(maxTotalConnections) || maxTotalConnections < 1 || maxTotalConnections > 5000) {
     throw new RangeError('maxTotalConnections must be an integer between 1 and 5000.');
+  }
+  if (!Number.isSafeInteger(maxPendingMessagesPerGateway) ||
+      maxPendingMessagesPerGateway < 1 || maxPendingMessagesPerGateway > 100_000) {
+    throw new RangeError('maxPendingMessagesPerGateway must be an integer between 1 and 100000.');
   }
   if (!Array.isArray(allowedOrigins) || allowedOrigins.some((origin) => {
     if (typeof origin !== "string" || origin.length === 0) return true;
@@ -148,6 +154,7 @@ export function attachRealtime(server, {
     throw new RangeError("maxPendingUpgrades must be an integer between 1 and 1000.");
   }
   let pendingUpgrades = 0;
+  let pendingMessagesAcrossGateway = 0;
   const pendingUpgradeSockets = new Set();
   if (!repository || typeof repository.getAccessIdentity !== "function") {
     throw new TypeError("A session repository with getAccessIdentity is required.");
@@ -1234,11 +1241,13 @@ export function attachRealtime(server, {
           correlatedOperationDetails(message));
         return;
       }
-      if (socket.pendingMessages >= MAX_PENDING_MESSAGES_PER_SOCKET) {
+      if (socket.pendingMessages >= MAX_PENDING_MESSAGES_PER_SOCKET ||
+          pendingMessagesAcrossGateway >= maxPendingMessagesPerGateway) {
         socket.close(1013, "Realtime message queue is full.");
         return;
       }
       socket.pendingMessages += 1;
+      pendingMessagesAcrossGateway += 1;
 
       // Preserve message order while refreshing the participant's current role
       // and access grant. This prevents a connected editor from retaining stale
@@ -1319,6 +1328,7 @@ export function attachRealtime(server, {
           correlatedOperationDetails(message));
       }).finally(() => {
         socket.pendingMessages = Math.max(0, socket.pendingMessages - 1);
+        pendingMessagesAcrossGateway = Math.max(0, pendingMessagesAcrossGateway - 1);
       });
     });
 
