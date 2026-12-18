@@ -89,3 +89,8 @@ Reviewed the PostgreSQL outbox claim/lease/ack path and Upstash Streams consumer
 ## WebSocket resource-bound review (2026-12-18)
 
 The realtime gateway already bounds inbound WebSocket frame size (96 KiB), disables per-message compression, limits active connections per session and gateway, bounds per-socket queued messages, applies per-event rate limits, caps document count per session, and bounds transfer count/bytes/expiry. The audit identified that the 416-message queue ceiling was only per socket: at the configured 500-connection ceiling, aggregate queued work could therefore grow to 208,000 messages. Added a gateway-wide pending-message ceiling (default 1,024, configurable with `COLLABORATION_MAX_PENDING_MESSAGES_PER_GATEWAY`, range 1–100,000); a socket exceeding either queue ceiling is closed with 1013. This reduces aggregate queued work but is not a hard process-memory budget because message sizes and parsed-object overhead vary. Load/flood tests and production capacity sizing remain required; tests are authored, not executed.
+
+
+## WebSocket authorization heartbeat concurrency review (2026-12-18)
+
+Authorization revalidation previously awaited each connected socket serially. A slow repository lookup for one client could delay ping scheduling for every later client and increase false disconnects during load. The heartbeat now processes snapshots in batches of 25 using concurrent lookups, bounding database fan-out while avoiding per-socket serialization. Failure remains fail-closed for the gateway's open realtime clients. A regression test uses a short injected heartbeat interval and blocks lookups to verify that at least two checks enter concurrently. Test execution and load profiling remain pending.
