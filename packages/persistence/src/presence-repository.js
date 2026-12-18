@@ -532,6 +532,56 @@ export class PostgresPresenceRepository {
     }));
   }
 
+  async notifyParticipantLeft({ sessionId, participantId }) {
+    validateUuid(sessionId, "sessionId");
+    validateUuid(participantId, "participantId");
+    await this.#transaction(async (client) => {
+      const removed = await client.query(
+        `DELETE FROM collaboration_presence_leases
+         WHERE session_id = $1 AND participant_id = $2
+         RETURNING connection_id`,
+        [sessionId, participantId]
+      );
+      if (removed.rowCount > 0) {
+        await this.#appendLifecycleEvent(client, {
+          sessionId, participantId, connectionId: removed.rows[0].connection_id,
+          change: "participant_revoked"
+        });
+      }
+      await client.query(
+        "SELECT pg_notify('collaboration_presence_events', $1)",
+        [JSON.stringify({ type: "participant.left", sessionId, participantId })]
+      );
+    });
+    return true;
+  }
+
+  async notifySessionClosed({ sessionId }) {
+    validateUuid(sessionId, "sessionId");
+    await this.#transaction(async (client) => {
+      const removed = await client.query(
+        `DELETE FROM collaboration_presence_leases
+         WHERE session_id = $1
+         RETURNING participant_id, connection_id`,
+        [sessionId]
+      );
+      const participants = new Map();
+      for (const row of removed.rows) {
+        if (!participants.has(row.participant_id)) participants.set(row.participant_id, row.connection_id);
+      }
+      for (const [participantId, connectionId] of participants) {
+        await this.#appendLifecycleEvent(client, {
+          sessionId, participantId, connectionId, change: "session_closed"
+        });
+      }
+      await client.query(
+        "SELECT pg_notify('collaboration_presence_events', $1)",
+        [JSON.stringify({ type: "session.closed", sessionId })]
+      );
+    });
+    return true;
+  }
+
   async notifyParticipantRoleChange({ sessionId, participantId, role }) {
     validateUuid(sessionId, "sessionId");
     validateUuid(participantId, "participantId");
@@ -561,9 +611,13 @@ export class PostgresPresenceRepository {
       ...options,
       channels: ["collaboration_presence_events", "collaboration_awareness_events"],
       listener: (channel, event) => {
-        if (typeof event?.sessionId !== "string" || !UUID.test(event.sessionId) ||
-            typeof event?.participantId !== "string" || !UUID.test(event.participantId)) return;
-        if (channel === "collaboration_presence_events") return listener(event);
+        if (typeof event?.sessionId !== "string" || !UUID.test(event.sessionId)) return;
+        if (channel === "collaboration_presence_events") {
+          if (event.type === "session.closed") return listener(event);
+          if (typeof event?.participantId !== "string" || !UUID.test(event.participantId)) return;
+          return listener(event);
+        }
+        if (typeof event?.participantId !== "string" || !UUID.test(event.participantId)) return;
         if (channel === "collaboration_awareness_events") {
           if (typeof event?.documentId !== "string" || !DOCUMENT_ID.test(event.documentId) ||
               typeof event?.gatewayId !== "string" || !UUID.test(event.gatewayId)) return;
@@ -643,6 +697,31 @@ export class InMemoryPresenceRepository {
       this.#awareness.delete(key);
       this.#publishAwareness(awareness, awareness.documentId);
     }
+  }
+
+  async notifyParticipantLeft({ sessionId, participantId }) {
+    validateUuid(sessionId, "sessionId");
+    validateUuid(participantId, "participantId");
+    for (const [key, lease] of this.#leases) {
+      if (lease.sessionId !== sessionId || lease.participantId !== participantId) continue;
+      this.#removeActivityForConnection(lease.gatewayId, lease.connectionId);
+      this.#removeAwarenessForConnection(lease.gatewayId, lease.connectionId);
+      this.#leases.delete(key);
+    }
+    this.#publish({ type: "participant.left", sessionId, participantId });
+    return true;
+  }
+
+  async notifySessionClosed({ sessionId }) {
+    validateUuid(sessionId, "sessionId");
+    for (const [key, lease] of this.#leases) {
+      if (lease.sessionId !== sessionId) continue;
+      this.#removeActivityForConnection(lease.gatewayId, lease.connectionId);
+      this.#removeAwarenessForConnection(lease.gatewayId, lease.connectionId);
+      this.#leases.delete(key);
+    }
+    this.#publish({ type: "session.closed", sessionId });
+    return true;
   }
 
   async notifyParticipantRoleChange({ sessionId, participantId, role }) {
