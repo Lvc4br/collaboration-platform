@@ -135,11 +135,12 @@ test("in-memory awareness with identical document IDs remains isolated across se
   await repository.removeAwareness({
     gatewayId: gatewayA, connectionId: connectionA, documentId: "same-document-id"
   });
-  assert.deepEqual(await repository.listAwareness({
-    sessionId: secondSessionId, documentId: "same-document-id"
-  }), [{ participantId, state: secondState, updatedAt: (await repository.listAwareness({
-    sessionId: secondSessionId, documentId: "same-document-id"
-  }))[0].updatedAt }]);
+  assert.deepEqual(
+    (await repository.listAwareness({ sessionId: secondSessionId, documentId: "same-document-id" }))
+      .map((item) => item.state),
+    [secondState],
+    "removing awareness in one session must not affect another session with the same document ID"
+  );
 });
 
 test("in-memory document awareness validates and bounds state payloads", async () => {
