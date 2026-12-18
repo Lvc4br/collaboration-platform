@@ -3556,3 +3556,32 @@ test("concurrent durable update prevents a large snapshot transfer from overwrit
     await env.close();
   }
 });
+
+test("HTTP API hides unexpected repository exception details", async () => {
+  const env = await setup();
+  try {
+    const host = await createSession(env.baseUrl);
+    const internalDetail = "postgres://private-host.internal:5432/production";
+    env.repository.changeParticipantRole = async () => {
+      throw new Error(internalDetail);
+    };
+
+    const response = await fetch(
+      `${env.baseUrl}/v1/sessions/${host.sessionId}/participants/${randomUUID()}`,
+      {
+        method: "PATCH",
+        headers: {
+          authorization: `Bearer ${host.accessToken}`,
+          "content-type": "application/json"
+        },
+        body: JSON.stringify({ role: "editor" })
+      }
+    );
+
+    assert.equal(response.status, 500);
+    assert.deepEqual(await response.json(), { error: "Internal server error." });
+  } finally {
+    await env.close();
+  }
+});
+
