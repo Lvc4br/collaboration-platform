@@ -1432,6 +1432,12 @@ test("active websocket connections use the latest owner-assigned participant rol
       totalBytes: pendingTransferBytes.length, chunkSize: pendingTransferBytes.length,
       sha256: pendingTransferDigest
     }, host.sessionId);
+    // A queued sync response is a barrier proving the transfer reservation
+    // exists before the owner changes the participant role.
+    sendEnvelope(editor, "document.sync.request", {
+      documentId: "role-refresh-doc", stateVectorBase64: "AA=="
+    }, host.sessionId);
+    assert.equal((await nextMessage(editor, "transfer start processing barrier")).type, "document.sync.response");
 
     const ownerDemotionEvent = nextMessage(owner, "participant demotion event for owner");
     const editorDemotionEvent = nextMessage(editor, "participant demotion event for editor");
