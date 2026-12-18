@@ -6,7 +6,7 @@ This project is pre-alpha. Versions and features may change before the first sta
 
 ## [Unreleased]
 
-- Document the HTTP API limiter's process-local scope and add a production release gate for shared edge/distributed throttling and trusted-proxy handling.
+- Add PostgreSQL-backed shared HTTP rate-limit buckets for production, hashed bucket identifiers, bounded expiry cleanup, and regression coverage; retain direct socket peer identity and ignore untrusted forwarding headers.
 - Redact unexpected HTTP 500 details and raw realtime repository/provider exceptions from operational logs; add regression coverage for generic HTTP failures and sanitized realtime failure logs.
 
 - Prevent unexpected server and repository exceptions from leaking internal details through HTTP 500 responses; preserve only explicitly classified client errors and add an HTTP regression test.
