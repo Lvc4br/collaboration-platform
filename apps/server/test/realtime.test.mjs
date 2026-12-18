@@ -44,6 +44,8 @@ async function setup({
     ...(refreshAbsoluteLifetimeMs === undefined ? {} : { refreshAbsoluteLifetimeMs }),
     ...(now === undefined ? {} : { now }),
     onParticipantRoleChanged: (event) => activePresenceRepository.notifyParticipantRoleChange(event),
+    onParticipantLeft: (event) => activePresenceRepository.notifyParticipantLeft(event),
+    onSessionClosed: (event) => activePresenceRepository.notifySessionClosed(event),
     ...(onOutboxDispatch === undefined ? {} : { onOutboxDispatch }),
     ...(onOutboxListDeadLetters === undefined ? {} : { onOutboxListDeadLetters }),
     ...(onOutboxReplayDeadLetter === undefined ? {} : { onOutboxReplayDeadLetter }),
@@ -1683,7 +1685,7 @@ test("shared-terminal messages are routed to the owner or authorized editor by r
   }
 });
 
-test("revoked participant access closes an already-established websocket on its next message", { timeout: 15000 }, async () => {
+test("revoked participant access immediately closes an established websocket", { timeout: 15000 }, async () => {
   const env = await setup();
   try {
     const host = await createSession(env.baseUrl);
@@ -1705,14 +1707,12 @@ test("revoked participant access closes an already-established websocket on its 
     assert.equal((await nextMessage(owner, "revocation guest join")).type, "session.join");
     const ownerMessages = createMessageQueue(owner);
 
+    const closed = once(guestSocket, "close");
     const leave = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/participants/me`, {
       method: "DELETE",
       headers: { authorization: `Bearer ${guest.accessToken}` }
     });
     assert.equal(leave.status, 200);
-
-    const closed = once(guestSocket, "close");
-    sendEnvelope(guestSocket, "presence.update", { state: "active" }, host.sessionId);
     const [code] = await closed;
     assert.equal(code, 1008);
     const departure = await ownerMessages.next("session.leave");
@@ -1724,7 +1724,7 @@ test("revoked participant access closes an already-established websocket on its 
 });
 
 
-test("closing a session revokes an already-established guest websocket on its next message", { timeout: 15000 }, async () => {
+test("closing a session immediately closes established participant websockets", { timeout: 15000 }, async () => {
   const env = await setup();
   try {
     const host = await createSession(env.baseUrl);
@@ -1745,15 +1745,13 @@ test("closing a session revokes an already-established guest websocket on its ne
     await once(guestSocket, "open");
     await guestSnapshot;
 
+    const closed = once(guestSocket, "close");
     const ownerLeave = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/participants/me`, {
       method: "DELETE",
       headers: { authorization: `Bearer ${host.accessToken}` }
     });
     assert.equal(ownerLeave.status, 200);
     assert.equal((await ownerLeave.json()).status, "closed");
-
-    const closed = once(guestSocket, "close");
-    sendEnvelope(guestSocket, "presence.update", { state: "active" }, host.sessionId);
     const [code] = await closed;
     assert.equal(code, 1008);
     owner.close();
