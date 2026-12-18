@@ -447,8 +447,21 @@ export function createCollaborationServer({
             role: body.role
           });
         } catch (error) {
-          const status = /Only the session owner/.test(error.message) ? 403 : 400;
-          throw new HttpError(status, error.message);
+          const message = error instanceof Error ? error.message : "";
+          if (message === "Only the session owner can change participant roles.") {
+            throw new HttpError(403, message);
+          }
+          if ([
+            "Cannot change permissions in a closed session.",
+            "Role must be editor or viewer.",
+            "Target participant is not in this session.",
+            "The owner role cannot be reassigned."
+          ].includes(message)) {
+            throw new HttpError(400, message);
+          }
+          // Unknown failures (for example, database/network errors) must reach
+          // the generic handler instead of being exposed as client validation.
+          throw error;
         }
         if (!session) throw new HttpError(404, "Session not found.");
         try {
@@ -487,8 +500,12 @@ export function createCollaborationServer({
         response.destroy();
         return;
       }
-      const status = error instanceof HttpError ? error.status : 500;
-      send(response, status, { error: error.message || "Request failed." }, error.headers ?? {});
+      const knownClientError = error instanceof HttpError;
+      const status = knownClientError ? error.status : 500;
+      const message = knownClientError
+        ? error.message
+        : "Internal server error.";
+      send(response, status, { error: message }, knownClientError ? error.headers : {});
     }
   });
 
