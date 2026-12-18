@@ -72,6 +72,7 @@ function bearerToken(request) {
 export function createCollaborationServer({
   repository = new InMemorySessionRepository(),
   rateLimits = {},
+  consumeHttpRateLimit,
   invitationLifetimeMs = 24 * 60 * 60 * 1000,
   accessTokenLifetimeMs = 10 * 60 * 1000,
   refreshIdleLifetimeMs = 30 * 24 * 60 * 60 * 1000,
@@ -107,6 +108,9 @@ export function createCollaborationServer({
     throw new RangeError("accessTokenLifetimeMs must be at least 1 minute and no greater than refreshAbsoluteLifetimeMs.");
   }
   if (typeof now !== "function") throw new TypeError("now must be a function.");
+  if (consumeHttpRateLimit !== undefined && typeof consumeHttpRateLimit !== "function") {
+    throw new TypeError("consumeHttpRateLimit must be a function.");
+  }
   if (typeof onReadinessCheck !== "function") throw new TypeError("onReadinessCheck must be a function.");
   const outboxOperatorConfigured = onOutboxListDeadLetters !== undefined || onOutboxReplayDeadLetter !== undefined;
   if ((onOutboxDispatch === undefined) !== (outboxDispatchSecret === undefined) ||
@@ -135,12 +139,24 @@ export function createCollaborationServer({
   const rateLimitBuckets = new Map();
   let rateLimitOperations = 0;
 
-  function enforceRateLimit(request, key) {
+  async function enforceRateLimit(request, key) {
     const limit = limits[key];
     if (limit === undefined) throw new TypeError(`Unknown rate limit: ${key}`);
     const currentTime = now();
     const address = request.socket.remoteAddress ?? "unknown";
     const bucketKey = `${address}:${key}`;
+    if (consumeHttpRateLimit) {
+      const bucketHash = createHash("sha256").update(bucketKey).digest("hex");
+      const result = await consumeHttpRateLimit({ bucketHash, limit, windowMs: RATE_LIMIT_WINDOW_MS });
+      if (!result?.allowed) {
+        const retryAfter = Number.isSafeInteger(result?.retryAfterSeconds)
+          ? Math.max(1, result.retryAfterSeconds) : 60;
+        throw new HttpError(429, "Too many requests. Retry after the rate-limit window.", {
+          "retry-after": String(retryAfter)
+        });
+      }
+      return;
+    }
     let bucket = rateLimitBuckets.get(bucketKey);
     if (!bucket) {
       if (rateLimitBuckets.size >= 10_000) {
@@ -261,7 +277,7 @@ export function createCollaborationServer({
       }
 
       if (request.method === "POST" && path === "/v1/credentials/refresh") {
-        enforceRateLimit(request, "refreshCredential");
+        await enforceRateLimit(request, "refreshCredential");
         const body = await readJson(request);
         if (typeof body.refreshToken !== "string" || !/^[A-Za-z0-9_-]{40,100}$/.test(body.refreshToken) ||
             typeof body.operationId !== "string" ||
@@ -294,7 +310,7 @@ export function createCollaborationServer({
       }
 
       if (request.method === "POST" && path === "/v1/sessions") {
-        enforceRateLimit(request, "createSession");
+        await enforceRateLimit(request, "createSession");
         const body = await readJson(request);
         const sessionId = randomUUID();
         const ownerParticipantId = randomUUID();
@@ -338,7 +354,7 @@ export function createCollaborationServer({
 
       const joinMatch = /^\/v1\/sessions\/([0-9a-f-]+)\/join$/.exec(path);
       if (request.method === "POST" && joinMatch) {
-        enforceRateLimit(request, "joinSession");
+        await enforceRateLimit(request, "joinSession");
         const sessionId = joinMatch[1];
         const body = await readJson(request);
         const accessToken = newToken();
@@ -381,7 +397,7 @@ export function createCollaborationServer({
         const rotate = request.method === "POST" && rotatePath === "rotate";
         const revoke = request.method === "DELETE" && rotatePath === undefined;
         if (!rotate && !revoke) throw new HttpError(404, "Route not found.");
-        enforceRateLimit(request, rotate ? "rotateInvitation" : "revokeInvitation");
+        await enforceRateLimit(request, rotate ? "rotateInvitation" : "revokeInvitation");
 
         const identity = await repository.getAccessIdentity(tokenHash(bearerToken(request)));
         if (!identity || identity.sessionId !== sessionId) {
@@ -418,7 +434,7 @@ export function createCollaborationServer({
 
       const sessionMatch = /^\/v1\/sessions\/([0-9a-f-]+)$/.exec(path);
       if (request.method === "GET" && sessionMatch) {
-        enforceRateLimit(request, "readSession");
+        await enforceRateLimit(request, "readSession");
         const sessionId = sessionMatch[1];
         const identity = await repository.getAccessIdentity(tokenHash(bearerToken(request)));
         if (!identity || identity.sessionId !== sessionId) {
@@ -431,7 +447,7 @@ export function createCollaborationServer({
 
       const roleMatch = /^\/v1\/sessions\/([0-9a-f-]+)\/participants\/([0-9a-f-]+)$/.exec(path);
       if (request.method === "PATCH" && roleMatch) {
-        enforceRateLimit(request, "changeRole");
+        await enforceRateLimit(request, "changeRole");
         const [, sessionId, targetId] = roleMatch;
         const identity = await repository.getAccessIdentity(tokenHash(bearerToken(request)));
         if (!identity || identity.sessionId !== sessionId) {
@@ -476,7 +492,7 @@ export function createCollaborationServer({
 
       const leaveMatch = /^\/v1\/sessions\/([0-9a-f-]+)\/participants\/me$/.exec(path);
       if (request.method === "DELETE" && leaveMatch) {
-        enforceRateLimit(request, "leaveSession");
+        await enforceRateLimit(request, "leaveSession");
         const sessionId = leaveMatch[1];
         const accessToken = bearerToken(request);
         const accessTokenHash = tokenHash(accessToken);
