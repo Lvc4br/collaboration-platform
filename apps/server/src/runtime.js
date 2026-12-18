@@ -12,6 +12,7 @@ import {
   SessionOperationCoordinator,
   PostgresPresenceRepository,
   PostgresOutboxRepository,
+  PostgresHttpRateLimiter,
   createUpstashStreamsTransport,
   dispatchOutboxBatch,
   runMigrations
@@ -172,6 +173,7 @@ export async function createRuntimeServer({
   let dispatchOutbox;
   let listOutboxDeadLetters;
   let replayOutboxDeadLetter;
+  let httpRateLimiter;
 
   try {
     let repository;
@@ -215,6 +217,7 @@ export async function createRuntimeServer({
       await pool.query("SELECT 1");
       await runMigrations(pool);
       repository = new PostgresSessionRepository(pool);
+      httpRateLimiter = new PostgresHttpRateLimiter(pool);
       const outboxEnabled = config.eventTransportMode === "upstash";
       documentRepository = new PostgresDocumentRepository(pool, { outboxEnabled });
       presenceRepository = new PostgresPresenceRepository(pool, { outboxEnabled });
@@ -249,6 +252,7 @@ export async function createRuntimeServer({
 
     server = createCollaborationServer({
       repository,
+      ...(httpRateLimiter ? { consumeHttpRateLimit: (input) => httpRateLimiter.consume(input) } : {}),
       invitationLifetimeMs: config.invitationLifetimeMs,
       accessTokenLifetimeMs: config.effectiveAccessTokenLifetimeMs,
       refreshIdleLifetimeMs: config.refreshIdleLifetimeMs,
