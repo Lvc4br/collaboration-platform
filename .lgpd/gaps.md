@@ -38,3 +38,5 @@
 - Applicable notices, rights-request channel and response ownership.
 - Provider contracts, processing regions and international-transfer safeguards.
 - Incident severity assessment and any notification decision.
+
+- **Realtime revocation propagation (2026-12-18; source finding addressed, runtime acceptance pending):** an established WebSocket previously learned that a participant had left or that the owner had closed the session only on that socket's next client message or periodic authorization heartbeat. During the idle interval, the socket remained in room/document subscriber sets and could receive fan-out. The HTTP leave path now publishes participant/session revocation through the presence event channel; gateways close matching sockets immediately and remove their leases. Regression tests now assert prompt close after participant leave and owner session closure. PostgreSQL multi-gateway notification delivery and test execution remain unverified; periodic per-message/heartbeat authorization checks remain defense in depth.
