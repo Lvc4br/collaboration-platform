@@ -10,3 +10,4 @@ export { PostgresOutboxRepository, dispatchOutboxBatch } from "./outbox-reposito
 export { createUpstashStreamsTransport } from "./upstash-stream-transport.js";
 
 export { SessionOperationCoordinator } from "./session-operation-coordinator.js";
+export { PostgresHttpRateLimiter } from "./http-rate-limit-repository.js";
