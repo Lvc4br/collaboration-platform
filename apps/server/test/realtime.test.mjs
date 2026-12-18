@@ -23,6 +23,7 @@ async function setup({
   maxConnectionsPerSession,
   maxTotalConnections,
   maxPendingMessagesPerGateway,
+  authorizationHeartbeatIntervalMs,
   allowedOrigins,
   maxPendingUpgrades,
   terminalEnabled,
@@ -64,6 +65,7 @@ async function setup({
     ...(maxConnectionsPerSession === undefined ? {} : { maxConnectionsPerSession }),
     ...(maxTotalConnections === undefined ? {} : { maxTotalConnections }),
     ...(maxPendingMessagesPerGateway === undefined ? {} : { maxPendingMessagesPerGateway }),
+    ...(authorizationHeartbeatIntervalMs === undefined ? {} : { authorizationHeartbeatIntervalMs }),
     ...(allowedOrigins === undefined ? {} : { allowedOrigins }),
     ...(maxPendingUpgrades === undefined ? {} : { maxPendingUpgrades }),
     ...(terminalEnabled === undefined ? {} : { terminalEnabled })
@@ -538,6 +540,46 @@ function expectNoMessage(socket, durationMs = 150) {
 function sendEnvelope(socket, type, payload, sessionId, senderId = "client") {
   socket.send(JSON.stringify(createEnvelope({ type, payload, sessionId, senderId })));
 }
+
+test("realtime authorization heartbeat checks sockets concurrently in bounded batches", { timeout: 10000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const env = await setup({ repository, authorizationHeartbeatIntervalMs: 100 });
+  let releaseChecks;
+  let restoreLookup;
+  try {
+    const host = await createSession(env.baseUrl);
+    const sockets = [connect(env.wsUrl, host.accessToken), connect(env.wsUrl, host.accessToken)];
+    for (const socket of sockets) {
+      await once(socket, "open");
+      await nextMessageType(socket, "session.snapshot");
+    }
+
+    const originalLookup = repository.getAccessIdentity.bind(repository);
+    let entered = 0;
+    let resolveConcurrent;
+    const concurrentChecks = new Promise((resolve) => { resolveConcurrent = resolve; });
+    const blocked = new Promise((resolve) => { releaseChecks = resolve; });
+    repository.getAccessIdentity = async (...args) => {
+      entered += 1;
+      if (entered >= 2) resolveConcurrent();
+      await blocked;
+      return originalLookup(...args);
+    };
+    restoreLookup = () => { repository.getAccessIdentity = originalLookup; };
+
+    await Promise.race([
+      concurrentChecks,
+      new Promise((_, reject) => setTimeout(
+        () => reject(new Error("Heartbeat authorization checks were serialized.")), 2000
+      ))
+    ]);
+    assert.ok(entered >= 2);
+  } finally {
+    releaseChecks?.();
+    restoreLookup?.();
+    await env.close();
+  }
+});
 
 test("realtime gateway enforces an aggregate pending-message cap", { timeout: 15000 }, async () => {
   const repository = new InMemorySessionRepository();
