@@ -110,6 +110,23 @@ test("runtime factory rejects malformed integer configuration instead of truncat
   }
 });
 
+test("runtime config exposes a bounded gateway-wide pending-message cap", async () => {
+  const { readRuntimeConfig } = await import("../src/runtime.js");
+  const defaults = readRuntimeConfig({ NODE_ENV: "test", COLLABORATION_STORAGE: "memory" });
+  assert.equal(defaults.maxPendingMessagesPerGateway, 1024);
+  const configured = readRuntimeConfig({
+    NODE_ENV: "test",
+    COLLABORATION_STORAGE: "memory",
+    COLLABORATION_MAX_PENDING_MESSAGES_PER_GATEWAY: "256"
+  });
+  assert.equal(configured.maxPendingMessagesPerGateway, 256);
+  assert.throws(() => readRuntimeConfig({
+    NODE_ENV: "test",
+    COLLABORATION_STORAGE: "memory",
+    COLLABORATION_MAX_PENDING_MESSAGES_PER_GATEWAY: "100001"
+  }), /COLLABORATION_MAX_PENDING_MESSAGES_PER_GATEWAY/);
+});
+
 test("runtime factory rejects in-memory storage in production", async () => {
   await assert.rejects(
     createRuntimeServer({
