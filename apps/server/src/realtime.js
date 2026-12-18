@@ -122,6 +122,7 @@ export function attachRealtime(server, {
   maxConnectionsPerSession = 32,
   maxTotalConnections = 500,
   maxPendingMessagesPerGateway = DEFAULT_MAX_PENDING_MESSAGES_PER_GATEWAY,
+  authorizationHeartbeatIntervalMs = HEARTBEAT_INTERVAL_MS,
   allowedOrigins = [],
   maxPendingUpgrades = 64,
   terminalEnabled = false,
@@ -137,6 +138,10 @@ export function attachRealtime(server, {
   if (!Number.isSafeInteger(maxPendingMessagesPerGateway) ||
       maxPendingMessagesPerGateway < 1 || maxPendingMessagesPerGateway > 100_000) {
     throw new RangeError('maxPendingMessagesPerGateway must be an integer between 1 and 100000.');
+  }
+  if (!Number.isSafeInteger(authorizationHeartbeatIntervalMs) ||
+      authorizationHeartbeatIntervalMs < 100 || authorizationHeartbeatIntervalMs > 120_000) {
+    throw new RangeError('authorizationHeartbeatIntervalMs must be an integer between 100 and 120000.');
   }
   if (!Array.isArray(allowedOrigins) || allowedOrigins.some((origin) => {
     if (typeof origin !== "string" || origin.length === 0) return true;
@@ -1414,22 +1419,29 @@ export function attachRealtime(server, {
     if (heartbeatRunning) return;
     heartbeatRunning = true;
     void (async () => {
-      for (const socket of wss.clients) {
-        if (socket.readyState !== WebSocket.OPEN) continue;
-        if (socket.isAlive === false) { socket.terminate(); continue; }
-        const identity = await repository.getAccessIdentity(socket.accessTokenHash);
-        const session = identity?.sessionId === socket.sessionId &&
-          identity?.participantId === socket.participantId
-          ? await repository.getSession(socket.sessionId) : null;
-        const participant = session?.status === "active"
-          ? session.participants.find((item) => item.id === socket.participantId)
-          : null;
-        if (!identity || !participant) {
-          socket.close(1008, "Session access was revoked or participant is no longer active.");
-          continue;
-        }
-        socket.isAlive = false;
-        socket.ping();
+      // Bound database concurrency while avoiding a serial authorization
+      // round-trip for every socket; slow queries must not starve later pings.
+      const sockets = [...wss.clients];
+      const authorizationBatchSize = 25;
+      for (let offset = 0; offset < sockets.length; offset += authorizationBatchSize) {
+        const batch = sockets.slice(offset, offset + authorizationBatchSize);
+        await Promise.all(batch.map(async (socket) => {
+          if (socket.readyState !== WebSocket.OPEN) return;
+          if (socket.isAlive === false) { socket.terminate(); return; }
+          const identity = await repository.getAccessIdentity(socket.accessTokenHash);
+          const session = identity?.sessionId === socket.sessionId &&
+            identity?.participantId === socket.participantId
+            ? await repository.getSession(socket.sessionId) : null;
+          const participant = session?.status === "active"
+            ? session.participants.find((item) => item.id === socket.participantId)
+            : null;
+          if (!identity || !participant) {
+            socket.close(1008, "Session access was revoked or participant is no longer active.");
+            return;
+          }
+          socket.isAlive = false;
+          socket.ping();
+        }));
       }
     })().catch(() => {
       // If authorization cannot be revalidated, fail closed rather than
@@ -1440,7 +1452,7 @@ export function attachRealtime(server, {
         }
       }
     }).finally(() => { heartbeatRunning = false; });
-  }, HEARTBEAT_INTERVAL_MS);
+  }, authorizationHeartbeatIntervalMs);
 
   let presenceHeartbeatRunning = false;
   let rateLimitPruneCounter = 0;
