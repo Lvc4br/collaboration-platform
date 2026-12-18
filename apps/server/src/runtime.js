@@ -258,6 +258,8 @@ export async function createRuntimeServer({
       refreshIdleLifetimeMs: config.refreshIdleLifetimeMs,
       refreshAbsoluteLifetimeMs: config.refreshAbsoluteLifetimeMs,
       onParticipantRoleChanged: (event) => presenceRepository.notifyParticipantRoleChange(event),
+      onParticipantLeft: (event) => presenceRepository.notifyParticipantLeft(event),
+      onSessionClosed: (event) => presenceRepository.notifySessionClosed(event),
       onOutboxDispatch: dispatchOutbox,
       onOutboxListDeadLetters: listOutboxDeadLetters,
       onOutboxReplayDeadLetter: replayOutboxDeadLetter,
