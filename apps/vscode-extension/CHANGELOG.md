@@ -50,3 +50,5 @@ This preview is for controlled development testing only. It is not a stable or p
 - Security hardening: denied continuation/completion of an in-flight document transfer after editor-to-viewer downgrade now aborts the transfer and releases its reserved memory. Added regression coverage for downgrade and safe transfer-ID reuse after re-promotion. Tests are authored but not yet executed.
 
 - Audit realtime document, presence, and awareness scoping across sessions; add a regression for identical awareness document IDs in separate sessions and isolated removal. Source review is positive; automated execution and PostgreSQL multi-gateway acceptance remain pending.
+
+- Review distributed outbox ordering, lease-based dispatch, at-least-once replay, stream-gap reconciliation, and session-scoped document aggregate identity. Add PostgreSQL integration coverage for identical document IDs across sessions; execution and multi-gateway fault-injection remain pending.
