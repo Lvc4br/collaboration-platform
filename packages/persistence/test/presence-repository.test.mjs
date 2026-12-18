@@ -100,6 +100,48 @@ test("in-memory document awareness is shared across gateways and falls back to a
   await unsubscribe();
 });
 
+test("in-memory awareness with identical document IDs remains isolated across sessions", async () => {
+  const repository = new InMemoryPresenceRepository();
+  const secondSessionId = "77777777-7777-4777-8777-777777777777";
+  const secondConnectionId = "88888888-8888-4888-8888-888888888888";
+  await repository.joinPresence(lease());
+  await repository.joinPresence(lease({
+    sessionId: secondSessionId,
+    connectionId: secondConnectionId,
+    displayName: "Other session"
+  }));
+
+  const firstState = { cursor: { line: 1, character: 2 } };
+  const secondState = { cursor: { line: 9, character: 4 } };
+  assert.equal(await repository.setAwareness({
+    ...lease(), documentId: "same-document-id", state: firstState
+  }), true);
+  assert.equal(await repository.setAwareness({
+    ...lease({ sessionId: secondSessionId, connectionId: secondConnectionId }),
+    documentId: "same-document-id", state: secondState
+  }), true);
+
+  assert.deepEqual(
+    (await repository.listAwareness({ sessionId, documentId: "same-document-id" }))
+      .map((item) => item.state),
+    [firstState]
+  );
+  assert.deepEqual(
+    (await repository.listAwareness({ sessionId: secondSessionId, documentId: "same-document-id" }))
+      .map((item) => item.state),
+    [secondState]
+  );
+
+  await repository.removeAwareness({
+    gatewayId: gatewayA, connectionId: connectionA, documentId: "same-document-id"
+  });
+  assert.deepEqual(await repository.listAwareness({
+    sessionId: secondSessionId, documentId: "same-document-id"
+  }), [{ participantId, state: secondState, updatedAt: (await repository.listAwareness({
+    sessionId: secondSessionId, documentId: "same-document-id"
+  }))[0].updatedAt }]);
+});
+
 test("in-memory document awareness validates and bounds state payloads", async () => {
   const repository = new InMemoryPresenceRepository();
   await repository.joinPresence(lease());
