@@ -1424,6 +1424,15 @@ test("active websocket connections use the latest owner-assigned participant rol
     const accepted = await nextMessage(owner, "write after editor promotion");
     assert.equal(accepted.type, "document.update");
 
+    const pendingTransferId = randomUUID();
+    const pendingTransferBytes = Buffer.from(source.encodeState());
+    const pendingTransferDigest = createHash("sha256").update(pendingTransferBytes).digest("hex");
+    sendEnvelope(editor, "document.transfer.start", {
+      documentId: "role-refresh-doc", transferId: pendingTransferId,
+      totalBytes: pendingTransferBytes.length, chunkSize: pendingTransferBytes.length,
+      sha256: pendingTransferDigest
+    }, host.sessionId);
+
     const ownerDemotionEvent = nextMessage(owner, "participant demotion event for owner");
     const editorDemotionEvent = nextMessage(editor, "participant demotion event for editor");
     const demote = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/participants/${guest.participantId}`, {
@@ -1445,6 +1454,38 @@ test("active websocket connections use the latest owner-assigned participant rol
     const denied = await nextMessage(editor, "write after viewer demotion");
     assert.equal(denied.type, "protocol.error");
     assert.equal(denied.payload.code, "READ_ONLY");
+
+    sendEnvelope(editor, "document.transfer.chunk", {
+      documentId: "role-refresh-doc", transferId: pendingTransferId,
+      chunkIndex: 0, dataBase64: pendingTransferBytes.toString("base64")
+    }, host.sessionId);
+    const transferDenied = await nextMessage(editor, "pending transfer after viewer demotion");
+    assert.equal(transferDenied.type, "protocol.error");
+    assert.equal(transferDenied.payload.code, "READ_ONLY");
+
+    const rePromote = await fetch(`${env.baseUrl}/v1/sessions/${host.sessionId}/participants/${guest.participantId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", authorization: `Bearer ${host.accessToken}` },
+      body: JSON.stringify({ role: "editor" })
+    });
+    assert.equal(rePromote.status, 200);
+    await Promise.all([
+      nextMessage(owner, "participant re-promotion event for owner"),
+      nextMessage(editor, "participant re-promotion event for editor")
+    ]);
+
+    // Reusing the transfer ID with a different declaration proves the old
+    // reservation was released by the read-only rejection.
+    const replacementBytes = Buffer.concat([pendingTransferBytes, Buffer.from([0])]);
+    sendEnvelope(editor, "document.transfer.start", {
+      documentId: "role-refresh-doc", transferId: pendingTransferId,
+      totalBytes: replacementBytes.length, chunkSize: replacementBytes.length,
+      sha256: createHash("sha256").update(replacementBytes).digest("hex")
+    }, host.sessionId);
+    sendEnvelope(editor, "document.transfer.abort", {
+      documentId: "role-refresh-doc", transferId: pendingTransferId
+    }, host.sessionId);
+    await expectNoMessage(editor);
     await expectNoMessage(owner);
     owner.close();
     editor.close();
