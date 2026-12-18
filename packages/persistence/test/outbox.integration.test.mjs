@@ -348,6 +348,36 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     assert.equal(removedEvent.rows.length, 6);
     assert.equal(Number(removedEvent.rows[5].aggregate_sequence), 6);
     assert.equal(removedEvent.rows[5].payload.change, "gateway_removed");
+    
+    // Aggregate identity must include the session, not only the document ID.
+    const secondSessionId = randomUUID();
+    await pool.query(
+      "INSERT INTO collaboration_sessions (id, status, created_at) VALUES ($1, 'active', NOW())",
+      [secondSessionId]
+    );
+    await documents.ensureDocument({ sessionId: secondSessionId, documentId: "outbox-document" });
+    await documents.appendUpdate({
+      sessionId: secondSessionId, documentId: "outbox-document",
+      updateId: "same-document-id-different-session", update: Uint8Array.from([2, 4, 6])
+    });
+    const scopedAggregates = await pool.query(
+      `SELECT aggregate_id, aggregate_sequence, payload
+       FROM collaboration_event_outbox
+       WHERE event_type = 'document.updated'
+         AND payload->>'documentId' = 'outbox-document'
+       ORDER BY created_at, outbox_id`
+    );
+    const firstSessionEvent = scopedAggregates.rows.find((row) => row.payload.sessionId === sessionId);
+    const secondSessionEvent = scopedAggregates.rows.find((row) => row.payload.sessionId === secondSessionId);
+    assert.ok(firstSessionEvent);
+    assert.ok(secondSessionEvent);
+    assert.notEqual(firstSessionEvent.aggregate_id, secondSessionEvent.aggregate_id,
+      "same document IDs in different sessions must have distinct outbox aggregates");
+    assert.equal(Number(firstSessionEvent.aggregate_sequence), 1);
+    assert.equal(Number(secondSessionEvent.aggregate_sequence), 1,
+      "aggregate sequencing must be independent between sessions");
+    assert.equal(secondSessionEvent.payload.sessionId, secondSessionId);
+
   } finally {
     await pool?.end();
     await adminPool.query("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
