@@ -46,3 +46,5 @@ This preview is for controlled development testing only. It is not a stable or p
 - Route credential refresh, session replacement and permission changes through the document-sync session setter.
 
 - Realtime authorization hardening: participant leave and owner session closure now publish lifecycle notifications to all realtime gateways, which close affected sockets promptly and run normal document/awareness cleanup. Existing per-message and heartbeat authorization checks remain as defense in depth. Regression tests cover immediate revocation; execution and PostgreSQL multi-gateway validation are pending.
+
+- Security hardening: denied continuation/completion of an in-flight document transfer after editor-to-viewer downgrade now aborts the transfer and releases its reserved memory. Added regression coverage for downgrade and safe transfer-ID reuse after re-promotion. Tests are authored but not yet executed.
