@@ -512,8 +512,10 @@ export function attachRealtime(server, {
       // Keep the failure reason in server logs without exposing storage details
       // to clients. A replica that cannot apply a committed event must stop
       // serving potentially divergent state.
-      process.stderr.write("Realtime document fan-out failed: " +
-        (error instanceof Error ? error.message : "unknown error") + String.fromCharCode(10));
+      // Error objects may contain database URLs, document identifiers, or
+      // provider details. Keep this operational log deliberately non-sensitive.
+      process.stderr.write("Realtime document fan-out failed; affected replicas were evicted." +
+        String.fromCharCode(10));
       // The cached replica is no longer trustworthy. Closing only its current
       // subscribers would leave it in the document cache, allowing a reconnect
       // to receive stale state. Evict all gateway replicas and force clients to
@@ -1431,8 +1433,8 @@ export function attachRealtime(server, {
       rateLimitPruneCounter += 1;
       if (rateLimitPruneCounter % 4 === 0) {
         await presenceRepository.pruneRateLimitBuckets({ limit: 500 }).catch((error) => {
-          process.stderr.write("Realtime rate-limit cleanup failed: " +
-            (error instanceof Error ? error.message : "unknown error") + String.fromCharCode(10));
+          // Avoid logging raw provider/database exceptions from maintenance work.
+          process.stderr.write("Realtime rate-limit cleanup failed." + String.fromCharCode(10));
         });
       }
     })().catch(() => {
