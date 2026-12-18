@@ -157,7 +157,7 @@ export function attachRealtime(server, {
       throw new TypeError(`A document repository with ${method} is required.`);
     }
   }
-  for (const method of ["joinPresence", "leavePresence", "heartbeat", "listActive", "expireLeases", "removeGateway"]) {
+  for (const method of ["joinPresence", "leavePresence", "heartbeat", "listActive", "expireLeases", "removeGateway", "notifyParticipantLeft", "notifySessionClosed"]) {
     if (typeof presenceRepository?.[method] !== "function") {
       throw new TypeError(`A presence repository with ${method} is required.`);
     }
@@ -342,7 +342,23 @@ export function attachRealtime(server, {
   async function handlePresenceEvent(event) {
     if (isClosing || !presenceEventsHealthy) return;
     try {
-      if (event.type === "awareness") {
+      if (event.type === "session.closed") {
+        for (const socket of wss.clients) {
+          if (socket.sessionId === event.sessionId && socket.readyState === WebSocket.OPEN) {
+            socket.close(1008, "Collaboration session was closed.");
+          }
+        }
+        await syncPresence(event.sessionId);
+      } else if (event.type === "participant.left") {
+        for (const socket of wss.clients) {
+          if (socket.sessionId === event.sessionId &&
+              socket.participantId === event.participantId &&
+              socket.readyState === WebSocket.OPEN) {
+            socket.close(1008, "Session access was revoked.");
+          }
+        }
+        await syncPresence(event.sessionId);
+      } else if (event.type === "awareness") {
         await syncDocumentAwareness(event.sessionId, event.documentId);
       } else {
         await syncPresence(event.sessionId);
