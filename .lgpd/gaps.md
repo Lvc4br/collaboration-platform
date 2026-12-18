@@ -5,7 +5,7 @@
 
 ## P0 — required before public production release
 
-- [ ] **Production HTTP abuse controls.** Replace or front the process-local per-address HTTP rate limiter with a shared/distributed limiter or a documented edge/WAF policy. Define trusted-proxy handling without accepting spoofed forwarding headers, test multi-gateway behavior, and ensure NAT/proxy users are not unintentionally throttled together. Current limits are per process and use the direct socket peer address; they are a development safeguard, not production protection.
+- [ ] **Production HTTP abuse controls.** PostgreSQL-backed atomic HTTP buckets are implemented for production and shared across server replicas; bucket identifiers are hashed and expiry cleanup is bounded. Still verify behavior against a real PostgreSQL instance with multiple server processes, configure a trusted proxy/network boundary or edge/WAF policy where reverse proxies are used, and confirm NAT/proxy users are not unintentionally throttled together. The application deliberately ignores arbitrary forwarding headers.
 - [ ] **End-to-end credential and invitation audit.** Trace create/join/refresh/revoke/leave flows and prove tokens/invitation values never enter logs, output channels, URLs, telemetry, crash reports or exports. Add redaction tests.
 - [ ] **Server-side data lifecycle.** Document and test deletion/retention for sessions, participants, invitations, documents, presence, outbox/retry events, backups and replicas.
 - [ ] **Workspace authorization and scope.** Prove server-side document membership/role checks and file/workspace containment for every sync and transfer path; test unauthorized cross-session/document access.
