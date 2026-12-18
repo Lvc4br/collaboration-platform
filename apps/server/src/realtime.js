@@ -157,7 +157,7 @@ export function attachRealtime(server, {
       throw new TypeError(`A document repository with ${method} is required.`);
     }
   }
-  for (const method of ["joinPresence", "leavePresence", "heartbeat", "listActive", "expireLeases", "removeGateway", "notifyParticipantLeft", "notifySessionClosed"]) {
+  for (const method of ["joinPresence", "leavePresence", "heartbeat", "listActive", "expireLeases", "removeGateway"]) {
     if (typeof presenceRepository?.[method] !== "function") {
       throw new TypeError(`A presence repository with ${method} is required.`);
     }
