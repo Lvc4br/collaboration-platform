@@ -79,6 +79,8 @@ export function createCollaborationServer({
   refreshAbsoluteLifetimeMs = 90 * 24 * 60 * 60 * 1000,
   now = () => Date.now(),
   onParticipantRoleChanged,
+  onParticipantLeft,
+  onSessionClosed,
   onOutboxDispatch,
   onOutboxListDeadLetters,
   onOutboxReplayDeadLetter,
@@ -507,6 +509,14 @@ export function createCollaborationServer({
           accessTokenHash
         });
         if (!status) throw new HttpError(404, "Session or participant not found.");
+        try {
+          if (status === "closed") await onSessionClosed?.({ sessionId });
+          else await onParticipantLeft?.({ sessionId, participantId: identity.participantId });
+        } catch {
+          // Credential/session state is already committed. Realtime gateways
+          // also revalidate access on every message and heartbeat; notification
+          // delivery is an additional prompt revocation path.
+        }
         return send(response, 200, { status });
       }
 
