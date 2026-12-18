@@ -1761,6 +1761,51 @@ test("closing a session immediately closes established participant websockets", 
 });
 
 
+test("participant revocation closes sockets across realtime gateways", { timeout: 15000 }, async () => {
+  const repository = new InMemorySessionRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  const gatewayA = await setup({ repository, presenceRepository });
+  const gatewayB = await setup({ repository, presenceRepository });
+  let owner;
+  let guestSocket;
+  try {
+    const host = await createSession(gatewayA.baseUrl);
+    owner = connect(gatewayA.wsUrl, host.accessToken);
+    const ownerSnapshot = nextMessage(owner, "cross-gateway revocation owner snapshot");
+    await once(owner, "open");
+    await ownerSnapshot;
+    const ownerMessages = createMessageQueue(owner);
+
+    const joined = await fetch(`${gatewayA.baseUrl}/v1/sessions/${host.sessionId}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Remote participant", inviteToken: host.inviteToken })
+    });
+    assert.equal(joined.status, 201);
+    const guest = await joined.json();
+    guestSocket = connect(gatewayB.wsUrl, guest.accessToken);
+    const guestSnapshot = nextMessage(guestSocket, "cross-gateway revocation guest snapshot");
+    await once(guestSocket, "open");
+    await guestSnapshot;
+    await ownerMessages.next("cross-gateway participant join");
+
+    const closed = once(guestSocket, "close");
+    const leave = await fetch(`${gatewayA.baseUrl}/v1/sessions/${host.sessionId}/participants/me`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${guest.accessToken}` }
+    });
+    assert.equal(leave.status, 200);
+    const [code] = await closed;
+    assert.equal(code, 1008);
+    assert.equal((await ownerMessages.next("cross-gateway participant departure")).type, "session.leave");
+  } finally {
+    guestSocket?.terminate();
+    owner?.terminate();
+    await gatewayB.close();
+    await gatewayA.close();
+  }
+});
+
 test("realtime document updates are rate limited per connection", { timeout: 15000 }, async () => {
   const env = await setup({ eventRateLimits: { "document.update": 1 } });
   const source = createSharedDocument();
