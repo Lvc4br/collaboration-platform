@@ -44,3 +44,5 @@ This preview is for controlled development testing only. It is not a stable or p
 - Correct reconnect retry lifecycle integration and apply role changes through the document-sync manager's session setter.
 
 - Route credential refresh, session replacement and permission changes through the document-sync session setter.
+
+- Realtime authorization hardening: participant leave and owner session closure now publish lifecycle notifications to all realtime gateways, which close affected sockets promptly and run normal document/awareness cleanup. Existing per-message and heartbeat authorization checks remain as defense in depth. Regression tests cover immediate revocation; execution and PostgreSQL multi-gateway validation are pending.
