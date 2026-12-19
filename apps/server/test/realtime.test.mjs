@@ -2075,23 +2075,40 @@ test("realtime enforces a configurable gateway-wide connection limit", { timeout
 });
 
 
-test("realtime gateway fails closed while PostgreSQL document notifications are disconnected", { timeout: 10000 }, async () => {
+test("document listener recovery waits for gateway lease cleanup before reopening admission", { timeout: 10000 }, async () => {
   const documentRepository = new InMemoryDocumentRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  const removeGateway = presenceRepository.removeGateway.bind(presenceRepository);
+  let releaseCleanup;
+  const cleanupGate = new Promise((resolve) => { releaseCleanup = resolve; });
+  let signalCleanupStarted;
+  const cleanupStarted = new Promise((resolve) => { signalCleanupStarted = resolve; });
+  let blockCleanup = true;
+  presenceRepository.removeGateway = async (input) => {
+    if (blockCleanup) {
+      blockCleanup = false;
+      signalCleanupStarted();
+      await cleanupGate;
+    }
+    return removeGateway(input);
+  };
   let lifecycle;
   documentRepository.subscribe = async (_listener, callbacks) => {
     lifecycle = callbacks;
     return async () => {};
   };
-  const env = await setup({ documentRepository });
+  const env = await setup({ documentRepository, presenceRepository });
   try {
     const host = await createSession(env.baseUrl);
     const first = connect(env.wsUrl, host.accessToken);
-    const firstSnapshot = nextMessage(first, "initial snapshot before listener loss");
+    const firstSnapshot = nextMessage(first, "initial snapshot before document listener loss");
     await once(first, "open");
     assert.equal((await firstSnapshot).type, "session.snapshot");
 
     lifecycle.onDisconnect(new Error("database connection lost"));
     await once(first, "close");
+    await cleanupStarted;
+    const reconnecting = lifecycle.onReconnect();
 
     const rejected = connect(env.wsUrl, host.accessToken);
     rejected.on("error", () => {});
@@ -2101,13 +2118,15 @@ test("realtime gateway fails closed while PostgreSQL document notifications are 
     assert.equal(await denied, 503);
     rejected.terminate();
 
-    lifecycle.onReconnect();
+    releaseCleanup();
+    await reconnecting;
     const recovered = connect(env.wsUrl, host.accessToken);
-    const recoveredSnapshot = nextMessage(recovered, "snapshot after listener recovery");
+    const recoveredSnapshot = nextMessage(recovered, "snapshot after document listener recovery");
     await once(recovered, "open");
     assert.equal((await recoveredSnapshot).type, "session.snapshot");
     recovered.close();
   } finally {
+    releaseCleanup();
     await env.close();
   }
 });
