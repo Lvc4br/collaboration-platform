@@ -1168,6 +1168,10 @@ export function attachRealtime(server, {
             : "Global connection limit reached.");
           return;
         }
+        if (error?.code === "PRESENCE_SESSION_UNAVAILABLE") {
+          socket.close(1008, "Session or participant is no longer active.");
+          return;
+        }
         throw error;
       }
       if (!registered) return;
