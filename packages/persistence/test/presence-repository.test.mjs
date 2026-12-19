@@ -169,6 +169,9 @@ test("Postgres presence repository writes lease changes and publishes transactio
   const client = {
     async query(sql, values) {
       calls.push({ sql, values });
+      if (sql.includes("FROM collaboration_sessions AS sessions")) {
+        return { rows: [{ id: sessionId }], rowCount: 1 };
+      }
       if (sql.includes("INSERT INTO collaboration_event_aggregate_sequences")) {
         return { rows: [{ last_sequence: "1" }], rowCount: 1 };
       }
@@ -268,6 +271,11 @@ test("Postgres presence repository writes lease changes and publishes transactio
     participantId, state: awarenessInput.state, updatedAt: new Date("2026-11-29T00:00:00.000Z")
   }]);
 
+  const admissionAuthorization = calls.find((call) => call.sql.includes("FROM collaboration_sessions AS sessions"));
+  assert.ok(admissionAuthorization, "presence admission must revalidate the active session and participant inside its transaction");
+  assert.match(admissionAuthorization.sql, /FOR SHARE OF sessions, participants/,
+    "admission must hold locks that serialize with session closure and participant mutation");
+  assert.deepEqual(admissionAuthorization.values, [sessionId, participantId, "Luca", "editor"]);
   assert.ok(calls.some((call) => call.sql.includes("INSERT INTO collaboration_presence_leases")));
   assert.ok(calls.some((call) => call.sql.includes("pg_advisory_xact_lock($1, 1)")));
   assert.ok(calls.some((call) => call.sql.includes("pg_advisory_xact_lock_shared($1, 1)")));
