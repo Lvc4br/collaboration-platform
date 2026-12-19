@@ -2113,6 +2113,58 @@ test("realtime gateway fails closed while PostgreSQL document notifications are 
 });
 
 
+test("presence listener recovery waits for gateway lease cleanup before reopening admission", { timeout: 10000 }, async () => {
+  const presenceRepository = new InMemoryPresenceRepository();
+  const removeGateway = presenceRepository.removeGateway.bind(presenceRepository);
+  let releaseCleanup;
+  const cleanupGate = new Promise((resolve) => { releaseCleanup = resolve; });
+  let blockCleanup = true;
+  presenceRepository.removeGateway = async (input) => {
+    if (blockCleanup) {
+      blockCleanup = false;
+      await cleanupGate;
+    }
+    return removeGateway(input);
+  };
+  let lifecycle;
+  presenceRepository.subscribe = async (_listener, callbacks) => {
+    lifecycle = callbacks;
+    return async () => {};
+  };
+  const env = await setup({ presenceRepository });
+  try {
+    const host = await createSession(env.baseUrl);
+    const first = connect(env.wsUrl, host.accessToken);
+    const firstSnapshot = nextMessage(first, "initial presence-listener snapshot");
+    await once(first, "open");
+    assert.equal((await firstSnapshot).type, "session.snapshot");
+
+    lifecycle.onDisconnect(new Error("PostgreSQL LISTEN connection lost"));
+    await once(first, "close");
+    const reconnecting = lifecycle.onReconnect();
+
+    const rejected = connect(env.wsUrl, host.accessToken);
+    rejected.on("error", () => {});
+    const denied = new Promise((resolve) => {
+      rejected.once("unexpected-response", (_request, response) => resolve(response.statusCode));
+    });
+    assert.equal(await denied, 503);
+    rejected.terminate();
+
+    releaseCleanup();
+    await reconnecting;
+    const recovered = connect(env.wsUrl, host.accessToken);
+    const recoveredSnapshot = nextMessage(recovered, "snapshot after presence listener recovery");
+    await once(recovered, "open");
+    assert.equal((await recoveredSnapshot).type, "session.snapshot");
+    recovered.close();
+  } finally {
+    releaseCleanup();
+    await env.close();
+  }
+});
+
+
 test("presence snapshots and participant transitions synchronize across gateways", { timeout: 15000 }, async () => {
   const repository = new InMemorySessionRepository();
   const presenceRepository = new InMemoryPresenceRepository();
