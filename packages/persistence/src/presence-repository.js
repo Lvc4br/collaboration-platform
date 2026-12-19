@@ -6,6 +6,14 @@ const DEFAULT_MAX_CONNECTIONS_PER_SESSION = 32;
 const DEFAULT_MAX_TOTAL_CONNECTIONS = 500;
 const CONNECTION_ADMISSION_LOCK = 741923612;
 
+export class PresenceSessionUnavailableError extends Error {
+  constructor() {
+    super("The collaboration session or participant is no longer active.");
+    this.name = "PresenceSessionUnavailableError";
+    this.code = "PRESENCE_SESSION_UNAVAILABLE";
+  }
+}
+
 export class PresenceCapacityError extends Error {
   constructor(scope) {
     super(scope === "session" ? "The collaboration session has reached its connection limit." :
@@ -222,6 +230,22 @@ export class PostgresPresenceRepository {
     const caps = validateConnectionCaps(input);
     return this.#transaction(async (client) => {
       await client.query("SELECT pg_advisory_xact_lock($1, 1)", [CONNECTION_ADMISSION_LOCK]);
+      // Hold shared row locks until the lease transaction commits. Session closure
+      // updates the session row and participant removal/role changes update the
+      // participant row, so either those mutations win first or admission does.
+      const authorization = await client.query(
+        `SELECT sessions.id
+         FROM collaboration_sessions AS sessions
+         JOIN session_participants AS participants
+           ON participants.session_id = sessions.id
+         WHERE sessions.id = $1 AND sessions.status = 'active'
+           AND participants.id = $2
+           AND participants.display_name = $3
+           AND participants.role = $4
+         FOR SHARE OF sessions, participants`,
+        [input.sessionId, input.participantId, input.displayName.trim(), input.role]
+      );
+      if (!authorization.rows[0]) throw new PresenceSessionUnavailableError();
       const counts = await client.query(
         `SELECT COUNT(*)::int AS total,
                 COUNT(*) FILTER (WHERE session_id = $1)::int AS session_total
