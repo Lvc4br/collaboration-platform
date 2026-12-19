@@ -1558,7 +1558,14 @@ export function attachRealtime(server, {
           documentEventsHealthy = false;
           closeRealtimeClientsForEventLoss();
         },
-        onReconnect: () => {
+        onReconnect: async () => {
+          // PostgreSQL notifications emitted during the LISTEN outage were
+          // lost. Do not reopen document admission until gateway cleanup and
+          // authoritative lease reconciliation have completed.
+          await gatewayCleanupPromise.catch(() => {});
+          await presenceRepository.removeGateway({ gatewayId });
+          requestOutboxDispatch();
+          await presenceRepository.expireLeases();
           if (!isClosing) documentEventsHealthy = true;
         }
       }).then((unsubscribe) => {
