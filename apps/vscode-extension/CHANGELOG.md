@@ -7,6 +7,7 @@ This project is pre-alpha. Versions and features may change before the first sta
 ## [Unreleased]
 
 - During PostgreSQL presence-listener recovery, await prior gateway lease cleanup, retry gateway-wide lease removal, and expire stale leases before reopening realtime admission.
+- Apply the same lease-cleanup and expiry barrier when the PostgreSQL document-notification listener reconnects; add a regression test for the isolated document-listener outage.
 
 - Add PostgreSQL-backed shared HTTP rate-limit buckets for production, hashed bucket identifiers, bounded expiry cleanup, and regression coverage; retain direct socket peer identity and ignore untrusted forwarding headers.
 - Redact unexpected HTTP 500 details and raw realtime repository/provider exceptions from operational logs; add regression coverage for generic HTTP failures and sanitized realtime failure logs.
