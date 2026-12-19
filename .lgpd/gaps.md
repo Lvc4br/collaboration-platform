@@ -50,3 +50,5 @@
 - **Realtime resource exhaustion (2026-12-18; mitigation added, acceptance pending):** inbound frames, connection counts, per-socket queues, event rates, document counts, and transfer reservations have explicit limits. The previous pending-message limit was per socket only; with 500 configured connections it allowed up to 208,000 queued messages. Added a gateway-wide cap of 1,024 by default, configurable within a validated range. This limits queued work but does not establish a byte-accurate memory ceiling or prove resilience under load. Run flood/load tests and memory profiling before production.
 
 - **Realtime heartbeat latency (2026-12-18; mitigation added, acceptance pending):** authorization lookups previously ran sequentially across all sockets, so one slow lookup could delay later keepalive pings. Checks now execute in bounded batches of 25. A concurrency regression test is authored but has not been executed; database-latency/load testing remains required.
+
+- Presence admission now rechecks active-session and participant identity under PostgreSQL shared row locks; real-database race testing is still outstanding.
