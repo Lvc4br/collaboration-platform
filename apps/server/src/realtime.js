@@ -1575,6 +1575,12 @@ export function attachRealtime(server, {
           closeRealtimeClientsForEventLoss();
         },
         onReconnect: async () => {
+          // Notifications emitted during the LISTEN outage were lost. Finish
+          // the disconnect cleanup before reconciling leases and reopening
+          // upgrades; retry gateway removal here if the prior cleanup failed.
+          await gatewayCleanupPromise.catch(() => {});
+          await presenceRepository.removeGateway({ gatewayId });
+          requestOutboxDispatch();
           await presenceRepository.expireLeases();
           if (!isClosing) presenceEventsHealthy = true;
         }
