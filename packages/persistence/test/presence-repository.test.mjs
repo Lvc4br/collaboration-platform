@@ -164,6 +164,25 @@ test("in-memory presence validates identifiers, roles, and bounded lease duratio
   await assert.rejects(repository.joinPresence(lease({ leaseMs: 1_000 })), /between 10000 and 600000/);
 });
 
+test("Postgres presence admission rejects a session closed before the lease transaction", async () => {
+  const calls = [];
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql.includes("FROM collaboration_sessions AS sessions")) return { rows: [], rowCount: 0 };
+      return { rows: [], rowCount: 0 };
+    },
+    release() {}
+  };
+  const repository = new PostgresPresenceRepository({ async connect() { return client; } });
+  await assert.rejects(repository.joinPresence(lease()), {
+    code: "PRESENCE_SESSION_UNAVAILABLE"
+  });
+  assert.ok(calls.some((sql) => sql.includes("FOR SHARE OF sessions, participants")));
+  assert.ok(!calls.some((sql) => sql.includes("INSERT INTO collaboration_presence_leases")),
+    "a closed or removed participant must never receive a presence lease");
+});
+
 test("Postgres presence repository writes lease changes and publishes transactional events", async () => {
   const calls = [];
   const client = {
