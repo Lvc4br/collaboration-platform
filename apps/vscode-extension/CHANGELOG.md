@@ -6,6 +6,8 @@ This project is pre-alpha. Versions and features may change before the first sta
 
 ## [Unreleased]
 
+- Add a regression ensuring a worker whose lease was reclaimed cannot acknowledge or reschedule an outbox event using stale ownership.
+
 - Serialize all process-local outbox dispatch entry points behind one shared queue, preventing overlapping claims from reusing the same worker identity and allowing stale in-flight work to acknowledge a renewed lease.
 
 - Claim outbox events in immediately processed concurrency-sized batches so later leases do not expire while waiting behind earlier publish waves.
