@@ -6,6 +6,8 @@ This project is pre-alpha. Versions and features may change before the first sta
 
 ## [Unreleased]
 
+- Add a persistence regression proving a document journal append and its idempotency receipt roll back together when the transactional outbox insert fails.
+
 - Skip redundant durable document-state reads for duplicate or stale PostgreSQL notification sequences while preserving reconciliation for newly observed commits.
 
 - During PostgreSQL presence-listener recovery, await prior gateway lease cleanup, retry gateway-wide lease removal, and expire stale leases before reopening realtime admission.
