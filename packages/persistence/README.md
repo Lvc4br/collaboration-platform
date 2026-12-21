@@ -127,3 +127,7 @@ COLLABORATION_TEST_DATABASE_URL="postgres://user:password@localhost:5432/collabo
 Without `COLLABORATION_TEST_DATABASE_URL`, the PostgreSQL integration test is skipped;
 unit tests remain runnable. Do not point this test at a production database.
 
+
+### PostgreSQL HTTP rate-limit integration test
+
+The server integration suite also exercises the HTTP fixed-window limiter with two independent PostgreSQL pools issuing concurrent requests against the same hashed bucket. It verifies that the configured allowance is enforced globally, rejected requests do not increment the stored counter, retry-after values are positive, and separate hashes receive separate budgets. It uses the same isolated-schema setup and `COLLABORATION_TEST_DATABASE_URL` command above.
