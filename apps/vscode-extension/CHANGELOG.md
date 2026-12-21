@@ -6,6 +6,8 @@ This project is pre-alpha. Versions and features may change before the first sta
 
 ## [Unreleased]
 
+- Claim outbox events in immediately processed concurrency-sized batches so later leases do not expire while waiting behind earlier publish waves.
+
 - Add a persistence regression proving a document journal append and its idempotency receipt roll back together when the transactional outbox insert fails.
 
 - Skip redundant durable document-state reads for duplicate or stale PostgreSQL notification sequences while preserving reconciliation for newly observed commits.
