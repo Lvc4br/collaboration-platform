@@ -71,6 +71,76 @@ test("PostgreSQL outbox recovers crashed worker leases and preserves per-aggrega
     }), true);
     const next = await workerA.claim({ workerId: "process-a", limit: 10, leaseMs: 60_000 });
     assert.deepEqual(next.map((event) => event.eventId), ["aggregate-a-2"]);
+
+    // Exercise retry exhaustion and audited replay against PostgreSQL itself.
+    // The dead-lettered predecessor must continue blocking its aggregate tail.
+    await insert("aggregate-c-1", "aggregate-c", 1);
+    await insert("aggregate-c-2", "aggregate-c", 2);
+    const firstAttempt = await workerA.claim({ workerId: "retry-worker", limit: 1, leaseMs: 60_000 });
+    assert.deepEqual(firstAttempt.map((event) => event.eventId), ["aggregate-c-1"]);
+    assert.deepEqual(await workerA.retry({
+      workerId: "retry-worker",
+      eventId: "aggregate-c-1",
+      delayMs: 60_000,
+      error: new Error("temporary transport failure"),
+      maxAttempts: 2
+    }), { scheduled: true, deadLettered: false });
+
+    // Move the scheduled retry into the eligible window without relying on
+    // wall-clock sleeps; the repository still performs the real claim/update.
+    await workerAPool.query(
+      "UPDATE collaboration_event_outbox SET available_at = NOW() - INTERVAL '1 second' WHERE event_id = $1",
+      ["aggregate-c-1"]
+    );
+    const secondAttempt = await workerB.claim({ workerId: "retry-worker-2", limit: 10, leaseMs: 60_000 });
+    assert.deepEqual(secondAttempt.map((event) => event.eventId), ["aggregate-c-1"]);
+    assert.equal(secondAttempt[0].attempts, 2);
+    assert.deepEqual(await workerB.retry({
+      workerId: "retry-worker-2",
+      eventId: "aggregate-c-1",
+      delayMs: 1_000,
+      error: "retry budget exhausted",
+      maxAttempts: 2
+    }), { scheduled: false, deadLettered: true });
+
+    const deadLetters = await workerA.listDeadLetters({ limit: 10 });
+    assert.equal(deadLetters.some((event) =>
+      event.eventId === "aggregate-c-1" && event.attempts === 2), true);
+    assert.deepEqual(await workerA.claim({
+      workerId: "successor-check", limit: 10, leaseMs: 60_000
+    }), [], "a dead-lettered unpublished predecessor must block sequence 2");
+
+    const replay = await workerB.replayDeadLetter({
+      eventId: "aggregate-c-1",
+      operatorLabel: "integration-test",
+      reason: "Validate audited replay in PostgreSQL"
+    });
+    assert.deepEqual(replay, {
+      replayed: true, eventId: "aggregate-c-1", previousAttempts: 2
+    });
+    const audit = await workerAPool.query(
+      `SELECT action, operator_label, reason, previous_attempts
+       FROM collaboration_event_outbox_audit WHERE event_id = $1`,
+      ["aggregate-c-1"]
+    );
+    assert.equal(audit.rowCount, 1);
+    assert.deepEqual(audit.rows[0], {
+      action: "replay",
+      operator_label: "integration-test",
+      reason: "Validate audited replay in PostgreSQL",
+      previous_attempts: 2
+    });
+
+    const replayed = await workerA.claim({ workerId: "replay-worker", limit: 10, leaseMs: 60_000 });
+    assert.deepEqual(replayed.map((event) => event.eventId), ["aggregate-c-1"]);
+    assert.equal(replayed[0].attempts, 1, "replay resets attempts before the next claim");
+    assert.equal(await workerA.acknowledge({
+      workerId: "replay-worker", eventId: "aggregate-c-1"
+    }), true);
+    const afterReplay = await workerB.claim({
+      workerId: "successor-check", limit: 10, leaseMs: 60_000
+    });
+    assert.deepEqual(afterReplay.map((event) => event.eventId), ["aggregate-c-2"]);
   } finally {
     await workerAPool?.end();
     await workerBPool?.end();
