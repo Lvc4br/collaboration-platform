@@ -6,6 +6,8 @@ This project is pre-alpha. Versions and features may change before the first sta
 
 ## [Unreleased]
 
+- Skip redundant durable document-state reads for duplicate or stale PostgreSQL notification sequences while preserving reconciliation for newly observed commits.
+
 - During PostgreSQL presence-listener recovery, await prior gateway lease cleanup, retry gateway-wide lease removal, and expire stale leases before reopening realtime admission.
 - Apply the same lease-cleanup and expiry barrier when the PostgreSQL document-notification listener reconnects; add a regression test for the isolated document-listener outage.
 
