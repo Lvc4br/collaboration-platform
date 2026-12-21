@@ -11,7 +11,7 @@ The package intentionally does not install or construct a PostgreSQL driver. The
 
 ## PostgreSQL setup
 
-The server migration runner applies all numbered SQL migrations (currently `001`–`008`) before opening the HTTP listener. Inject the same configured `pg.Pool` into the session, document, and presence repositories:
+The server migration runner applies every valid numbered SQL migration in lexical order before opening the HTTP listener. The current sequence extends through `015`; new schema changes must be added as a new migration, never by editing an already-applied migration. Inject the same configured `pg.Pool` into the session, document, presence, rate-limit, and outbox repositories:
 
 ```js
 import pg from "pg";
@@ -95,3 +95,17 @@ Migration `007_presence_activity_leases.sql` stores ephemeral `active`, `idle`, 
 ## Distributed realtime rate limits
 
 Migration `008_realtime_rate_limits.sql` stores fixed UTC-minute buckets keyed by session, participant, and event type. PostgreSQL upserts enforce the limit atomically across all gateway processes; a rejected event does not increment the bucket. The bucket expires after two minutes and gateways prune expired rows in bounded batches. The in-memory adapter implements the same contract for multi-gateway tests.
+
+
+## Durable event outbox
+
+Migrations `011`–`014` add the PostgreSQL event outbox, per-aggregate event sequencing, and audited dead-letter replay. The server writes domain changes and their outbox rows in the same database transaction; dispatch is a separate at-least-once delivery step.
+
+The outbox dispatcher:
+- Claims only unpublished, available rows whose lease is absent or expired, using `FOR UPDATE SKIP LOCKED`. Multiple server processes can claim work without taking the same row lock.
+- Stores a worker identity and lease deadline. If a process exits before finalizing a claimed event, another process can reclaim it after the lease expires; the claim increments the attempt counter.
+- Requires the current worker identity and an unexpired lease for both acknowledgement and retry. A worker whose lease was reclaimed cannot finalize the new owner's work.
+- Preserves aggregate ordering: an unpublished earlier sequence blocks later events for the same aggregate. A dead-lettered event remains unpublished and therefore blocks later events until an operator explicitly replays it.
+- Delivers at least once, not exactly once. If the transport accepts an event but the process crashes before the database acknowledgement commits, the event can be delivered again with the same durable `eventId`. Consumers must deduplicate by that ID.
+
+Dead-letter replay requires an operator label and a reason; the audit record and reset of retry state are committed in one transaction. Monitor dead-letter growth and lease-loss metrics, and validate recovery and ordering against a real PostgreSQL instance before production acceptance.
