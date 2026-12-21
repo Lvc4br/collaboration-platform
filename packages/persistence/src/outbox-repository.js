@@ -207,14 +207,20 @@ export async function dispatchOutboxBatch({
   validateDuration(maxRetryMs, "maxRetryMs", 3_600_000);
   validateLimit(concurrency);
   if (maxRetryMs < baseRetryMs) throw new RangeError("maxRetryMs must be >= baseRetryMs.");
-  const events = await repository.claim({ workerId, limit, leaseMs });
-  const summary = { claimed: events.length, published: 0, retried: 0, deadLettered: 0, leaseLost: 0 };
+  const summary = { claimed: 0, published: 0, retried: 0, deadLettered: 0, leaseLost: 0 };
 
-  // The claim query exposes at most the earliest unpublished event per
-  // aggregate. Process different aggregates concurrently, but in bounded
-  // batches so a large claim does not consume its lease in serial network I/O.
-  for (let offset = 0; offset < events.length; offset += concurrency) {
-    const batch = events.slice(offset, offset + concurrency);
+  // Claim only work that can start immediately. Reserving the full limit and
+  // processing it in waves lets later leases expire while they wait locally.
+  while (summary.claimed < limit) {
+    const batchLimit = Math.min(concurrency, limit - summary.claimed);
+    const batch = await repository.claim({ workerId, limit: batchLimit, leaseMs });
+    if (!Array.isArray(batch)) throw new TypeError("Outbox claim must return an array of events.");
+    if (batch.length === 0) break;
+    if (batch.length > batchLimit) {
+      throw new RangeError("Outbox claim returned more events than its requested limit.");
+    }
+    summary.claimed += batch.length;
+
     const settled = await Promise.allSettled(batch.map(async (event) => {
       try {
         await transport.publish({
