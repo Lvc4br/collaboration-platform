@@ -369,6 +369,51 @@ test("in-memory getDocumentState returns a consistent snapshot and ordered journ
   assert.deepEqual([...state.updates[0].update], [2]);
 });
 
+test("Postgres document append rolls back journal and receipt when outbox persistence fails", async () => {
+  const calls = [];
+  const client = {
+    async query(sql, values = []) {
+      calls.push({ sql, values });
+      if (sql.includes("SELECT snapshot_sequence")) {
+        return { rows: [{ snapshot_sequence: "0", latest_sequence: "0" }] };
+      }
+      if (sql.includes("SELECT payload_hash, hash_algorithm, sequence")) return { rows: [] };
+      if (sql.includes("SELECT COUNT(*)::int AS update_count")) {
+        return { rows: [{ update_count: 0, total_bytes: "0" }] };
+      }
+      if (sql.includes("INSERT INTO collaboration_document_updates")) {
+        return { rows: [{ sequence: "1" }] };
+      }
+      if (sql.includes("INSERT INTO collaboration_event_aggregate_sequences")) {
+        return { rows: [{ last_sequence: "1" }] };
+      }
+      if (sql.includes("INSERT INTO collaboration_event_outbox")) {
+        throw new Error("outbox storage unavailable");
+      }
+      return { rows: [], rowCount: 1 };
+    },
+    release() { calls.push({ sql: "RELEASE" }); }
+  };
+  const repository = new PostgresDocumentRepository({ async connect() { return client; } });
+  await assert.rejects(repository.appendUpdate({
+    sessionId: "session-a",
+    documentId: "doc",
+    updateId: "update-atomic",
+    update: new Uint8Array([1, 2, 3]),
+    expectedSequence: 0
+  }), /outbox storage unavailable/);
+
+  const journalInsert = calls.findIndex((call) => call.sql.includes("INSERT INTO collaboration_document_updates"));
+  const receiptInsert = calls.findIndex((call) => call.sql.includes("INSERT INTO collaboration_document_update_receipts"));
+  const outboxInsert = calls.findIndex((call) => call.sql.includes("INSERT INTO collaboration_event_outbox"));
+  const rollback = calls.findIndex((call) => call.sql === "ROLLBACK");
+  assert.ok(journalInsert >= 0 && receiptInsert > journalInsert && outboxInsert > receiptInsert);
+  assert.ok(rollback > outboxInsert, "the entire write transaction must roll back after outbox failure");
+  assert.equal(calls.some((call) => call.sql === "COMMIT"), false);
+  assert.equal(calls.at(-1).sql, "RELEASE");
+});
+
+
 test("Postgres compaction writes an outbox event in the same transaction", async () => {
   const calls = [];
   const client = {
