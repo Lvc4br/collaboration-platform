@@ -43,6 +43,32 @@ test("outbox acknowledge and retry require current lease ownership", async () =>
   assert.equal(calls[1].values[4], "offline");
 });
 
+test("stale worker cannot acknowledge or retry after another worker reclaims an expired lease", async () => {
+  const calls = [];
+  const repository = new PostgresOutboxRepository({
+    async query(sql, values) {
+      calls.push({ sql, values });
+      return { rows: [], rowCount: 0 };
+    }
+  });
+
+  // Worker A's lease expires; worker B has claimed the event. The ownership
+  // predicate must reject both late finalization attempts from worker A.
+  assert.equal(await repository.acknowledge({
+    workerId: "gateway-a", eventId: "event-reclaimed"
+  }), false);
+  assert.equal(await repository.retry({
+    workerId: "gateway-a", eventId: "event-reclaimed",
+    delayMs: 1_000, error: new Error("stale publisher")
+  }), false);
+
+  assert.equal(calls.length, 2);
+  for (const call of calls) {
+    assert.match(call.sql, /locked_by = \$2 AND locked_until > NOW\(\)/);
+    assert.equal(call.values[1], "gateway-a");
+  }
+});
+
 test("outbox marks an event dead-lettered after its final failed attempt", async () => {
   const repository = new PostgresOutboxRepository({
     async query() {
