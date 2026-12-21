@@ -18,6 +18,18 @@ import {
   runMigrations
 } from "../../../packages/persistence/src/index.js";
 
+export function createSerializedDispatcher(dispatch) {
+  if (typeof dispatch !== "function") {
+    throw new TypeError("dispatch must be a function.");
+  }
+  let queue = Promise.resolve();
+  return (...args) => {
+    const operation = queue.then(() => dispatch(...args));
+    queue = operation.catch(() => {});
+    return operation;
+  };
+}
+
 export async function closeRuntimeResources(steps) {
   const failures = [];
   for (const { name, close } of steps) {
@@ -246,12 +258,16 @@ export async function createRuntimeServer({
       listOutboxDeadLetters = (options) => outboxRepository.listDeadLetters(options);
       replayOutboxDeadLetter = (input) => outboxRepository.replayDeadLetter(input);
       const workerId = randomUUID();
-      dispatchOutbox = () => dispatchOutboxBatch({
+      // All dispatch entry points (HTTP, API callbacks and realtime wakeups)
+      // share one process-local queue. A workerId must never represent two
+      // concurrent dispatch loops, otherwise an expired lease can be renewed
+      // by a later claim and acknowledged by a stale in-flight operation.
+      dispatchOutbox = createSerializedDispatcher(() => dispatchOutboxBatch({
         repository: outboxRepository,
         transport: eventTransport,
         workerId,
         limit: 10
-      });
+      }));
     }
 
     server = createCollaborationServer({
