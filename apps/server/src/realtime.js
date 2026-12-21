@@ -493,9 +493,9 @@ export function attachRealtime(server, {
 
   async function handleCommittedDocumentEvent(event) {
     const entry = documents.get(documentKey(event.sessionId, event.documentId));
-    if (!entry || event.sequence < entry.lastSequence || isClosing) return;
+    if (!entry || event.sequence <= entry.lastSequence || isClosing) return;
     entry.writeQueue = entry.writeQueue.then(async () => {
-      if (isClosing || event.sequence < entry.lastSequence) return;
+      if (isClosing || event.sequence <= entry.lastSequence) return;
       const stateVector = entry.shared.encodeStateVector();
       const state = await documentRepository.getDocumentState({
         sessionId: event.sessionId, documentId: event.documentId
