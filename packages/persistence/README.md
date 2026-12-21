@@ -109,3 +109,21 @@ The outbox dispatcher:
 - Delivers at least once, not exactly once. If the transport accepts an event but the process crashes before the database acknowledgement commits, the event can be delivered again with the same durable `eventId`. Consumers must deduplicate by that ID.
 
 Dead-letter replay requires an operator label and a reason; the audit record and reset of retry state are committed in one transaction. Monitor dead-letter growth and lease-loss metrics, and validate recovery and ordering against a real PostgreSQL instance before production acceptance.
+
+### PostgreSQL outbox integration test
+
+The server integration test creates a uniquely named schema, applies the repository migrations
+inside that schema, and drops it during cleanup. It uses two independent connection pools
+to exercise worker contention, expired-lease recovery, retry scheduling, retry exhaustion,
+dead-letter ordering, and audited replay.
+
+Provide a dedicated test database URL (the database role must be allowed to create and drop
+schemas), then run the server test suite:
+
+```sh
+COLLABORATION_TEST_DATABASE_URL="postgres://user:password@localhost:5432/collaboration_test" npm --workspace apps/server test
+```
+
+Without `COLLABORATION_TEST_DATABASE_URL`, the PostgreSQL integration test is skipped;
+unit tests remain runnable. Do not point this test at a production database.
+
