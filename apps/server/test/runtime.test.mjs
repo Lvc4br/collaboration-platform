@@ -1,9 +1,49 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { request as httpRequest } from "node:http";
-import { closeRuntimeResources, createRuntimeServer } from "../src/runtime.js";
+import { closeRuntimeResources, createRuntimeServer, createSerializedDispatcher } from "../src/runtime.js";
 import { createCollaborationServer } from "../src/index.js";
 import { InMemorySessionRepository, PostgresHttpRateLimiter } from "../../../packages/persistence/src/index.js";
+
+test("runtime serializes every outbox dispatch caller and recovers after a failed dispatch", async () => {
+  const calls = [];
+  let active = 0;
+  let maximumActive = 0;
+  let releaseFirst;
+  const firstGate = new Promise((resolve) => { releaseFirst = resolve; });
+  const dispatcher = createSerializedDispatcher(async (label) => {
+    active += 1;
+    maximumActive = Math.max(maximumActive, active);
+    calls.push(`start:${label}`);
+    try {
+      if (label === "first") await firstGate;
+      if (label === "second") throw new Error("expected dispatch failure");
+      return label;
+    } finally {
+      calls.push(`end:${label}`);
+      active -= 1;
+    }
+  });
+
+  const first = dispatcher("first");
+  const second = dispatcher("second");
+  const third = dispatcher("third");
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.deepEqual(calls, ["start:first"]);
+  assert.equal(active, 1);
+  releaseFirst();
+  assert.equal(await first, "first");
+  await assert.rejects(second, /expected dispatch failure/);
+  assert.equal(await third, "third");
+  assert.deepEqual(calls, [
+    "start:first", "end:first",
+    "start:second", "end:second",
+    "start:third", "end:third"
+  ]);
+  assert.equal(maximumActive, 1);
+  assert.equal(active, 0);
+});
 
 test("runtime shutdown attempts every cleanup step and preserves failures", async () => {
   const calls = [];
