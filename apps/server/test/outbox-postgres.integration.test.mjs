@@ -59,6 +59,12 @@ test("PostgreSQL outbox recovers crashed worker leases and preserves per-aggrega
       "expired work must be recoverable by a different process");
     assert.equal(recovered[0].attempts, 2, "reclaiming after a crash must increment attempts");
 
+    // The process that crashed must not be able to finalize a lease now owned
+    // by the restarted worker.
+    assert.equal(await workerA.acknowledge({
+      workerId: "process-a", eventId: "aggregate-a-1"
+    }), false);
+
     // Once the predecessor is acknowledged, the next sequence becomes eligible.
     assert.equal(await workerB.acknowledge({
       workerId: "process-b-restarted", eventId: "aggregate-a-1"
