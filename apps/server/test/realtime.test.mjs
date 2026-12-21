@@ -3628,6 +3628,12 @@ test("realtime shutdown reports transport close failure after completing WebSock
 test("committed document events ignore duplicate and out-of-order sequences after reconciliation", { timeout: 20000 }, async () => {
   const repository = new InMemorySessionRepository();
   const documentRepository = new InMemoryDocumentRepository();
+  let stateReads = 0;
+  const readDocumentState = documentRepository.getDocumentState.bind(documentRepository);
+  documentRepository.getDocumentState = async (input) => {
+    stateReads += 1;
+    return readDocumentState(input);
+  };
   const presenceRepository = new InMemoryPresenceRepository();
   let subscription;
   const eventTransport = {
@@ -3649,6 +3655,7 @@ test("committed document events ignore duplicate and out-of-order sequences afte
     assert.equal((await queue.next("session.snapshot")).type, "session.snapshot");
     sendEnvelope(owner, "document.open", { documentId: "ordered-event-document" }, host.sessionId);
     assert.equal((await queue.next("document.sync.response")).type, "document.sync.response");
+    stateReads = 0;
 
     source.getText().insert(0, "first");
     const first = await documentRepository.appendUpdate({
@@ -3681,11 +3688,13 @@ test("committed document events ignore duplicate and out-of-order sequences afte
 
     await subscription.onEvent(event(second.sequence));
     const delivered = await queue.next("document.update");
+    assert.equal(stateReads, 1, "the first unseen sequence must reconcile from durable state");
     assert.equal(delivered.payload.serverSequence, second.sequence);
     await subscription.onEvent(event(first.sequence));
     await subscription.onEvent(event(second.sequence));
     await new Promise((resolve) => setTimeout(resolve, 100));
     assert.equal(documentUpdates, 1);
+    assert.equal(stateReads, 1, "duplicate and stale events must not trigger redundant durable reads");
 
     owner.close();
   } finally {
