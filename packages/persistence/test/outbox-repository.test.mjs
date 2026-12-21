@@ -129,16 +129,22 @@ test("dispatcher preserves event identity when publish succeeds but the outbox l
 test("dispatcher publishes distinct aggregate events with bounded concurrency", async () => {
   let active = 0;
   let maximumActive = 0;
+  let nextEvent = 0;
   const repository = {
-    async claim() {
-      return Array.from({ length: 5 }, (_, index) => ({
-        eventId: "event-" + index,
-        type: "document.updated",
-        aggregateId: "aggregate-" + index,
-        sequence: 1,
-        payload: {},
-        attempts: 1
-      }));
+    async claim({ limit }) {
+      const start = nextEvent;
+      nextEvent = Math.min(5, nextEvent + limit);
+      return Array.from({ length: nextEvent - start }, (_, offset) => {
+        const index = start + offset;
+        return {
+          eventId: "event-" + index,
+          type: "document.updated",
+          aggregateId: "aggregate-" + index,
+          sequence: 1,
+          payload: {},
+          attempts: 1
+        };
+      });
     },
     async acknowledge() { return true; },
     async retry() { assert.fail("unexpected retry"); }
@@ -166,6 +172,53 @@ test("dispatcher publishes distinct aggregate events with bounded concurrency", 
     workerId: "gateway-bounded", concurrency: 0
   }), /limit/);
 });
+
+test("dispatcher does not reserve later outbox events until the active lease batch finishes", async () => {
+  const claimSizes = [];
+  let nextEvent = 0;
+  let active = 0;
+  let maximumActive = 0;
+  const repository = {
+    async claim({ limit }) {
+      assert.equal(active, 0, "the previous lease batch must finish before the next claim");
+      claimSizes.push(limit);
+      const start = nextEvent;
+      nextEvent = Math.min(5, nextEvent + limit);
+      return Array.from({ length: nextEvent - start }, (_, offset) => ({
+        eventId: "lease-event-" + (start + offset),
+        type: "document.updated",
+        aggregateId: "aggregate-" + (start + offset),
+        sequence: 1,
+        payload: {},
+        attempts: 1
+      }));
+    },
+    async acknowledge() { return true; },
+    async retry() { assert.fail("unexpected retry"); }
+  };
+  const summary = await dispatchOutboxBatch({
+    repository,
+    transport: {
+      async publish() {
+        active += 1;
+        maximumActive = Math.max(maximumActive, active);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        active -= 1;
+      }
+    },
+    workerId: "lease-batches",
+    limit: 5,
+    concurrency: 2,
+    leaseMs: 1_000
+  });
+  assert.deepEqual(claimSizes, [2, 2, 1]);
+  assert.equal(maximumActive, 2);
+  assert.equal(active, 0);
+  assert.deepEqual(summary, {
+    claimed: 5, published: 5, retried: 0, deadLettered: 0, leaseLost: 0
+  });
+});
+
 
 test("dispatcher schedules retry after transport failure and records dead letters", async () => {
   const retryCalls = [];
