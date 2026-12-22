@@ -112,3 +112,17 @@ The scheduled outbox worker now configures node-postgres `statement_timeout` on 
 The default database deadline is below the 30-second default outbox lease and the 10-second Upstash REST command deadline. Operators must preserve this relationship when overriding the values: the database statement timeout and transport request timeout should both remain comfortably below the lease, leaving time for retry bookkeeping and cleanup. This worker-pool setting does not automatically configure other gateway pools or arbitrary callers of `PostgresOutboxRepository`.
 
 Added regression coverage for the default pool option and invalid timeout configuration. Tests are **written but not executed**. This configuration-level test does not prove behavior against a live PostgreSQL server; query cancellation, pool shutdown under network partitions, and lease behavior still require integration validation.
+
+
+## Scheduled worker shutdown review
+
+The scheduled worker waits for the dispatch batch to settle before entering cleanup. The batch uses `Promise.allSettled` for every claimed event, so a failed acknowledgement/retry is surfaced only after sibling event handlers have completed. Upstash command fetches have an abort deadline, and the scheduled PostgreSQL pool has a server-side statement timeout.
+
+Cleanup now starts transport closure and PostgreSQL pool shutdown independently with `Promise.allSettled`. A failure in one cleanup operation is therefore recorded without preventing the other close operation from being initiated. Existing error aggregation preserves the dispatch failure and all cleanup failures.
+
+Scope and remaining limitation:
+- The scheduled worker does not create subscribers; its transport close normally has no long-lived SSE reader to stop.
+- This is orderly cleanup after the batch settles, not a hard process-shutdown protocol. There is no worker-wide AbortSignal or platform SIGTERM integration yet.
+- PostgreSQL `statement_timeout` bounds server-side statement execution, but does not prove that a client connection or `pool.end()` will resolve under every network partition or driver/socket failure.
+- A forced termination can still leave a claimed row leased until `locked_until`; it becomes eligible for reclaim after lease expiry. Delivery remains at-least-once, so downstream consumers must deduplicate by stable event ID.
+- No live shutdown, process-kill, network-partition, or lease-expiry test was run. All automated tests remain **written, not executed**.
