@@ -93,3 +93,14 @@ Limitations and remaining risks:
 - The test verifies recovery after a rejected promise, not recovery from a dispatcher that remains pending forever. A never-settling dispatch promise would hold the serialized queue; production dispatch timeout/lease bounds must be verified in the concrete dispatcher implementation.
 - No live PostgreSQL crash/restart test, Redis/PostgreSQL notification-loss test, multi-gateway process test, or outbox lease-expiry test was run.
 - The outbox row is durable only if the production deployment has `outboxEnabled: true` and a functioning dispatcher/consumer. Deployment configuration still needs an explicit verification gate.
+
+
+## Outbox dispatcher lease-timeout hardening
+
+A concrete recovery gap was found in the Upstash REST publisher: `dispatchOutboxBatch()` awaits `transport.publish()` before acknowledging or retrying the claimed row, but the Upstash command wrapper previously had no request deadline or abort signal. A stalled REST request could therefore keep the worker promise pending beyond the 30-second default lease. The row would eventually become reclaimable by another worker, but the original invocation could remain stuck and cleanup could be delayed.
+
+Implemented a bounded REST command timeout in `createUpstashStreamsTransport()` (default 10 seconds; configurable from 100 ms to 120 seconds). Each command now has an `AbortController`; the timeout aborts the underlying fetch and returns a bounded error to the dispatcher, allowing its normal lease-guarded retry path to run. The timeout is applied to command requests (including XADD, wakeup PUBLISH, and stream reads), not the long-lived Pub/Sub SSE connection, which has its own lifecycle controller.
+
+Added regression test: `Upstash command requests abort after the configured timeout`. It verifies both rejection and the actual aborted signal. **Written, not executed.**
+
+Operational caveat: the 10-second default is below the 30-second default outbox lease, but production deployments should keep `requestTimeoutMs` comfortably below their configured lease. PostgreSQL acknowledgement/retry query deadlines and real Upstash outage behavior still need integration validation.
