@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const { DocumentAckTracker } = require("../src/document-ack-tracker.js");
+const WebSocket = require("ws");
 
 test("ACK tracker resolves only the matching operation and socket", async () => {
   const tracker = new DocumentAckTracker({ timeoutMs: 100 });
@@ -69,5 +70,67 @@ test("clear resolves all pending ACKs as unsuccessful", async () => {
   await Promise.resolve();
   tracker.clear();
   assert.deepEqual(await Promise.all([first, second]), [false, false]);
+  assert.equal(tracker.pending.size, 0);
+});
+
+
+test("real WebSocket ACK timeout preserves the connection and accepts a delayed idempotent ACK on retry", async (t) => {
+  const server = new WebSocket.Server({ port: 0, host: "127.0.0.1" });
+  await new Promise((resolve, reject) => {
+    server.once("listening", resolve);
+    server.once("error", reject);
+  });
+  t.after(() => server.close());
+
+  const tracker = new DocumentAckTracker({ timeoutMs: 35 });
+  let firstOperationId;
+  let receivedCount = 0;
+  let releaseFirstRequest;
+  const firstRequest = new Promise(resolve => { releaseFirstRequest = resolve; });
+
+  server.on("connection", (peer) => {
+    peer.on("message", (raw) => {
+      const message = JSON.parse(raw.toString());
+      receivedCount += 1;
+      if (receivedCount === 1) {
+        firstOperationId = message.payload.operationId;
+        releaseFirstRequest();
+        return;
+      }
+      assert.equal(message.payload.operationId, firstOperationId,
+        "retry must retain the original idempotency operation ID");
+      peer.send(JSON.stringify({
+        type: "document.update.ack",
+        payload: { operationId: firstOperationId, serverSequence: 7 }
+      }));
+    });
+  });
+
+  const address = server.address();
+  const client = new WebSocket(`ws://127.0.0.1:${address.port}`);
+  await new Promise((resolve, reject) => {
+    client.once("open", resolve);
+    client.once("error", reject);
+  });
+  t.after(() => client.close());
+
+  client.on("message", (raw) => tracker.handleFrame(raw, client));
+
+  const operationId = "123e4567-e89b-42d3-a456-426614174099";
+  const sendAttempt = () => new Promise((resolve, reject) => {
+    client.send(JSON.stringify({
+      type: "document.update",
+      payload: { operationId, documentId: "doc-1", updateBase64: "AQ==" }
+    }), (error) => error ? reject(error) : resolve(true));
+  });
+
+  const firstResult = tracker.wait(operationId, client, sendAttempt);
+  await firstRequest;
+  assert.equal(await firstResult, false, "missing ACK must time out");
+  assert.equal(client.readyState, WebSocket.OPEN, "ACK timeout must not close the WebSocket");
+
+  const retryResult = tracker.wait(operationId, client, sendAttempt);
+  assert.equal(await retryResult, true, "the delayed ACK for the idempotent operation confirms its retry");
+  assert.equal(receivedCount, 2);
   assert.equal(tracker.pending.size, 0);
 });
