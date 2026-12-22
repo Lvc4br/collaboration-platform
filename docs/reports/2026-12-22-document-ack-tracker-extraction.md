@@ -104,3 +104,11 @@ Implemented a bounded REST command timeout in `createUpstashStreamsTransport()` 
 Added regression test: `Upstash command requests abort after the configured timeout`. It verifies both rejection and the actual aborted signal. **Written, not executed.**
 
 Operational caveat: the 10-second default is below the 30-second default outbox lease, but production deployments should keep `requestTimeoutMs` comfortably below their configured lease. PostgreSQL acknowledgement/retry query deadlines and real Upstash outage behavior still need integration validation.
+
+## PostgreSQL outbox query deadline hardening
+
+The scheduled outbox worker now configures node-postgres `statement_timeout` on its short-lived pool. The default is 5 seconds and can be overridden with `COLLABORATION_OUTBOX_DB_STATEMENT_TIMEOUT_MS` (accepted range: 100–20,000 ms). This bounds PostgreSQL statement execution for claim, acknowledge, retry, startup probe, and migration statements on those worker connections; it is a server-side PostgreSQL statement deadline, distinct from the client-side connection timeout.
+
+The default database deadline is below the 30-second default outbox lease and the 10-second Upstash REST command deadline. Operators must preserve this relationship when overriding the values: the database statement timeout and transport request timeout should both remain comfortably below the lease, leaving time for retry bookkeeping and cleanup. This worker-pool setting does not automatically configure other gateway pools or arbitrary callers of `PostgresOutboxRepository`.
+
+Added regression coverage for the default pool option and invalid timeout configuration. Tests are **written but not executed**. This configuration-level test does not prove behavior against a live PostgreSQL server; query cancellation, pool shutdown under network partitions, and lease behavior still require integration validation.
