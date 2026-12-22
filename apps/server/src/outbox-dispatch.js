@@ -81,17 +81,19 @@ export async function runOutboxDispatch({
     dispatchError = error;
   }
 
-  const cleanupFailures = [];
-  for (const { name, close } of [
+  const cleanupResults = await Promise.allSettled([
     { name: "scheduled event transport", close: () => transport.close() },
     { name: "scheduled PostgreSQL pool", close: () => pool?.end() }
-  ]) {
+  ].map(async ({ name, close }) => {
     try {
       await close();
     } catch (error) {
-      cleanupFailures.push(new Error(`Failed to close ${name}.`, { cause: error }));
+      throw new Error(`Failed to close ${name}.`, { cause: error });
     }
-  }
+  }));
+  const cleanupFailures = cleanupResults
+    .filter((result) => result.status === "rejected")
+    .map((result) => result.reason);
   if (dispatchError && cleanupFailures.length) {
     throw new AggregateError(
       [dispatchError, ...cleanupFailures],
