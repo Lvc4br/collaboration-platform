@@ -787,6 +787,58 @@ test("document update ACK is sent only after durable append and duplicate retrie
   }
 });
 
+test("reusing a document operation ID with different content is rejected without a second append", { timeout: 15000 }, async () => {
+  const documentRepository = new InMemoryDocumentRepository();
+  const env = await setup({ documentRepository });
+  const originalSource = createSharedDocument();
+  const conflictingSource = createSharedDocument();
+  let owner;
+  try {
+    const host = await createSession(env.baseUrl);
+    owner = connect(env.wsUrl, host.accessToken);
+    const queue = createMessageQueue(owner);
+    await once(owner, "open");
+    assert.equal((await queue.next("session.snapshot")).type, "session.snapshot");
+    sendEnvelope(owner, "document.open", { documentId: "operation-conflict" }, host.sessionId);
+    assert.equal((await queue.next("document.sync.response")).type, "document.sync.response");
+
+    originalSource.getText().insert(0, "original operation payload");
+    const operationId = randomUUID();
+    sendEnvelope(owner, "document.update", {
+      documentId: "operation-conflict",
+      operationId,
+      updateBase64: Buffer.from(originalSource.encodeState()).toString("base64"),
+      clientSequence: 1
+    }, host.sessionId);
+    const ack = await queue.next("document.update.ack");
+    assert.equal(ack.payload.operationId, operationId);
+    assert.equal(ack.payload.serverSequence, 1);
+
+    conflictingSource.getText().insert(0, "different payload for same operation");
+    sendEnvelope(owner, "document.update", {
+      documentId: "operation-conflict",
+      operationId,
+      updateBase64: Buffer.from(conflictingSource.encodeState()).toString("base64"),
+      clientSequence: 2
+    }, host.sessionId);
+    const rejected = await queue.next("document.update.rejected");
+    assert.equal(rejected.payload.operationId, operationId);
+    assert.equal(rejected.payload.code, "PERSISTENCE_FAILED");
+
+    const durable = await documentRepository.getDocumentState({
+      sessionId: host.sessionId,
+      documentId: "operation-conflict"
+    });
+    assert.equal(durable.updates.length, 1);
+    assert.equal(durable.updates[0].sequence, ack.payload.serverSequence);
+  } finally {
+    owner?.close();
+    originalSource.destroy();
+    conflictingSource.destroy();
+    await env.close();
+  }
+});
+
 test("duplicate update retry reconciles missing cross-gateway commits before fan-out", { timeout: 15000 }, async () => {
   const documentRepository = new InMemoryDocumentRepository();
   const env = await setup({ documentRepository });
