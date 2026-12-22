@@ -132,7 +132,8 @@ function fixture({ text = "", role = "owner", path = "src/app.js", recoveryStore
       editor.selections = [selection];
       for (const callback of selectionListeners) callback({ textEditor: editor, selections: [selection] });
     },
-    setConnected(value) { connected = value; }
+    setConnected(value) { connected = value; },
+    isConnected() { return connected; }
   };
 }
 
