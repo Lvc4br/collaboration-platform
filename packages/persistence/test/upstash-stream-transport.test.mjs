@@ -48,6 +48,24 @@ test("Upstash transport publishes validated events using XADD with bounded appro
   await transport.close();
 });
 
+test("Upstash command requests abort after the configured timeout", async () => {
+  let observedSignal;
+  const transport = createUpstashStreamsTransport({
+    url: "https://example.upstash.io",
+    token: "secret",
+    requestTimeoutMs: 100,
+    fetchImpl: async (_url, init) => {
+      observedSignal = init.signal;
+      return await new Promise((_resolve, reject) => {
+        init.signal.addEventListener("abort", () => reject(new Error("request aborted")), { once: true });
+      });
+    }
+  });
+
+  await assert.rejects(transport.publish(event), /timed out after 100ms/);
+  assert.ok(observedSignal?.aborted);
+  await transport.close();
+});
 test("Upstash keeps durable acceptance when the optional Pub/Sub wakeup fails", async () => {
   const commands = [];
   const transport = createUpstashStreamsTransport({
