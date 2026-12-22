@@ -63,3 +63,15 @@ The existing realtime integration test already covers the successful duplicate c
 - Existing duplicate-success integration test remains in place; **not executed**.
 - This server test uses the in-memory document repository. PostgreSQL-backed behavior is implemented with a durable receipt table and hash check, but was not exercised here.
 - Full extension-host reconnect and multi-gateway production validation remain outstanding.
+
+## PostgreSQL idempotency serialization follow-up
+
+Reviewed the PostgreSQL append path. Each append transaction locks the parent `collaboration_documents` row with `SELECT ... FOR UPDATE` before reading the idempotency receipt. For writes to the same session/document, PostgreSQL therefore serializes the receipt lookup and append decision across independent database connections/gateways. A matching receipt returns its original sequence before expected-sequence validation or any update/receipt/outbox insert; a hash mismatch aborts the transaction.
+
+Added a persistence regression test, `Postgres duplicate retries return the original receipt after locking the document row`. It verifies the lock-before-receipt query order, original sequence response, and absence of duplicate journal, receipt, outbox, or notification writes.
+
+Limitations:
+- The new test uses a deterministic PostgreSQL client mock; it verifies query ordering and branch behavior, not real database lock scheduling.
+- No live PostgreSQL concurrency test or multi-gateway stress test has been run.
+- Real PostgreSQL verification remains a release gate and must be run when test/CI resources are available.
+- Tests remain **written but not executed**; no Actions, build, package, deploy, or release was run.
