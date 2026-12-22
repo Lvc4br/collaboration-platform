@@ -69,7 +69,8 @@ test("scheduled outbox dispatcher opens a short-lived pool and runs one bounded 
   assert.deepEqual(result, {
     claimed: 0, published: 0, retried: 0, deadLettered: 0, leaseLost: 0
   });
-  assert.equal(poolOptions.max, 2);\n  assert.equal(poolOptions.statement_timeout, 5_000);
+  assert.equal(poolOptions.max, 2);
+  assert.equal(poolOptions.statement_timeout, 5_000);
   assert.equal(poolOptions.application_name, "collaboration-platform-outbox-scheduler");
   assert.equal(migrationCalls, 1);
   assert.equal(poolEnded, true);
