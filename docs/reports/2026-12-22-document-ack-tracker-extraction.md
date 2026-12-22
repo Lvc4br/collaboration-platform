@@ -126,3 +126,26 @@ Scope and remaining limitation:
 - PostgreSQL `statement_timeout` bounds server-side statement execution, but does not prove that a client connection or `pool.end()` will resolve under every network partition or driver/socket failure.
 - A forced termination can still leave a claimed row leased until `locked_until`; it becomes eligible for reclaim after lease expiry. Delivery remains at-least-once, so downstream consumers must deduplicate by stable event ID.
 - No live shutdown, process-kill, network-partition, or lease-expiry test was run. All automated tests remain **written, not executed**.
+
+
+## Outbox lease fencing and aggregate-order review
+
+Reviewed claim/reclaim, concurrent dispatch, ordering, and consumer behavior.
+
+Findings:
+- The PostgreSQL claim query uses `FOR UPDATE SKIP LOCKED`, so independent workers can claim different eligible rows without waiting on the same row.
+- A candidate is withheld while any lower-sequence event for the same aggregate remains unpublished. This preserves per-aggregate publication order even when workers claim concurrently. A dead-lettered earlier event intentionally blocks later events for that aggregate until an operator explicitly replays it; silently skipping it would violate the ordering contract.
+- Expired leases are reclaimable when `locked_until <= NOW()`. A publish that succeeds but whose acknowledgement loses the lease can be delivered again. This is at-least-once delivery, and the durable `event_id` remains unchanged across retries.
+- Document consumers ignore events at or below the replica's last sequence and reconcile from the authoritative document journal/snapshot before broadcasting. Presence consumers refresh authoritative presence state rather than applying the payload as an independent mutable delta.
+- A fencing weakness existed: lease finalization was guarded by `workerId` and expiry only. If the same worker identity reclaimed an expired row, a delayed first attempt could match the second lease's worker ID and incorrectly acknowledge or retry it.
+
+Implemented lease fencing:
+- Added migration `016_outbox_lease_fencing.sql` with a nullable UUID `lease_token`.
+- Every claim generates a fresh random token and stores/returns it with each claimed event.
+- Acknowledge and retry now require the exact token as well as worker identity and an unexpired lease; both clear the token when releasing the row.
+- Dead-letter replay also clears any stale token.
+- The dispatcher passes the claim token through both success and failure finalization paths.
+
+Regression coverage was updated for claim token propagation, lease-token predicates, and stale finalization attempts from the same worker identity. Tests are **written but not executed**. No live multi-worker PostgreSQL race, lease-expiry timing test, Redis duplicate-delivery test, or consumer process-restart test was run. The migration has not been applied to a live database.
+
+Operational requirement: deploy migration 016 before running code that expects the `lease_token` column. Keep request/statement timeouts below the lease duration; fencing prevents stale finalization but does not prevent duplicate external publication when a lease expires during a publish. Downstream consumers must continue deduplicating by stable event ID and/or aggregate sequence.
