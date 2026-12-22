@@ -9,7 +9,8 @@ test("Postgres outbox claims with SKIP LOCKED and returns normalized events", as
       call = { sql, values };
       return { rows: [{
         outbox_id: "7", event_id: "document.updated:s:d:u1", event_type: "document.updated",
-        aggregate_id: "s:d", aggregate_sequence: "3", payload: { sessionId: "s" }, attempts: 1
+        aggregate_id: "s:d", aggregate_sequence: "3", payload: { sessionId: "s" }, attempts: 1,
+        lease_token: "11111111-1111-4111-8111-111111111111"
       }] };
     }
   });
@@ -18,10 +19,12 @@ test("Postgres outbox claims with SKIP LOCKED and returns normalized events", as
   assert.match(call.sql, /NOT EXISTS\s*\([\s\S]*earlier\.aggregate_sequence < collaboration_event_outbox\.aggregate_sequence[\s\S]*earlier\.published_at IS NULL/);
   // Dead-lettered earlier events remain unpublished and intentionally block this aggregate.
   assert.match(call.sql, /locked_by = \$2/);
-  assert.deepEqual(call.values, [10, "gateway-a", 5_000]);
+  assert.deepEqual(call.values.slice(0, 3), [10, "gateway-a", 5_000]);
+  assert.match(call.values[3], /^[0-9a-f-]{36}$/i);
   assert.deepEqual(events, [{
     outboxId: 7, eventId: "document.updated:s:d:u1", type: "document.updated",
-    aggregateId: "s:d", sequence: 3, payload: { sessionId: "s" }, attempts: 1
+    aggregateId: "s:d", sequence: 3, payload: { sessionId: "s" }, attempts: 1,
+    leaseToken: "11111111-1111-4111-8111-111111111111"
   }]);
 });
 
@@ -34,13 +37,15 @@ test("outbox acknowledge and retry require current lease ownership", async () =>
       return { rows: [], rowCount: 1 };
     }
   });
-  assert.equal(await repository.acknowledge({ workerId: "gateway-a", eventId: "event-1" }), true);
+  assert.equal(await repository.acknowledge({ workerId: "gateway-a", eventId: "event-1", leaseToken: "11111111-1111-4111-8111-111111111111" }), true);
   assert.deepEqual(await repository.retry({
-    workerId: "gateway-a", eventId: "event-2", delayMs: 1_000, error: new Error("offline")
+    workerId: "gateway-a", eventId: "event-2", leaseToken: "22222222-2222-4222-8222-222222222222", delayMs: 1_000, error: new Error("offline")
   }), { scheduled: true, deadLettered: false });
-  assert.ok(calls.every((call) => call.sql.includes("locked_by = $2") && call.sql.includes("locked_until > NOW()")));
+  assert.ok(calls.every((call) => call.sql.includes("locked_by = $2") && call.sql.includes("lease_token =") && call.sql.includes("locked_until > NOW()")));
   assert.equal(calls[0].values[0], "event-1");
   assert.equal(calls[1].values[4], "offline");
+  assert.equal(calls[0].values[2], "11111111-1111-4111-8111-111111111111");
+  assert.equal(calls[1].values[5], "22222222-2222-4222-8222-222222222222");
 });
 
 test("stale worker cannot acknowledge or retry after another worker reclaims an expired lease", async () => {
@@ -55,11 +60,11 @@ test("stale worker cannot acknowledge or retry after another worker reclaims an 
   // Worker A's lease expires; worker B has claimed the event. The ownership
   // predicate must reject both late finalization attempts from worker A.
   assert.equal(await repository.acknowledge({
-    workerId: "gateway-a", eventId: "event-reclaimed"
+    workerId: "gateway-a", eventId: "event-reclaimed", leaseToken: "11111111-1111-4111-8111-111111111111"
   }), false);
   assert.equal(await repository.retry({
     workerId: "gateway-a", eventId: "event-reclaimed",
-    delayMs: 1_000, error: new Error("stale publisher")
+    leaseToken: "11111111-1111-4111-8111-111111111111", delayMs: 1_000, error: new Error("stale publisher")
   }), false);
 
   assert.equal(calls.length, 2);
@@ -76,7 +81,7 @@ test("outbox marks an event dead-lettered after its final failed attempt", async
     }
   });
   assert.deepEqual(await repository.retry({
-    workerId: "gateway-a", eventId: "event-1", delayMs: 1_000,
+    workerId: "gateway-a", eventId: "event-1", leaseToken: "88888888-8888-4888-8888-888888888888", delayMs: 1_000,
     error: "still offline", maxAttempts: 3
   }), { scheduled: false, deadLettered: true });
 });
@@ -104,7 +109,7 @@ test("dispatcher publishes and acknowledges claimed events", async () => {
     eventId: "event-1", type: "document.updated", aggregateId: "s:d",
     sequence: 2, payload: { documentId: "d" }
   });
-  assert.deepEqual(acknowledgements, [{ workerId: "gateway-a", eventId: "event-1" }]);
+  assert.deepEqual(acknowledgements, [{ workerId: "gateway-a", eventId: "event-1", leaseToken: "33333333-3333-4333-8333-333333333333" }]);
 });
 
 test("dispatcher preserves event identity when publish succeeds but the outbox lease is lost", async () => {
@@ -114,7 +119,8 @@ test("dispatcher preserves event identity when publish succeeds but the outbox l
     aggregateId: "presence:participant",
     sequence: 9,
     payload: { sessionId: "session", participantId: "participant", change: "expired" },
-    attempts: 1
+    attempts: 1,
+    leaseToken: "44444444-4444-4444-8444-444444444444"
   };
   const published = [];
   let claims = 0;
@@ -168,7 +174,8 @@ test("dispatcher publishes distinct aggregate events with bounded concurrency", 
           aggregateId: "aggregate-" + index,
           sequence: 1,
           payload: {},
-          attempts: 1
+          attempts: 1,
+          leaseToken: "55555555-5555-4555-8555-555555555555"
         };
       });
     },
@@ -216,7 +223,8 @@ test("dispatcher does not reserve later outbox events until the active lease bat
         aggregateId: "aggregate-" + (start + offset),
         sequence: 1,
         payload: {},
-        attempts: 1
+        attempts: 1,
+        leaseToken: "66666666-6666-4666-8666-666666666666"
       }));
     },
     async acknowledge() { return true; },
@@ -250,7 +258,7 @@ test("dispatcher schedules retry after transport failure and records dead letter
   const retryCalls = [];
   const repository = {
     async claim() {
-      return [{ eventId: "event-2", type: "document.updated", aggregateId: "s:d", sequence: 3, payload: {}, attempts: 2 }];
+      return [{ eventId: "event-2", type: "document.updated", aggregateId: "s:d", sequence: 3, payload: {}, attempts: 2, leaseToken: "77777777-7777-4777-8777-777777777777" }];
     },
     async acknowledge() { assert.fail("failed publish must not be acknowledged"); },
     async retry(input) { retryCalls.push(input); return { scheduled: false, deadLettered: true }; }
@@ -261,6 +269,7 @@ test("dispatcher schedules retry after transport failure and records dead letter
   });
   assert.deepEqual(summary, { claimed: 1, published: 0, retried: 0, deadLettered: 1, leaseLost: 0 });
   assert.equal(retryCalls[0].workerId, "gateway-a");
+  assert.equal(retryCalls[0].leaseToken, "77777777-7777-4777-8777-777777777777");
   assert.equal(retryCalls[0].eventId, "event-2");
   assert.equal(retryCalls[0].error.message, "transport unavailable");
   assert.ok(retryCalls[0].delayMs >= 1 && retryCalls[0].delayMs <= 200);
