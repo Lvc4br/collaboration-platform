@@ -39,8 +39,9 @@ Important idempotency detail: a delayed ACK received on the same current socket 
 ## Remaining validation
 
 1. Run the extension test suite when the user confirms CI/build resources are available.
-2. Add or run a WebSocket-level integration test covering the actual 15-second `RealtimeConnection` timeout, reconnect, late ACK delivery, and duplicate server ACK behavior.
-3. Confirm ACK/rejection event payload validation and server idempotency behavior end-to-end.
+2. Execute the new real-WebSocket test when local/CI test resources are released; its 35 ms timeout is a deterministic test override, while production retains the 15-second default.
+3. Add a test that instantiates the production realtime server handler and verifies its durable idempotency response across duplicate `operationId` submissions.
+4. Validate reconnect behavior through the full VS Code extension host and production server, including stale-socket frames.
 
 ## WebSocket frame integration follow-up
 
