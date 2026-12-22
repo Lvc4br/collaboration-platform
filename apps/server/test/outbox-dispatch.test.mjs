@@ -69,7 +69,7 @@ test("scheduled outbox dispatcher opens a short-lived pool and runs one bounded 
   assert.deepEqual(result, {
     claimed: 0, published: 0, retried: 0, deadLettered: 0, leaseLost: 0
   });
-  assert.equal(poolOptions.max, 2);
+  assert.equal(poolOptions.max, 2);\n  assert.equal(poolOptions.statement_timeout, 5_000);
   assert.equal(poolOptions.application_name, "collaboration-platform-outbox-scheduler");
   assert.equal(migrationCalls, 1);
   assert.equal(poolEnded, true);
@@ -111,3 +111,23 @@ test("scheduled dispatcher preserves batch failure when pool cleanup also fails"
   assert.equal(poolEnded, true, "pool cleanup must still be attempted");
 });
 
+
+test("scheduled dispatcher validates the PostgreSQL statement timeout before opening the pool", async () => {
+  let poolCreated = false;
+  class UnexpectedPool {
+    constructor() { poolCreated = true; }
+  }
+  await assert.rejects(runOutboxDispatch({
+    env: { ...validEnv, COLLABORATION_OUTBOX_DB_STATEMENT_TIMEOUT_MS: "not-a-number" },
+    PoolClass: UnexpectedPool,
+    migrate: async () => []
+  }), /between 100 and 20000/);
+  assert.equal(poolCreated, false);
+
+  await assert.rejects(runOutboxDispatch({
+    env: { ...validEnv, COLLABORATION_OUTBOX_DB_STATEMENT_TIMEOUT_MS: "25000" },
+    PoolClass: UnexpectedPool,
+    migrate: async () => []
+  }), /between 100 and 20000/);
+  assert.equal(poolCreated, false);
+});
