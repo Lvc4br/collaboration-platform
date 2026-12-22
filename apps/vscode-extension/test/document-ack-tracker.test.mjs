@@ -25,18 +25,24 @@ test("ACK timeout settles false while the socket remains available", async () =>
   assert.equal(tracker.pending.size, 0);
 });
 
-test("a delayed ACK from the first attempt cannot settle a newer retry", async () => {
+test("duplicate waits are rejected while a timed-out operation can be retried", async () => {
   const tracker = new DocumentAckTracker({ timeoutMs: 12 });
   const socket = {};
-  const firstAttempt = tracker.wait("same-operation-id", socket, async () => true);
-  assert.equal(await firstAttempt, false);
-
-  const secondAttempt = tracker.wait("same-operation-id", socket, async () => true);
-  await Promise.resolve();
-  assert.equal(tracker.settle("same-operation-id", {}, true), false);
+  let releaseSend;
+  const firstAttempt = tracker.wait("same-operation-id", socket, () => new Promise(resolve => {
+    releaseSend = resolve;
+  }));
+  const duplicateAttempt = tracker.wait("same-operation-id", socket, async () => true);
+  assert.equal(await duplicateAttempt, false);
   assert.equal(tracker.pending.size, 1);
+
+  assert.equal(await firstAttempt, false);
+  releaseSend?.(true);
+
+  const retryAttempt = tracker.wait("same-operation-id", socket, async () => true);
+  await Promise.resolve();
   assert.equal(tracker.settle("same-operation-id", socket, true), true);
-  assert.equal(await secondAttempt, true);
+  assert.equal(await retryAttempt, true);
 });
 
 test("closing a superseded socket cannot settle an operation owned by its replacement", async () => {
