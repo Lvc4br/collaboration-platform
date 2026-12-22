@@ -60,6 +60,9 @@ export async function runOutboxDispatch({
       max: 2,
       connectionTimeoutMillis: 5_000,
       idleTimeoutMillis: 10_000,
+      // node-postgres applies this as PostgreSQL statement_timeout on each connection.
+      // Keep DB finalization bounded well inside the 30s default outbox lease.
+      statement_timeout: statementTimeoutMs,
       application_name: "collaboration-platform-outbox-scheduler"
     });
     await pool.query("SELECT 1");
