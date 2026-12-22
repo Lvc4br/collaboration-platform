@@ -14,3 +14,5 @@ These rules apply to all implementation and maintenance work in this repository,
 
 ## Before finishing a relevant task
 Summarize changes, threat/privacy impact, unresolved assumptions, and validation status. If a mandatory checklist item cannot be verified, mark it pending instead of treating it as passed.
+
+- Follow [Engineering Governance, Quality and Secure Development Policy](docs/engineering/ENGINEERING_GOVERNANCE.md) for version control, release management, quality gates, secure development, standards tracking and optional Diagnostics integration. This policy is mandatory for new work; do not treat its standards references as certification.
