@@ -1048,8 +1048,9 @@ test("recovery barrier waits for a pending journal write after its document is c
 });
 
 
-test("automatically retries a transient send failure with the same operation ID", async () => {
+test("automatically retries an ACK timeout while the transport remains connected", async () => {
   const env = fixture();
+  env.setConnected(true);
   env.manager.retryBaseMs = 10;
   env.manager.retryMaxMs = 20;
   env.manager.start();
@@ -1081,7 +1082,8 @@ test("automatically retries a transient send failure with the same operation ID"
   })]);
   clearTimeout(retryTimeout);
   await entry.flushPromise;
-  assert.equal(attempts.length, 2, "a transient failure should retry automatically");
+  assert.equal(attempts.length, 2, "an unacknowledged operation should retry automatically");
+  assert.equal(env.isConnected(), true, "the transport remains connected throughout the retry");
   assert.equal(attempts[0].operationId, attempts[1].operationId, "the retry must keep the idempotency key");
   assert.equal(entry.pendingUpdates.length, 0);
   assert.equal(entry.retryTimer, null);
