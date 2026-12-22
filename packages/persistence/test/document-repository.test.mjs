@@ -171,6 +171,47 @@ test("Postgres journal uses a transaction and stores binary updates idempotently
   assert.equal(calls.at(-1).sql, "RELEASE");
 });
 
+test("Postgres duplicate retries return the original receipt after locking the document row", async () => {
+  const calls = [];
+  const originalUpdate = new Uint8Array([7, 8, 9]);
+  const originalHash = createHash("sha256").update(Buffer.from(originalUpdate)).digest("hex");
+  const client = {
+    async query(sql, values = []) {
+      calls.push({ sql, values });
+      if (sql.includes("SELECT snapshot_sequence")) {
+        return { rows: [{ snapshot_sequence: "0", latest_sequence: "7" }] };
+      }
+      if (sql.includes("SELECT payload_hash, hash_algorithm, sequence")) {
+        return { rows: [{ payload_hash: originalHash, hash_algorithm: "sha256", sequence: "7" }] };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+    release() { calls.push({ sql: "RELEASE" }); }
+  };
+  const repository = new PostgresDocumentRepository({
+    async connect() { return client; }
+  });
+
+  const result = await repository.appendUpdate({
+    sessionId: "session-a",
+    documentId: "doc",
+    updateId: "participant-operation",
+    update: originalUpdate,
+    expectedSequence: 0
+  });
+
+  assert.deepEqual(result, { stored: false, duplicate: true, sequence: 7 });
+  const documentLockIndex = calls.findIndex((call) => call.sql.includes("SELECT snapshot_sequence"));
+  const receiptLookupIndex = calls.findIndex((call) => call.sql.includes("SELECT payload_hash, hash_algorithm, sequence"));
+  assert.ok(documentLockIndex >= 0 && receiptLookupIndex > documentLockIndex,
+    "the document row lock must be acquired before checking the idempotency receipt");
+  assert.ok(!calls.some((call) => call.sql.includes("INSERT INTO collaboration_document_updates")));
+  assert.ok(!calls.some((call) => call.sql.includes("INSERT INTO collaboration_document_update_receipts")));
+  assert.ok(!calls.some((call) => call.sql.includes("INSERT INTO collaboration_event_outbox")));
+  assert.ok(!calls.some((call) => call.sql.includes("pg_notify")));
+  assert.equal(calls.at(-2).sql, "COMMIT");
+});
+
 test("Postgres journal rolls back if a document is not initialized", async () => {
   const calls = [];
   const client = {
