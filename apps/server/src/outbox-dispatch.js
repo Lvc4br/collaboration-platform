@@ -37,6 +37,13 @@ export async function runOutboxDispatch({
     throw new TypeError("executionId must be a safe schedule execution identifier.");
   }
 
+  const statementTimeoutRaw = env.COLLABORATION_OUTBOX_DB_STATEMENT_TIMEOUT_MS ?? "5000";
+  const statementTimeoutMs = Number(statementTimeoutRaw);
+  if (!/^[0-9]+$/.test(String(statementTimeoutRaw)) ||
+      !Number.isSafeInteger(statementTimeoutMs) || statementTimeoutMs < 100 || statementTimeoutMs > 20_000) {
+    throw new RangeError("COLLABORATION_OUTBOX_DB_STATEMENT_TIMEOUT_MS must be an integer between 100 and 20000.");
+  }
+
   const transport = createUpstashStreamsTransport({
     url: env.UPSTASH_REDIS_REST_URL,
     token: env.UPSTASH_REDIS_REST_TOKEN,
