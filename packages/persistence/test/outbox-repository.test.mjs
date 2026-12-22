@@ -69,8 +69,9 @@ test("stale worker cannot acknowledge or retry after another worker reclaims an 
 
   assert.equal(calls.length, 2);
   for (const call of calls) {
-    assert.match(call.sql, /locked_by = \$2 AND locked_until > NOW\(\)/);
+    assert.match(call.sql, /locked_by = \$2 AND lease_token = \$3 AND locked_until > NOW\(\)/);
     assert.equal(call.values[1], "gateway-a");
+    assert.equal(call.values[2], "11111111-1111-4111-8111-111111111111");
   }
 });
 
