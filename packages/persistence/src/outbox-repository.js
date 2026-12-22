@@ -1,8 +1,16 @@
+import { randomUUID } from "node:crypto";
+
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 function validateWorkerId(workerId) {
   if (typeof workerId !== "string" || !SAFE_ID.test(workerId)) {
     throw new TypeError("workerId must be a safe identifier.");
+  }
+}
+
+function validateLeaseToken(token) {
+  if (typeof token !== "string" || !/^[0-9a-f-]{36}$/i.test(token)) {
+    throw new TypeError("leaseToken must be a UUID lease fence.");
   }
 }
 
@@ -30,6 +38,7 @@ export class PostgresOutboxRepository {
     validateWorkerId(workerId);
     validateLimit(limit);
     validateDuration(leaseMs, "leaseMs");
+    const leaseToken = randomUUID();
     const result = await this.pool.query(
       `WITH candidates AS (
          SELECT outbox_id
@@ -51,14 +60,15 @@ export class PostgresOutboxRepository {
        )
        UPDATE collaboration_event_outbox AS outbox
        SET locked_by = $2,
+           lease_token = $4,
            locked_until = NOW() + ($3 * INTERVAL '1 millisecond'),
            attempts = attempts + 1
        FROM candidates
        WHERE outbox.outbox_id = candidates.outbox_id
        RETURNING outbox.outbox_id, outbox.event_id, outbox.event_type,
          outbox.aggregate_id, outbox.aggregate_sequence, outbox.payload,
-         outbox.attempts`,
-      [limit, workerId, leaseMs]
+         outbox.attempts, outbox.lease_token`,
+      [limit, workerId, leaseMs, leaseToken]
     );
     return result.rows.map((row) => ({
       outboxId: Number(row.outbox_id),
@@ -67,7 +77,8 @@ export class PostgresOutboxRepository {
       aggregateId: row.aggregate_id,
       sequence: Number(row.aggregate_sequence),
       payload: row.payload,
-      attempts: Number(row.attempts)
+      attempts: Number(row.attempts),
+      leaseToken: row.lease_token
     }));
   }
 
@@ -128,7 +139,7 @@ export class PostgresOutboxRepository {
       await client.query(
         `UPDATE collaboration_event_outbox
          SET dead_lettered_at = NULL, attempts = 0, available_at = NOW(),
-             locked_by = NULL, locked_until = NULL
+             locked_by = NULL, locked_until = NULL, lease_token = NULL
          WHERE outbox_id = $1`,
         [row.outbox_id]
       );
@@ -142,23 +153,26 @@ export class PostgresOutboxRepository {
     }
   }
 
-  async acknowledge({ workerId, eventId } = {}) {
+  async acknowledge({ workerId, eventId, leaseToken } = {}) {
     validateWorkerId(workerId);
     if (typeof eventId !== "string" || !eventId) throw new TypeError("eventId is required.");
+    validateLeaseToken(leaseToken);
     const result = await this.pool.query(
       `UPDATE collaboration_event_outbox
-       SET published_at = NOW(), locked_by = NULL, locked_until = NULL, last_error = NULL
-       WHERE event_id = $1 AND locked_by = $2 AND locked_until > NOW()
+       SET published_at = NOW(), locked_by = NULL, locked_until = NULL,
+           lease_token = NULL, last_error = NULL
+       WHERE event_id = $1 AND locked_by = $2 AND lease_token = $3 AND locked_until > NOW()
          AND published_at IS NULL
        RETURNING event_id`,
-      [eventId, workerId]
+      [eventId, workerId, leaseToken]
     );
     return result.rowCount === 1;
   }
 
-  async retry({ workerId, eventId, delayMs, error, maxAttempts = 12 } = {}) {
+  async retry({ workerId, eventId, leaseToken, delayMs, error, maxAttempts = 12 } = {}) {
     validateWorkerId(workerId);
     if (typeof eventId !== "string" || !eventId) throw new TypeError("eventId is required.");
+    validateLeaseToken(leaseToken);
     validateDuration(delayMs, "delayMs", 3_600_000);
     if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 100) {
       throw new RangeError("maxAttempts must be an integer between 1 and 100.");
@@ -168,14 +182,15 @@ export class PostgresOutboxRepository {
       `UPDATE collaboration_event_outbox
        SET locked_by = NULL,
            locked_until = NULL,
+           lease_token = NULL,
            available_at = CASE WHEN attempts >= $4 THEN available_at
              ELSE NOW() + ($3 * INTERVAL '1 millisecond') END,
            dead_lettered_at = CASE WHEN attempts >= $4 THEN NOW() ELSE NULL END,
            last_error = $5
-       WHERE event_id = $1 AND locked_by = $2 AND locked_until > NOW()
+       WHERE event_id = $1 AND locked_by = $2 AND lease_token = $6 AND locked_until > NOW()
          AND published_at IS NULL
        RETURNING dead_lettered_at`,
-      [eventId, workerId, delayMs, maxAttempts, message]
+      [eventId, workerId, delayMs, maxAttempts, message, leaseToken]
     );
     if (result.rowCount !== 1) return false;
     return { scheduled: result.rows[0].dead_lettered_at == null, deadLettered: result.rows[0].dead_lettered_at != null };
@@ -230,13 +245,13 @@ export async function dispatchOutboxBatch({
           sequence: event.sequence,
           payload: event.payload
         });
-        if (await repository.acknowledge({ workerId, eventId: event.eventId })) summary.published += 1;
+        if (await repository.acknowledge({ workerId, eventId: event.eventId, leaseToken: event.leaseToken })) summary.published += 1;
         else summary.leaseLost += 1;
       } catch (error) {
         const exponential = Math.min(maxRetryMs, baseRetryMs * (2 ** Math.min(event.attempts - 1, 20)));
         const jittered = Math.max(1, Math.floor(exponential * (0.5 + Math.random() * 0.5)));
         const result = await repository.retry({
-          workerId, eventId: event.eventId, delayMs: jittered, error, maxAttempts
+          workerId, eventId: event.eventId, leaseToken: event.leaseToken, delayMs: jittered, error, maxAttempts
         });
         if (result?.deadLettered) summary.deadLettered += 1;
         else if (result?.scheduled) summary.retried += 1;
