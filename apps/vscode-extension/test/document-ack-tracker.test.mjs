@@ -85,6 +85,7 @@ test("real WebSocket ACK timeout preserves the connection and accepts a delayed 
   const tracker = new DocumentAckTracker({ timeoutMs: 35 });
   let firstOperationId;
   let receivedCount = 0;
+  let retryUsedSameId = false;
   let releaseFirstRequest;
   const firstRequest = new Promise(resolve => { releaseFirstRequest = resolve; });
 
@@ -97,8 +98,7 @@ test("real WebSocket ACK timeout preserves the connection and accepts a delayed 
         releaseFirstRequest();
         return;
       }
-      assert.equal(message.payload.operationId, firstOperationId,
-        "retry must retain the original idempotency operation ID");
+      retryUsedSameId = message.payload.operationId === firstOperationId;
       peer.send(JSON.stringify({
         type: "document.update.ack",
         payload: { operationId: firstOperationId, serverSequence: 7 }
@@ -132,5 +132,25 @@ test("real WebSocket ACK timeout preserves the connection and accepts a delayed 
   const retryResult = tracker.wait(operationId, client, sendAttempt);
   assert.equal(await retryResult, true, "the delayed ACK for the idempotent operation confirms its retry");
   assert.equal(receivedCount, 2);
+  assert.equal(retryUsedSameId, true, "retry must retain the original idempotency operation ID");
   assert.equal(tracker.pending.size, 0);
+});
+
+
+test("rejection and protocol error frames settle only their matching operation", () => {
+  const tracker = new DocumentAckTracker({ timeoutMs: 100 });
+  const socket = {};
+  let rejected;
+  let protocolError;
+  const rejectedWait = tracker.wait("rejected-op", socket, async () => true).then(value => { rejected = value; });
+  const errorWait = tracker.wait("protocol-op", socket, async () => true).then(value => { protocolError = value; });
+
+  tracker.handleEvent({ type: "document.update.rejected", payload: { operationId: "rejected-op" } }, socket);
+  tracker.handleEvent({ type: "protocol.error", payload: { operationId: "protocol-op" } }, socket);
+
+  return Promise.all([rejectedWait, errorWait]).then(() => {
+    assert.equal(rejected, false);
+    assert.equal(protocolError, false);
+    assert.equal(tracker.pending.size, 0);
+  });
 });
