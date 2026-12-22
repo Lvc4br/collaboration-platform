@@ -4,6 +4,7 @@ const { createHash, randomUUID } = require("node:crypto");
 const { DocumentSyncManager } = require("./document-sync");
 const { DocumentRecoveryStore } = require("./document-recovery-store");
 const { DocumentTransferReceiver } = require("./document-transfer");
+const { DocumentAckTracker } = require("./document-ack-tracker");
 const { applyParticipantRoles } = require("./participant-roles");
 const { SharedTerminalManager } = require("./shared-terminal-manager");
 const { resolveServerUrl } = require("./server-url");
@@ -84,7 +85,7 @@ class RealtimeConnection {
     this.onTerminalMessage = onTerminalMessage;
     this.transferReceiver = new DocumentTransferReceiver();
     this.sendQueue = Promise.resolve();
-    this.pendingDocumentAcks = new Map();
+    this.documentAcks = new DocumentAckTracker();
     this.socket = null;
     this.stopped = false;
     this.retry = 0;
@@ -192,23 +193,13 @@ class RealtimeConnection {
         } catch (error) { this.onTransferError?.(error); }
       } else if (event.type === "document.update.ack" || event.type === "document.transfer.ack") {
         const operationId = event.payload?.operationId ?? event.payload?.transferId;
-        const pending = this.pendingDocumentAcks.get(operationId);
-        if (pending?.socket === socket) {
-          clearTimeout(pending.timer);
-          this.pendingDocumentAcks.delete(operationId);
-          pending.resolve(true);
-        }
+        this.documentAcks.settle(operationId, socket, true);
         try {
           const result = this.onDocumentMessage?.(event);
           result?.catch?.((error) => this.onTransferError?.(error));
         } catch (error) { this.onTransferError?.(error); }
       } else if (event.type === "document.update.rejected") {
-        const pending = this.pendingDocumentAcks.get(event.payload?.operationId);
-        if (pending?.socket === socket) {
-          clearTimeout(pending.timer);
-          this.pendingDocumentAcks.delete(event.payload.operationId);
-          pending.resolve(false);
-        }
+        this.documentAcks.settle(event.payload?.operationId, socket, false);
         try {
           const result = this.onDocumentMessage?.(event);
           result?.catch?.((error) => this.onTransferError?.(error));
@@ -216,12 +207,7 @@ class RealtimeConnection {
       } else if (event.type.startsWith("document.") || event.type === "protocol.error") {
         if (event.type === "protocol.error") {
           const operationId = event.payload?.transferId ?? event.payload?.operationId;
-          const pending = typeof operationId === "string" ? this.pendingDocumentAcks.get(operationId) : null;
-          if (pending?.socket === socket) {
-            clearTimeout(pending.timer);
-            this.pendingDocumentAcks.delete(operationId);
-            pending.resolve(false);
-          }
+          if (typeof operationId === "string") this.documentAcks.settle(operationId, socket, false);
         }
         try {
           const result = this.onDocumentMessage?.(event);
@@ -235,12 +221,7 @@ class RealtimeConnection {
       // Only the current socket owns the receiver, pending ACKs and retry loop.
       if (this.socket !== socket) return;
       this.transferReceiver.close();
-      for (const [operationId, pending] of this.pendingDocumentAcks) {
-        if (pending.socket !== socket) continue;
-        clearTimeout(pending.timer);
-        this.pendingDocumentAcks.delete(operationId);
-        pending.resolve(false);
-      }
+      this.documentAcks.settleSocket(socket, false);
       if (this.stopped) return;
       this.onState("reconnecting");
       const delay = Math.min(1000 * (2 ** this.retry), 30_000);
@@ -283,27 +264,7 @@ class RealtimeConnection {
   }
 
   waitForDocumentAck(operationId, socket, send) {
-    if (this.pendingDocumentAcks.has(operationId)) return Promise.resolve(false);
-    return new Promise((resolve) => {
-      const pending = { resolve, timer: null, socket };
-      pending.timer = setTimeout(() => {
-        if (this.pendingDocumentAcks.get(operationId) !== pending) return;
-        this.pendingDocumentAcks.delete(operationId);
-        resolve(false);
-      }, 15000);
-      this.pendingDocumentAcks.set(operationId, pending);
-      const settleAsNotSent = () => {
-        // Never let a delayed send callback from an old socket remove a newer
-        // retry that happens to reuse the same idempotency operation ID.
-        if (this.pendingDocumentAcks.get(operationId) !== pending) return;
-        clearTimeout(pending.timer);
-        this.pendingDocumentAcks.delete(operationId);
-        pending.resolve(false);
-      };
-      Promise.resolve(send()).then((sent) => {
-        if (!sent) settleAsNotSent();
-      }).catch(settleAsNotSent);
-    });
+    return this.documentAcks.wait(operationId, socket, send);
   }
 
   sendDocumentUpdate(documentId, update, clientSequence, operationId) {
@@ -359,6 +320,7 @@ class RealtimeConnection {
   stop() {
     this.stopped = true;
     this.transferReceiver.close();
+    this.documentAcks.clear();
     if (this.timer) clearTimeout(this.timer);
     if (this.socket && this.socket.readyState < WebSocket.CLOSING) {
       this.socket.close(1000, "Extension session ended.");
