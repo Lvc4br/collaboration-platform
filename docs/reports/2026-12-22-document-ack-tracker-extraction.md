@@ -41,3 +41,13 @@ Important idempotency detail: a delayed ACK received on the same current socket 
 1. Run the extension test suite when the user confirms CI/build resources are available.
 2. Add or run a WebSocket-level integration test covering the actual 15-second `RealtimeConnection` timeout, reconnect, late ACK delivery, and duplicate server ACK behavior.
 3. Confirm ACK/rejection event payload validation and server idempotency behavior end-to-end.
+
+## WebSocket frame integration follow-up
+
+The ACK tracker now parses realtime frames and routes `document.update.ack`, `document.transfer.ack`, `document.update.rejected`, and operation-scoped `protocol.error` events using the socket identity supplied by the extension's current socket message handler. The extension still performs its existing stale-socket guard before passing a frame to the tracker.
+
+An additional real-WebSocket test was written using the extension's existing `ws` dependency. It opens a loopback WebSocket server/client, withholds the first ACK until the client's 35 ms ACK timeout expires, verifies the connection remains open, retries using the same operation ID, and then sends the delayed ACK. This models the server's idempotent confirmation arriving during a retry; the ACK is valid because both attempts represent the same durable logical operation.
+
+Additional test coverage also routes rejection and protocol-error frames to the matching pending operation.
+
+These tests are **written but not executed**. They exercise the tracker over a real WebSocket transport, but do not instantiate the full VS Code extension host or the production server's realtime handler. End-to-end validation against the server remains outstanding.
