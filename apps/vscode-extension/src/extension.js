@@ -193,7 +193,6 @@ class RealtimeConnection {
           result?.catch?.((error) => this.onTransferError?.(error));
         } catch (error) { this.onTransferError?.(error); }
       } else if (event.type === "document.update.ack" || event.type === "document.transfer.ack") {
-        const operationId = event.payload?.operationId ?? event.payload?.transferId;
         try {
           const result = this.onDocumentMessage?.(event);
           result?.catch?.((error) => this.onTransferError?.(error));
@@ -204,9 +203,6 @@ class RealtimeConnection {
           result?.catch?.((error) => this.onTransferError?.(error));
         } catch (error) { this.onTransferError?.(error); }
       } else if (event.type.startsWith("document.") || event.type === "protocol.error") {
-        if (event.type === "protocol.error") {
-          const operationId = event.payload?.transferId ?? event.payload?.operationId;
-        }
         try {
           const result = this.onDocumentMessage?.(event);
           result?.catch?.((error) => this.onTransferError?.(error));
