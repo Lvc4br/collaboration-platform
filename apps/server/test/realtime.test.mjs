@@ -2751,6 +2751,38 @@ test("outbox dispatch endpoint requires a bearer secret and returns dispatch res
   }
 });
 
+test("outbox dispatch queue accepts a later trigger after a failed dispatch", async () => {
+  let calls = 0;
+  let signalFirstAttempt;
+  const firstAttempt = new Promise((resolve) => { signalFirstAttempt = resolve; });
+  let signalRetry;
+  const retryAttempt = new Promise((resolve) => { signalRetry = resolve; });
+  const dispatchOutbox = async () => {
+    calls += 1;
+    if (calls === 1) {
+      signalFirstAttempt();
+      throw new Error("temporary outbox transport failure");
+    }
+    signalRetry();
+    return { claimed: 1, published: 1, retried: 0, deadLettered: 0, leaseLost: 0 };
+  };
+  const env = await setup({ dispatchOutbox });
+  let socket;
+  try {
+    await firstAttempt;
+    const host = await createSession(env.baseUrl);
+    socket = connect(env.wsUrl, host.accessToken);
+    await once(socket, "open");
+    await nextMessage(socket, "outbox retry host snapshot");
+    await retryAttempt;
+    assert.equal(calls, 2,
+      "a rejected dispatch must not leave the serialized dispatch queue permanently rejected");
+  } finally {
+    socket?.terminate();
+    await env.close();
+  }
+});
+
 test("realtime gateway opportunistically dispatches outbox after presence joins", async () => {
   let calls = 0;
   const waiters = [];
