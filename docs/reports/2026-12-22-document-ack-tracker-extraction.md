@@ -40,8 +40,7 @@ Important idempotency detail: a delayed ACK received on the same current socket 
 
 1. Run the extension test suite when the user confirms CI/build resources are available.
 2. Execute the new real-WebSocket test when local/CI test resources are released; its 35 ms timeout is a deterministic test override, while production retains the 15-second default.
-3. Add a test that instantiates the production realtime server handler and verifies its durable idempotency response across duplicate `operationId` submissions.
-4. Validate reconnect behavior through the full VS Code extension host and production server, including stale-socket frames.
+3. Validate reconnect behavior through the full VS Code extension host and production server, including stale-socket frames.
 
 ## WebSocket frame integration follow-up
 
@@ -52,3 +51,15 @@ An additional real-WebSocket test was written using the extension's existing `ws
 Additional test coverage also routes rejection and protocol-error frames to the matching pending operation.
 
 These tests are **written but not executed**. They exercise the tracker over a real WebSocket transport, but do not instantiate the full VS Code extension host or the production server's realtime handler. End-to-end validation against the server remains outstanding.
+
+## Server-side idempotency review
+
+The production realtime handler derives the document update receipt key from the authenticated participant ID and the client `operationId`. The document repository stores a payload hash and original server sequence for that receipt. A retry with the same key and same bytes returns the original sequence; a retry with the same key and different bytes is rejected by the repository rather than appended.
+
+The existing realtime integration test already covers the successful duplicate case: the second submission receives the original ACK sequence and the durable journal still contains one update. A new regression test, `reusing a document operation ID with different content is rejected without a second append`, covers conflicting payload reuse: it expects `document.update.rejected` and verifies that the durable journal remains a single entry.
+
+- Server idempotency implementation inspected; no production code change was needed.
+- Regression test added; **not executed**.
+- Existing duplicate-success integration test remains in place; **not executed**.
+- This server test uses the in-memory document repository. PostgreSQL-backed behavior is implemented with a durable receipt table and hash check, but was not exercised here.
+- Full extension-host reconnect and multi-gateway production validation remain outstanding.
