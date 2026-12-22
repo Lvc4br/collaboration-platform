@@ -3,7 +3,7 @@ import { validateCollaborationEvent } from "./event-transport.js";
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const STREAM_ID = /^\d+-\d+$/;
 
-function validateOptions({ url, token, streamKey, maxLength, batchSize, pollIntervalMs, gapCheckIntervalMs, pubSubEnabled, wakeupChannel, fetchImpl }) {
+function validateOptions({ url, token, streamKey, maxLength, batchSize, pollIntervalMs, gapCheckIntervalMs, requestTimeoutMs, pubSubEnabled, wakeupChannel, fetchImpl }) {
   let parsed;
   try { parsed = new URL(url); } catch {
     throw new TypeError("url must be a valid HTTP(S) URL.");
@@ -31,6 +31,9 @@ function validateOptions({ url, token, streamKey, maxLength, batchSize, pollInte
   }
   if (!Number.isSafeInteger(gapCheckIntervalMs) || gapCheckIntervalMs < 1_000 || gapCheckIntervalMs > 600_000) {
     throw new RangeError("gapCheckIntervalMs must be between 1000 and 600000.");
+  }
+  if (!Number.isSafeInteger(requestTimeoutMs) || requestTimeoutMs < 100 || requestTimeoutMs > 120_000) {
+    throw new RangeError("requestTimeoutMs must be between 100 and 120000.");
   }
   if (typeof pubSubEnabled !== "boolean") throw new TypeError("pubSubEnabled must be a boolean.");
   if (typeof wakeupChannel !== "string" || !wakeupChannel.trim() || wakeupChannel.length > 256) {
@@ -123,32 +126,46 @@ export function createUpstashStreamsTransport({
   batchSize = 100,
   pollIntervalMs = 15_000,
   gapCheckIntervalMs = 60_000,
+  requestTimeoutMs = 10_000,
   pubSubEnabled = false,
   wakeupChannel = streamKey + ':wakeup',
   fetchImpl = globalThis.fetch
 } = {}) {
-  const baseUrl = validateOptions({ url, token, streamKey, maxLength, batchSize, pollIntervalMs, gapCheckIntervalMs, pubSubEnabled, wakeupChannel, fetchImpl });
+  const baseUrl = validateOptions({ url, token, streamKey, maxLength, batchSize, pollIntervalMs, gapCheckIntervalMs, requestTimeoutMs, pubSubEnabled, wakeupChannel, fetchImpl });
   const subscribers = new Map();
   let closed = false;
   let closePromise = null;
 
   async function command(parts) {
-    const response = await fetchImpl(baseUrl, {
-      method: "POST",
-      headers: {
-        authorization: "Bearer " + token,
-        "content-type": "application/json"
-      },
-      body: JSON.stringify(parts)
-    });
-    let body;
-    try { body = await response.json(); } catch {
-      throw new Error("Upstash REST API returned a non-JSON response.");
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), requestTimeoutMs);
+    timeout.unref?.();
+    try {
+      const response = await fetchImpl(baseUrl, {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + token,
+          "content-type": "application/json"
+        },
+        body: JSON.stringify(parts),
+        signal: controller.signal
+      });
+      let body;
+      try { body = await response.json(); } catch {
+        throw new Error("Upstash REST API returned a non-JSON response.");
+      }
+      if (!response.ok || body?.error) {
+        throw new Error("Upstash Redis command failed: " + String(body?.error ?? response.statusText ?? response.status));
+      }
+      return body?.result;
+    } catch (error) {
+      if (controller.signal.aborted) {
+        throw new Error("Upstash Redis command timed out after " + requestTimeoutMs + "ms.");
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeout);
     }
-    if (!response.ok || body?.error) {
-      throw new Error("Upstash Redis command failed: " + String(body?.error ?? response.statusText ?? response.status));
-    }
-    return body?.result;
   }
 
   async function captureCursor() {
