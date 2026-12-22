@@ -126,6 +126,7 @@ class RealtimeConnection {
       // Ignore frames from superseded connections; they must not mutate the
       // current session state or resolve operations sent on a newer socket.
       if (this.socket !== socket) return;
+      this.documentAcks.handleFrame(raw, socket);
       let event;
       try { event = JSON.parse(raw.toString()); } catch { return; }
       if (event.type === "session.snapshot" && Array.isArray(event.participants)) {
@@ -193,13 +194,11 @@ class RealtimeConnection {
         } catch (error) { this.onTransferError?.(error); }
       } else if (event.type === "document.update.ack" || event.type === "document.transfer.ack") {
         const operationId = event.payload?.operationId ?? event.payload?.transferId;
-        this.documentAcks.settle(operationId, socket, true);
         try {
           const result = this.onDocumentMessage?.(event);
           result?.catch?.((error) => this.onTransferError?.(error));
         } catch (error) { this.onTransferError?.(error); }
       } else if (event.type === "document.update.rejected") {
-        this.documentAcks.settle(event.payload?.operationId, socket, false);
         try {
           const result = this.onDocumentMessage?.(event);
           result?.catch?.((error) => this.onTransferError?.(error));
@@ -207,7 +206,6 @@ class RealtimeConnection {
       } else if (event.type.startsWith("document.") || event.type === "protocol.error") {
         if (event.type === "protocol.error") {
           const operationId = event.payload?.transferId ?? event.payload?.operationId;
-          if (typeof operationId === "string") this.documentAcks.settle(operationId, socket, false);
         }
         try {
           const result = this.onDocumentMessage?.(event);
