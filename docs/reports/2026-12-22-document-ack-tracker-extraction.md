@@ -75,3 +75,21 @@ Limitations:
 - No live PostgreSQL concurrency test or multi-gateway stress test has been run.
 - Real PostgreSQL verification remains a release gate and must be run when test/CI resources are available.
 - Tests remain **written but not executed**; no Actions, build, package, deploy, or release was run.
+
+
+## Gateway crash and outbox recovery review
+
+Reviewed the realtime write path and durable event path:
+
+- A document update is committed with its journal row, idempotency receipt, and `document.updated` outbox row in the same PostgreSQL transaction. `pg_notify` is issued from that transaction; it is a wake-up signal, not the durable event itself.
+- The gateway acknowledges the operation after the append transaction returns, then updates its local Yjs replica and requests outbox dispatch. A process crash between commit and local replica mutation therefore does not erase the committed update or its outbox record; a restarted gateway reconstructs the document from the durable snapshot/journal.
+- Other gateways reconcile from `getDocumentState()` when they consume a committed event, and evict cached replicas if authoritative reconciliation fails. Existing tests already cover out-of-order/duplicate events and a commit racing with replica registration.
+- `requestOutboxDispatch()` serializes dispatch calls and absorbs a rejected call so a later trigger can still run. The next triggers include subsequent document/presence activity and the periodic presence maintenance loop. This is opportunistic recovery, not a substitute for an independently scheduled dispatcher.
+
+Added regression test: `outbox dispatch queue accepts a later trigger after a failed dispatch`. It forces the initial dispatch attempt to reject, then causes a subsequent presence join to request dispatch again and verifies the queue proceeds.
+
+Limitations and remaining risks:
+- The new regression test is **written but not executed**.
+- The test verifies recovery after a rejected promise, not recovery from a dispatcher that remains pending forever. A never-settling dispatch promise would hold the serialized queue; production dispatch timeout/lease bounds must be verified in the concrete dispatcher implementation.
+- No live PostgreSQL crash/restart test, Redis/PostgreSQL notification-loss test, multi-gateway process test, or outbox lease-expiry test was run.
+- The outbox row is durable only if the production deployment has `outboxEnabled: true` and a functioning dispatcher/consumer. Deployment configuration still needs an explicit verification gate.
