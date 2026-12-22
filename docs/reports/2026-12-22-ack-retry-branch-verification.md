@@ -70,3 +70,20 @@ O arquivo `document-sync.test.mjs` contém:
 - Nenhum runtime foi alterado nesta atividade.
 - Nenhum PR foi mesclado, fechado ou retargeteado.
 - Nenhum workflow, build, VSIX ou deploy foi disparado.
+
+
+## Atualização — teste de retry com conexão ativa
+
+Após a revisão, foi atualizado `apps/vscode-extension/test/document-sync.test.mjs`:
+- O teste anteriormente chamado `automatically retries a transient send failure with the same operation ID` agora é `automatically retries an ACK timeout while the transport remains connected`.
+- O fixture passou a expor `isConnected()` para permitir verificar explicitamente que a conexão continua ativa.
+- O cenário mantém a conexão marcada como ativa, simula a primeira operação sem confirmação (`false`), aguarda o retry automático e confirma que a segunda tentativa reutiliza o mesmo `operationId`.
+- O teste confirma que a fila pendente é limpa após a confirmação simulada.
+
+**Limite da evidência:** este é um teste de unidade do gerenciador de sincronização. Ele simula o resultado de envio sem ACK, mas não instancia um WebSocket real/falso para aguardar o timer de 15 segundos de `RealtimeConnection.waitForDocumentAck`. Portanto, o teste integrado ponta a ponta continua pendente.
+
+Commits:
+- `3ad0bad45403938e25021ebf2b1f071b382e540f` — cenário de retry com conexão ativa.
+- `140aabf87cd6ad1c70c958d5e4d6400bc6261ac5` — helper de estado da conexão no fixture.
+
+O teste foi escrito e o arquivo foi relido pela API do GitHub; não foi executado.
