@@ -214,6 +214,7 @@ export function attachRealtime(server, {
   let presenceEventsHealthy = typeof presenceRepository.subscribe !== "function";
   let closePromise;
   let gatewayCleanupPromise = Promise.resolve();
+  let recoveryGeneration = 0;
 
   function trackPersistenceTask(task) {
     const tracked = Promise.resolve(task);
@@ -412,6 +413,7 @@ export function attachRealtime(server, {
   }
 
   function closeRealtimeClientsForEventLoss() {
+    if (!isClosing) recoveryGeneration += 1;
     for (const socket of wss.clients) socket.terminate();
     rooms.clear();
     // A failure callback can run while a document write or durable fan-out
@@ -1605,12 +1607,19 @@ export function attachRealtime(server, {
           await closeRealtimeClientsForEventLoss();
         })()),
         onReady: () => trackPersistenceTask((async () => {
-          // The durable stream can recover before PostgreSQL cleanup does.
-          // Do not reopen the gateway until stale leases are definitely gone.
-          await gatewayCleanupPromise;
-          if (!isClosing) {
+          // The durable stream can recover while one or more recovery cleanups
+          // are queued. Re-read the generation and cleanup barrier after each
+          // await so an older readiness callback cannot reopen admission while
+          // a newer event-loss or stream-gap cleanup is still in flight.
+          while (!isClosing) {
+            const generation = recoveryGeneration;
+            const cleanup = gatewayCleanupPromise;
+            await cleanup;
+            if (isClosing) return;
+            if (generation !== recoveryGeneration || cleanup !== gatewayCleanupPromise) continue;
             documentEventsHealthy = true;
             presenceEventsHealthy = true;
+            return;
           }
         })()),
         onGap: ({ captureCursor }) => trackPersistenceTask((async () => {
