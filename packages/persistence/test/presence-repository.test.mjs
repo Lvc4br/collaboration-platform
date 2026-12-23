@@ -861,3 +861,47 @@ test("Postgres presence repository can disable outbox writes while retaining LIS
   assert.ok(calls.some((call) => call.sql.includes("pg_notify('collaboration_presence_events'")));
   assert.equal(calls.some((call) => call.sql.includes("INSERT INTO collaboration_event_outbox")), false);
 });
+
+
+test("in-memory gateway removal clears only that gateway activity and awareness leases", async () => {
+  const repository = new InMemoryPresenceRepository();
+  const first = lease();
+  const second = lease({ gatewayId: gatewayB, connectionId: connectionB });
+  await repository.joinPresence(first);
+  await repository.joinPresence(second);
+
+  for (const [connection, state] of [
+    [first, "focused"],
+    [second, "idle"]
+  ]) {
+    assert.equal(await repository.setActivity({
+      ...connection,
+      state,
+      cursor: { documentUri: "file:///workspace/main.js", line: state === "idle" ? 8 : 2, character: 1 }
+    }), true);
+    assert.equal(await repository.setAwareness({
+      ...connection,
+      documentId: "src-main.ts",
+      state: { cursor: { line: state === "idle" ? 8 : 2, character: 1 } }
+    }), true);
+  }
+
+  assert.equal(await repository.removeGateway({ gatewayId: gatewayA }), 1);
+  assert.deepEqual(await repository.listActive({ sessionId }), [{
+    participantId,
+    displayName: "Luca",
+    role: "editor",
+    connections: 1,
+    state: "idle",
+    cursor: { documentUri: "file:///workspace/main.js", line: 8, character: 1 }
+  }]);
+  assert.deepEqual(await repository.listAwareness({ sessionId, documentId: "src-main.ts" }), [{
+    participantId,
+    state: { cursor: { line: 8, character: 1 } },
+    updatedAt: (await repository.listAwareness({ sessionId, documentId: "src-main.ts" }))[0].updatedAt
+  }]);
+
+  assert.equal(await repository.removeGateway({ gatewayId: gatewayB }), 1);
+  assert.deepEqual(await repository.listActive({ sessionId }), []);
+  assert.deepEqual(await repository.listAwareness({ sessionId, documentId: "src-main.ts" }), []);
+});
