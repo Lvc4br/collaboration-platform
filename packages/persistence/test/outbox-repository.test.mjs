@@ -48,7 +48,7 @@ test("outbox acknowledge and retry require current lease ownership", async () =>
   assert.equal(calls[1].values[5], "22222222-2222-4222-8222-222222222222");
 });
 
-test("stale worker cannot acknowledge or retry after another worker reclaims an expired lease", async () => {
+test("stale attempt cannot finalize a renewed lease held by the same worker identity", async () => {
   const calls = [];
   const repository = new PostgresOutboxRepository({
     async query(sql, values) {
@@ -57,8 +57,8 @@ test("stale worker cannot acknowledge or retry after another worker reclaims an 
     }
   });
 
-  // Worker A's lease expires; worker B has claimed the event. The ownership
-  // predicate must reject both late finalization attempts from worker A.
+  // The same worker identity has reclaimed the row with a fresh lease token.
+  // A delayed first attempt must not finalize that newer lease.
   assert.equal(await repository.acknowledge({
     workerId: "gateway-a", eventId: "event-reclaimed", leaseToken: "11111111-1111-4111-8111-111111111111"
   }), false);
@@ -292,8 +292,8 @@ test("dispatcher waits for sibling events before propagating a retry persistence
   const repository = {
     async claim() {
       return [
-        { eventId: "event-fails", type: "document.updated", aggregateId: "a", sequence: 1, payload: {}, attempts: 1 },
-        { eventId: "event-sibling", type: "document.updated", aggregateId: "b", sequence: 1, payload: {}, attempts: 1 }
+        { eventId: "event-fails", type: "document.updated", aggregateId: "a", sequence: 1, payload: {}, attempts: 1, leaseToken: "99999999-9999-4999-8999-999999999999" },
+        { eventId: "event-sibling", type: "document.updated", aggregateId: "b", sequence: 1, payload: {}, attempts: 1, leaseToken: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }
       ];
     },
     async acknowledge({ eventId }) {
