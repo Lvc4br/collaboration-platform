@@ -78,3 +78,68 @@ test("migration runner rejects edits to an already-applied migration", async () 
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+
+test("migration failure rolls back the entire batch and releases its client", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "collab-migrations-"));
+  const migrationFailure = new Error("second migration failed");
+  const statements = [];
+  let releaseCalls = 0;
+  let transactionOpen = false;
+  const client = {
+    async query(sql) {
+      const normalized = sql.trim();
+      statements.push(normalized);
+      if (normalized === "BEGIN") transactionOpen = true;
+      if (normalized === "COMMIT") transactionOpen = false;
+      if (normalized === "ROLLBACK") transactionOpen = false;
+      if (normalized.startsWith("CREATE TABLE second_table")) throw migrationFailure;
+      return { rows: [] };
+    },
+    release() { releaseCalls += 1; }
+  };
+  const pool = { async connect() { return client; } };
+
+  try {
+    await writeFile(join(directory, "001_first.sql"), "CREATE TABLE first_table (id INT);");
+    await writeFile(join(directory, "002_second.sql"), "CREATE TABLE second_table (id INT);");
+
+    await assert.rejects(runMigrations(pool, { directory }), (error) => error === migrationFailure);
+    assert.ok(statements.indexOf("CREATE TABLE first_table (id INT);") <
+      statements.indexOf("CREATE TABLE second_table (id INT);"));
+    assert.ok(statements.includes("ROLLBACK"));
+    assert.equal(statements.includes("COMMIT"), false);
+    assert.equal(transactionOpen, false);
+    assert.equal(releaseCalls, 1);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("migration runner preserves the migration error when rollback also fails", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "collab-migrations-"));
+  const migrationFailure = new Error("migration statement failed");
+  const rollbackFailure = new Error("rollback connection failed");
+  const statements = [];
+  let releaseCalls = 0;
+  const client = {
+    async query(sql) {
+      const normalized = sql.trim();
+      statements.push(normalized);
+      if (normalized.startsWith("CREATE TABLE broken_table")) throw migrationFailure;
+      if (normalized === "ROLLBACK") throw rollbackFailure;
+      return { rows: [] };
+    },
+    release() { releaseCalls += 1; }
+  };
+  const pool = { async connect() { return client; } };
+
+  try {
+    await writeFile(join(directory, "001_broken.sql"), "CREATE TABLE broken_table (id INT);");
+    await assert.rejects(runMigrations(pool, { directory }), (error) => error === migrationFailure);
+    assert.ok(statements.includes("ROLLBACK"));
+    assert.equal(releaseCalls, 1);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
