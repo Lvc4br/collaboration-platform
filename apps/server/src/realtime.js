@@ -1384,62 +1384,62 @@ export function attachRealtime(server, {
 
   server.on("upgrade", (request, socket, head) => {
     const upgradeTask = (async () => {
-    if (isClosing || !documentEventsHealthy || !presenceEventsHealthy) {
-      socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
-      socket.destroy();
-      return;
-    }
-    let url;
-    try { url = new URL(request.url ?? "/", "http://127.0.0.1"); }
-    catch { socket.write("HTTP/1.1 400 Bad Request\r\n\r\n"); socket.destroy(); return; }
-    if (url.pathname !== "/v1/realtime") {
-      socket.write("HTTP/1.1 404 Not Found\r\n\r\n"); socket.destroy(); return;
-    }
-    // Browser WebSocket clients always send Origin. Native VS Code/self-hosted
-    // clients may omit it; when present, require an exact configured origin.
-    const origin = request.headers.origin;
-    if (origin !== undefined && !allowedOriginSet.has(origin)) {
-      socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
-      socket.destroy();
-      return;
-    }
-    const token = readBearer(request);
-    if (!token) {
-      socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n"); socket.destroy(); return;
-    }
-    if (pendingUpgrades >= maxPendingUpgrades) {
-      socket.write("HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nConnection: close\r\n\r\n");
-      socket.destroy();
-      return;
-    }
-    pendingUpgrades += 1;
-    pendingUpgradeSockets.add(socket);
-    try {
-      const accessTokenHash = hashToken(token);
-      const identity = await repository.getAccessIdentity(accessTokenHash);
-      const session = identity ? await repository.getSession(identity.sessionId) : null;
-      if (isClosing || socket.destroyed) return;
-      if (!identity || !session || session.status !== "active" ||
-          !session.participants.some((item) => item.id === identity.participantId)) {
-        socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+      if (isClosing || !documentEventsHealthy || !presenceEventsHealthy) {
+        socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
         socket.destroy();
         return;
       }
-      wss.handleUpgrade(request, socket, head, (client) => {
-        const connectionTask = handleConnection(client, identity, session, accessTokenHash)
-          .catch(() => client.close(1011, "Realtime connection initialization failed."));
-        pendingConnectionTasks.add(connectionTask);
-        void connectionTask.finally(() => pendingConnectionTasks.delete(connectionTask));
-      });
-    } catch {
-      if (!socket.destroyed) {
-        socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
-        socket.destroy();
+      let url;
+      try { url = new URL(request.url ?? "/", "http://127.0.0.1"); }
+      catch { socket.write("HTTP/1.1 400 Bad Request\r\n\r\n"); socket.destroy(); return; }
+      if (url.pathname !== "/v1/realtime") {
+        socket.write("HTTP/1.1 404 Not Found\r\n\r\n"); socket.destroy(); return;
       }
-    } finally {
-      pendingUpgrades -= 1;
-      pendingUpgradeSockets.delete(socket);
-    }
+      // Browser WebSocket clients always send Origin. Native VS Code/self-hosted
+      // clients may omit it; when present, require an exact configured origin.
+      const origin = request.headers.origin;
+      if (origin !== undefined && !allowedOriginSet.has(origin)) {
+        socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      const token = readBearer(request);
+      if (!token) {
+        socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n"); socket.destroy(); return;
+      }
+      if (pendingUpgrades >= maxPendingUpgrades) {
+        socket.write("HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nConnection: close\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      pendingUpgrades += 1;
+      pendingUpgradeSockets.add(socket);
+      try {
+        const accessTokenHash = hashToken(token);
+        const identity = await repository.getAccessIdentity(accessTokenHash);
+        const session = identity ? await repository.getSession(identity.sessionId) : null;
+        if (isClosing || socket.destroyed) return;
+        if (!identity || !session || session.status !== "active" ||
+            !session.participants.some((item) => item.id === identity.participantId)) {
+          socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+          socket.destroy();
+          return;
+        }
+        wss.handleUpgrade(request, socket, head, (client) => {
+          const connectionTask = handleConnection(client, identity, session, accessTokenHash)
+            .catch(() => client.close(1011, "Realtime connection initialization failed."));
+          pendingConnectionTasks.add(connectionTask);
+          void connectionTask.finally(() => pendingConnectionTasks.delete(connectionTask));
+        });
+      } catch {
+        if (!socket.destroyed) {
+          socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
+          socket.destroy();
+        }
+      } finally {
+        pendingUpgrades -= 1;
+        pendingUpgradeSockets.delete(socket);
+      }
     })();
     pendingUpgradeTasks.add(upgradeTask);
     void upgradeTask.catch(() => {
