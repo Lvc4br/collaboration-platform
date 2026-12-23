@@ -292,3 +292,6 @@ Added regression coverage in `packages/persistence/test/migrate.test.mjs`:
 - The migration statement and ROLLBACK both fail: the original migration failure remains the surfaced error and the client release is still attempted exactly once.
 
 This locks down the existing all-or-nothing migration behavior; no migration SQL or production migration-runner code was changed. Tests are **written, not executed**. The mock verifies call ordering and cleanup attempts, not PostgreSQL transactional semantics on a live server.
+
+
+Runtime-level startup coverage was also added: when the migration transaction cannot begin, `createRuntimeServer` must attempt ROLLBACK, release the migration client, close the partially initialized PostgreSQL pool, and surface the original startup failure. This test uses an injected Pool double and does not run a database migration against a live service.
