@@ -205,6 +205,7 @@ export function attachRealtime(server, {
   const pendingConnectionTasks = new Set();
   const socketCloseTasks = new Set();
   const socketCloseFailures = [];
+  const pendingPersistenceTasks = new Set();
   const documents = new Map();
   const documentLoads = new Map();
   let isClosing = false;
@@ -213,6 +214,22 @@ export function attachRealtime(server, {
   let presenceEventsHealthy = typeof presenceRepository.subscribe !== "function";
   let closePromise;
   let gatewayCleanupPromise = Promise.resolve();
+
+  function trackPersistenceTask(task) {
+    const tracked = Promise.resolve(task);
+    pendingPersistenceTasks.add(tracked);
+    void tracked.then(
+      () => pendingPersistenceTasks.delete(tracked),
+      () => pendingPersistenceTasks.delete(tracked)
+    );
+    return tracked;
+  }
+
+  async function drainPersistenceTasks() {
+    while (pendingPersistenceTasks.size > 0) {
+      await Promise.allSettled([...pendingPersistenceTasks]);
+    }
+  }
 
   function requestOutboxDispatch() {
     if (typeof dispatchOutbox !== "function") return;
@@ -297,7 +314,7 @@ export function attachRealtime(server, {
 
   async function syncPresence(sessionId, except) {
     const previous = presenceSyncQueues.get(sessionId) ?? Promise.resolve();
-    const operation = previous.then(async () => {
+    const operation = trackPersistenceTask(previous.then(async () => {
       const room = rooms.get(sessionId);
       if (!room || room.size === 0) {
         knownPresenceBySession.delete(sessionId);
@@ -307,7 +324,7 @@ export function attachRealtime(server, {
       if (isClosing || rooms.get(sessionId) !== room) return [];
       applyPresenceSnapshot(sessionId, online, except);
       return online;
-    });
+    }));
     const settled = operation.catch(() => {});
     presenceSyncQueues.set(sessionId, settled);
     try {
@@ -323,7 +340,7 @@ export function attachRealtime(server, {
     // Notifications are wake-up signals and can be delivered concurrently.
     // Serialize authoritative snapshots per document so an older read cannot
     // overwrite a newer awareness state after completing out of order.
-    const operation = (entry.awarenessQueue ?? Promise.resolve()).then(async () => {
+    const operation = trackPersistenceTask((entry.awarenessQueue ?? Promise.resolve()).then(async () => {
       if (isClosing || !documents.has(documentKey(sessionId, documentId))) return;
       const online = await presenceRepository.listAwareness({ sessionId, documentId });
       const active = new Map(online.map((item) => [item.participantId, item.state]));
@@ -350,7 +367,7 @@ export function attachRealtime(server, {
           payload: { documentId, state: item.state }
         }), except);
       }
-    });
+    }));
     entry.awarenessQueue = operation.catch(() => {});
     return operation;
   }
@@ -387,9 +404,9 @@ export function attachRealtime(server, {
   }
 
   function removeGatewayPresence() {
-    const cleanup = gatewayCleanupPromise.catch(() => {}).then(() =>
+    const cleanup = trackPersistenceTask(gatewayCleanupPromise.catch(() => {}).then(() =>
       presenceRepository.removeGateway({ gatewayId })
-    );
+    ));
     gatewayCleanupPromise = cleanup;
     return cleanup;
   }
@@ -408,9 +425,9 @@ export function attachRealtime(server, {
     // Keep failures observable to readiness checks. A later recovery attempt
     // starts after the failed attempt settles instead of inheriting a rejected
     // queue or silently reopening the gateway.
-    const cleanup = removeGatewayPresence().then(() => {
+    const cleanup = trackPersistenceTask(removeGatewayPresence().then(() => {
       requestOutboxDispatch();
-    });
+    }));
     gatewayCleanupPromise = cleanup;
     return cleanup;
   }
@@ -435,7 +452,7 @@ export function attachRealtime(server, {
       if (loadedDocumentCount >= MAX_DOCUMENTS_PER_SESSION) {
         throw new RangeError("Session document limit reached.");
       }
-      loading = (async () => {
+      loading = trackPersistenceTask((async () => {
         const shared = createSharedDocument({ guid: key });
         try {
           await documentRepository.ensureDocument({ sessionId, documentId });
@@ -496,7 +513,7 @@ export function attachRealtime(server, {
           shared.destroy();
           throw error;
         }
-      })().finally(() => documentLoads.delete(key));
+      })().finally(() => documentLoads.delete(key)));
       documentLoads.set(key, loading);
     }
     return loading;
@@ -559,8 +576,9 @@ export function attachRealtime(server, {
       // subscribers would leave it in the document cache, allowing a reconnect
       // to receive stale state. Evict all gateway replicas and force clients to
       // rebuild from the authoritative repository on their next connection.
-      closeRealtimeClientsForEventLoss();
-    });
+      await closeRealtimeClientsForEventLoss();
+    }));
+    entry.writeQueue = trackPersistenceTask(entry.writeQueue);
     await entry.writeQueue;
   }
 
@@ -602,7 +620,7 @@ export function attachRealtime(server, {
   }
 
   function enqueueDocumentWrite(entry, operation) {
-    const result = entry.writeQueue.then(operation);
+    const result = trackPersistenceTask(entry.writeQueue.then(operation));
     entry.writeQueue = result.catch(() => {});
     return result;
   }
@@ -1736,6 +1754,12 @@ export function attachRealtime(server, {
         if (eventTransport) {
           await attemptShutdownStep("event transport", () => eventTransport.close());
         }
+        // Event transports other than the PostgreSQL listener may not await
+        // their in-flight callbacks on unsubscribe. Join all gateway-owned
+        // persistence work after every source of new callbacks has detached.
+        await drainPersistenceTasks();
+        await attemptShutdownStep("gateway presence cleanup", () => gatewayCleanupPromise);
+        await outboxDispatchQueue;
         for (const entry of documents.values()) entry.shared.destroy();
         documents.clear();
         documentLoads.clear();
