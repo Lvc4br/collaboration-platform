@@ -4141,3 +4141,81 @@ test("realtime shutdown drains outbox work enqueued by subscription cleanup call
     await env.close();
   }
 });
+
+
+test("realtime shutdown drains durable document fan-out callbacks from non-draining transports", { timeout: 10000 }, async () => {
+  const baseDocuments = new InMemoryDocumentRepository();
+  let subscription;
+  let stateReads = 0;
+  let signalRead;
+  let releaseRead;
+  const blockedReadStarted = new Promise((resolve) => { signalRead = resolve; });
+  const blockedReadGate = new Promise((resolve) => { releaseRead = resolve; });
+  const documentRepository = {
+    ensureDocument: (input) => baseDocuments.ensureDocument(input),
+    async getDocumentState(input) {
+      stateReads += 1;
+      if (stateReads === 3) {
+        signalRead();
+        await blockedReadGate;
+        return { snapshot: null, updates: [], sequence: 1 };
+      }
+      return baseDocuments.getDocumentState(input);
+    },
+    getDocumentSnapshot: (input) => baseDocuments.getDocumentSnapshot(input),
+    getUpdates: (input) => baseDocuments.getUpdates(input),
+    appendUpdate: (input) => baseDocuments.appendUpdate(input),
+    compactDocument: (input) => baseDocuments.compactDocument(input),
+    storeSnapshot: (input) => baseDocuments.storeSnapshot(input),
+    async subscribe() { return async () => {}; }
+  };
+  const eventTransport = {
+    async captureCursor() { return "1733500000000-5"; },
+    async subscribe(input) {
+      subscription = input;
+      await input.onReady?.();
+      // Deliberately model a transport whose unsubscribe only detaches future
+      // callbacks and does not wait for callbacks already in progress.
+      return async () => {};
+    },
+    async close() {}
+  };
+  const env = await setup({ documentRepository, eventTransport });
+  let socket;
+  try {
+    const host = await createSession(env.baseUrl);
+    socket = connect(env.wsUrl, host.accessToken);
+    const queue = createMessageQueue(socket);
+    await once(socket, "open");
+    await queue.next("session.snapshot");
+    sendEnvelope(socket, "document.open", { documentId: "shutdown-document-fanout" }, host.sessionId);
+    assert.equal((await queue.next("document.sync.response")).type, "document.sync.response");
+
+    const event = subscription.onEvent({
+      eventId: "document.updated:shutdown-drain",
+      type: "document.updated",
+      aggregateId: "document:shutdown-drain",
+      sequence: 1,
+      payload: {
+        sessionId: host.sessionId,
+        documentId: "shutdown-document-fanout",
+        sequence: 1
+      }
+    });
+    await blockedReadStarted;
+
+    let shutdownFinished = false;
+    const shutdown = env.realtime.close().then(() => { shutdownFinished = true; });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(shutdownFinished, false,
+      "gateway shutdown must wait for a document fan-out callback even when transport unsubscribe does not drain it");
+
+    releaseRead();
+    await Promise.all([event, shutdown]);
+    assert.equal(shutdownFinished, true);
+  } finally {
+    releaseRead();
+    socket?.terminate();
+    await env.close();
+  }
+});
