@@ -1757,14 +1757,19 @@ export function attachRealtime(server, {
         // drain above. Join the queue again after both subscriptions have
         // detached and drained their admitted callbacks.
         await outboxDispatchQueue;
+        // Some transports detach future callbacks without joining callbacks
+        // already admitted. Drain those callbacks while the transport is still
+        // open: event-loss and gap handlers may enqueue a final durable outbox
+        // dispatch as part of their gateway-presence cleanup.
+        await drainPersistenceTasks();
+        await attemptShutdownStep("gateway presence cleanup", () => gatewayCleanupPromise);
+        await outboxDispatchQueue;
         if (eventTransport) {
           await attemptShutdownStep("event transport", () => eventTransport.close());
         }
-        // Event transports other than the PostgreSQL listener may not await
-        // their in-flight callbacks on unsubscribe. Join all gateway-owned
-        // persistence work after every source of new callbacks has detached.
+        // Closing a transport may itself settle provider-owned work. Join the
+        // gateway task and dispatch queues once more before destroying replicas.
         await drainPersistenceTasks();
-        await attemptShutdownStep("gateway presence cleanup", () => gatewayCleanupPromise);
         await outboxDispatchQueue;
         for (const entry of documents.values()) entry.shared.destroy();
         documents.clear();
