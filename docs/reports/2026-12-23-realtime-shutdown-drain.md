@@ -94,3 +94,20 @@ The existing pending-WebSocket-handshake shutdown test also exercises the upgrad
 - Verify the behavior with a real PostgreSQL integration environment and Windows/Linux process-shutdown tests when CI resources are available.
 
 - Added a presence-repository regression test for partial lease expiry: when one connection expires, only its activity and awareness become unavailable; another live connection belonging to the same participant remains visible and writable state from the expired connection is rejected.
+
+
+## Event-loss recovery: safe document-replica retirement
+
+A further recovery race was identified after reviewing the non-shutdown event-loss path. It previously destroyed cached shared-document instances immediately, even when an admitted durable fan-out or awareness operation could still be using one. This differs from the shutdown path: normal recovery must evict replicas immediately from admission, but it must not destroy their underlying state until already-admitted work has settled.
+
+The recovery path now:
+- detaches cached replicas and clears the cache immediately, preventing reconnects from reusing potentially stale state;
+- captures each detached entry's readiness, write, and awareness queues, plus in-flight document loads;
+- schedules replica destruction after those operations settle, without awaiting that retirement from inside the failing callback (which could otherwise self-deadlock);
+- rechecks event-stream health after asynchronous document compaction and before publishing a newly loaded replica, preventing a load started before recovery from repopulating the cache afterwards.
+
+A regression test blocks an admitted durable document fan-out, triggers event-loss recovery concurrently, then releases the read. It asserts that the fan-out does not log a replica failure while recovery is retiring the cache.
+
+- Implementation commit: `e13235d389669c43459a0e0319f1d4a3df584e29`.
+- Regression test commits: `4061cc0aed3158e443a211f2c2426a5949687da0`, `bcfb648d17cb33b75a6bcbd10ffc788eed16b3e9`.
+- Tests remain unexecuted; no build or CI run was attempted.
