@@ -53,6 +53,9 @@ Added a realtime regression test that blocks a database-backed `presence.update`
 
 The existing pending-WebSocket-handshake shutdown test also exercises the upgrade-authorization path with a blocked repository lookup.
 
+- Added an HTTP regression test that blocks a readiness handler, closes its client connection, and verifies the server's request drain waits for the handler to settle.
+- Added a persistence regression test that blocks a notification callback and verifies unsubscribe does not issue `UNLISTEN` or release its client until the callback settles.
+
 ## Validation status
 
 - Source and test changes were committed to `prep/marketplace-package-fixes`.
@@ -62,5 +65,6 @@ The existing pending-WebSocket-handshake shutdown test also exercises the upgrad
 
 ## Remaining review
 
-- Consider adding a configurable shutdown deadline for realtime database operations. A deadline must not be implemented by abandoning active persistence work and immediately closing the pool; the failure policy needs to preserve data consistency and make forced termination explicit.
+- The HTTP and PostgreSQL LISTEN callback drains intentionally wait for admitted application work. A handler or callback that never settles can delay graceful shutdown; add bounded cancellation/query-timeout semantics before considering a forced drain deadline. Do not abandon active persistence work and immediately close the pool.
+- Consider a configurable shutdown deadline for realtime database operations, with an explicit policy that preserves data consistency and makes forced termination visible.
 - Verify the behavior with a real PostgreSQL integration environment and Windows/Linux process-shutdown tests when CI resources are available.
