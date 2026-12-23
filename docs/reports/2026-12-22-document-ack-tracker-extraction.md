@@ -280,3 +280,15 @@ Added a dedicated regression test file, `packages/persistence/test/postgres-noti
 - Shutdown while `onReconnect` reconciliation is still pending: shutdown must wait for reconciliation to settle, then release the dedicated LISTEN client and detach its notification handler.
 
 These tests lock down existing lifecycle guarantees; this review did not identify a source defect in the listener's reconnect-close join, so no production source change was made in this slice. Tests are **written, not executed**. They use EventEmitter-based PostgreSQL client doubles, not a live PostgreSQL server or injected network failures. GitHub Actions/build/VSIX remain unrun; no migration, deployment, release, PR merge, or `main` change was made.
+
+
+## Migration batch rollback and connection release
+
+Reviewed `packages/persistence/src/migrate.js`. The runner acquires one dedicated pool client, starts a transaction, obtains a transaction-scoped advisory lock, applies pending migration SQL and checksum records in lexical order, and commits once at the end. On an error it attempts ROLLBACK while preserving the original migration error, and releases the client in `finally`.
+
+Added regression coverage in `packages/persistence/test/migrate.test.mjs`:
+
+- A later migration statement fails after an earlier migration has executed: the batch must ROLLBACK, must not COMMIT, and must release its client exactly once.
+- The migration statement and ROLLBACK both fail: the original migration failure remains the surfaced error and the client release is still attempted exactly once.
+
+This locks down the existing all-or-nothing migration behavior; no migration SQL or production migration-runner code was changed. Tests are **written, not executed**. The mock verifies call ordering and cleanup attempts, not PostgreSQL transactional semantics on a live server.
