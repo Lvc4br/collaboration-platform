@@ -201,6 +201,10 @@ export function attachRealtime(server, {
   const knownPresenceBySession = new Map();
   const presenceSyncQueues = new Map();
   const pendingSessionConnections = new Map();
+  const pendingUpgradeTasks = new Set();
+  const pendingConnectionTasks = new Set();
+  const socketCloseTasks = new Set();
+  const socketCloseFailures = [];
   const documents = new Map();
   const documentLoads = new Map();
   let isClosing = false;
@@ -1348,27 +1352,38 @@ export function attachRealtime(server, {
       });
     });
 
-    socket.on("close", async () => {
-      // Remove document awareness before dropping the connection lease. This
-      // keeps close cleanup ordered with the authoritative awareness snapshot.
-      await closeSocketDocuments(socket);
-      const currentRoom = rooms.get(identity.sessionId);
-      currentRoom?.delete(socket);
-      if (currentRoom?.size === 0) {
-        rooms.delete(identity.sessionId);
-        knownPresenceBySession.delete(identity.sessionId);
-      }
-      if (socket.presenceConnectionId) {
-        await presenceRepository.leavePresence({
-          gatewayId, connectionId: socket.presenceConnectionId
-        }).then(requestOutboxDispatch).catch(() => {
-          // Expiring leases recover presence if the database is unavailable during close.
-        });
-      }
+    socket.on("close", () => {
+      // A close event does not await an async EventEmitter listener. Track the
+      // cleanup explicitly so the gateway cannot release PostgreSQL while
+      // document-awareness or presence cleanup is still using the pool.
+      const cleanupTask = (async () => {
+        // Finish messages already admitted before removing the socket's
+        // document and presence state.
+        await socket.messageQueue?.catch(() => {});
+        await closeSocketDocuments(socket);
+        const currentRoom = rooms.get(identity.sessionId);
+        currentRoom?.delete(socket);
+        if (currentRoom?.size === 0) {
+          rooms.delete(identity.sessionId);
+          knownPresenceBySession.delete(identity.sessionId);
+        }
+        if (socket.presenceConnectionId) {
+          await presenceRepository.leavePresence({
+            gatewayId, connectionId: socket.presenceConnectionId
+          }).then(requestOutboxDispatch).catch(() => {
+            // Expiring leases recover presence if the database is unavailable during close.
+          });
+        }
+      })();
+      socketCloseTasks.add(cleanupTask);
+      void cleanupTask.catch((error) => {
+        socketCloseFailures.push(new Error("Failed to clean up a closed realtime socket.", { cause: error }));
+      }).finally(() => socketCloseTasks.delete(cleanupTask));
     });
   }
 
-  server.on("upgrade", async (request, socket, head) => {
+  server.on("upgrade", (request, socket, head) => {
+    const upgradeTask = (async () => {
     if (isClosing || !documentEventsHealthy || !presenceEventsHealthy) {
       socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
       socket.destroy();
@@ -1411,8 +1426,10 @@ export function attachRealtime(server, {
         return;
       }
       wss.handleUpgrade(request, socket, head, (client) => {
-        void handleConnection(client, identity, session, accessTokenHash)
+        const connectionTask = handleConnection(client, identity, session, accessTokenHash)
           .catch(() => client.close(1011, "Realtime connection initialization failed."));
+        pendingConnectionTasks.add(connectionTask);
+        void connectionTask.finally(() => pendingConnectionTasks.delete(connectionTask));
       });
     } catch {
       if (!socket.destroyed) {
@@ -1423,6 +1440,9 @@ export function attachRealtime(server, {
       pendingUpgrades -= 1;
       pendingUpgradeSockets.delete(socket);
     }
+    })();
+    pendingUpgradeTasks.add(upgradeTask);
+    void upgradeTask.finally(() => pendingUpgradeTasks.delete(upgradeTask));
   });
 
   let heartbeatRunning = false;
@@ -1657,8 +1677,32 @@ export function attachRealtime(server, {
         await Promise.allSettled([heartbeatTask, presenceHeartbeatTask]);
         for (const socket of pendingUpgradeSockets) socket.destroy();
         pendingUpgradeSockets.clear();
-        for (const socket of wss.clients) socket.terminate();
-        const shutdownFailures = [];
+        // WebSocket upgrades are detached from the HTTP server's ordinary
+        // connection accounting. Wait for their authorization lookups and
+        // post-upgrade registration paths explicitly.
+        const connectedSockets = [...wss.clients];
+        const socketCloseEvents = connectedSockets.map((socket) => {
+          if (socket.readyState === WebSocket.CLOSED) return Promise.resolve();
+          return new Promise((resolve) => socket.once("close", resolve));
+        });
+        for (const socket of connectedSockets) socket.terminate();
+        await Promise.all(socketCloseEvents);
+        // EventEmitter does not await async close listeners. Join every
+        // connection, upgrade and socket-cleanup task before touching the
+        // gateway lease or allowing the runtime to close the PostgreSQL pool.
+        while (pendingUpgradeTasks.size || pendingConnectionTasks.size || socketCloseTasks.size) {
+          const pendingTasks = [
+            ...pendingUpgradeTasks,
+            ...pendingConnectionTasks,
+            ...socketCloseTasks
+          ];
+          if (pendingTasks.length === 0) {
+            await Promise.resolve();
+            continue;
+          }
+          await Promise.allSettled(pendingTasks);
+        }
+        const shutdownFailures = [...socketCloseFailures];
         const attemptShutdownStep = async (name, action) => {
           try {
             await action();
