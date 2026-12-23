@@ -863,6 +863,55 @@ test("Postgres presence repository can disable outbox writes while retaining LIS
 });
 
 
+test("in-memory lease expiry removes only the expired connection activity and awareness", async () => {
+  const repository = new InMemoryPresenceRepository();
+  const originalNow = Date.now;
+  let now = 2_000_000;
+  Date.now = () => now;
+  try {
+    const first = lease({ leaseMs: 10_000 });
+    const second = lease({ gatewayId: gatewayB, connectionId: connectionB, leaseMs: 30_000 });
+    await repository.joinPresence(first);
+    await repository.joinPresence(second);
+
+    const documentId = "src-main.ts";
+    await repository.setActivity({
+      ...first, state: "focused",
+      cursor: { documentUri: "file:///workspace/first.ts", line: 2, character: 1 }
+    });
+    await repository.setActivity({
+      ...second, state: "idle",
+      cursor: { documentUri: "file:///workspace/second.ts", line: 8, character: 3 }
+    });
+    await repository.setAwareness({
+      ...first, documentId, state: { cursor: { line: 2, character: 1 } }
+    });
+    await repository.setAwareness({
+      ...second, documentId, state: { cursor: { line: 8, character: 3 } }
+    });
+
+    now += 11_000;
+    assert.equal(await repository.expireLeases({ limit: 1 }), 1);
+    assert.deepEqual(await repository.listActive({ sessionId }), [{
+      participantId, displayName: "Luca", role: "editor", connections: 1,
+      state: "idle",
+      cursor: { documentUri: "file:///workspace/second.ts", line: 8, character: 3 }
+    }]);
+    assert.deepEqual(await repository.listAwareness({ sessionId, documentId }), [{
+      participantId, state: { cursor: { line: 8, character: 3 } },
+      updatedAt: now - 11_000 + 1
+    }].map(({ updatedAt, ...item }) => item),
+    "awareness from the expired connection must be invisible while the surviving connection remains visible");
+
+    assert.equal(await repository.setActivity({ ...first, state: "focused" }), false);
+    assert.equal(await repository.setAwareness({
+      ...first, documentId, state: { cursor: { line: 99, character: 0 } }
+    }), false);
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
 test("in-memory gateway removal clears only that gateway activity and awareness leases", async () => {
   const repository = new InMemoryPresenceRepository();
   const first = lease();
