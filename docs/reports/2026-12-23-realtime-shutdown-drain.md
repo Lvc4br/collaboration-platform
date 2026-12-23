@@ -120,3 +120,12 @@ The recovery path now increments a generation whenever normal (non-shutdown) rec
 
 - Added regression coverage that blocks two consecutive gateway lease removals, starts an older readiness callback between them, and asserts that the callback remains pending and a new WebSocket upgrade receives HTTP 503 until the second cleanup settles.
 - Tests remain unexecuted because CI resources are unavailable.
+
+## Document-load generation isolation
+
+A follow-up review found that checking only the event-stream health booleans was insufficient for document loads. A load admitted before recovery could remain pending while the gateway completed cleanup and became healthy again; when the old read resumed, the booleans alone could allow it to publish a replica from the previous recovery generation. Its unconditional `finally` could also delete a newer in-flight load stored under the same document key.
+
+Document loading now captures the current recovery generation and validates it after asynchronous repository/compaction work before publishing the replica. Its finalizer removes the map entry only if that entry still refers to the same load promise.
+
+- Added regression coverage that holds an old load across event-loss recovery, starts a new-generation load, releases the old load, and verifies a third client joins the new load rather than starting a duplicate.
+- Tests remain unexecuted; the test is committed as source coverage only.
