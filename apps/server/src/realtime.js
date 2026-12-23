@@ -419,11 +419,27 @@ export function attachRealtime(server, {
     // immediately; during shutdown, preserve it until the persistence-task
     // drain completes and the final close path destroys every replica.
     if (!isClosing) {
-      for (const entry of documents.values()) entry.shared.destroy();
+      const retiredEntries = [...documents.values()];
+      const inFlightLoads = [...documentLoads.values()];
       documents.clear();
       documentLoads.clear();
       knownPresenceBySession.clear();
       presenceSyncQueues.clear();
+
+      // A recovery callback can be running inside one of these queues. Do not
+      // await its own queue here: detach the replicas immediately, then retire
+      // them asynchronously after all work admitted against them has settled.
+      const retirement = Promise.allSettled([
+        ...retiredEntries.flatMap((entry) => [
+          entry.ready,
+          entry.writeQueue,
+          entry.awarenessQueue
+        ].filter(Boolean)),
+        ...inFlightLoads
+      ]).then(() => {
+        for (const entry of retiredEntries) entry.shared.destroy();
+      });
+      trackPersistenceTask(retirement);
     }
     // Serialize gateway-wide cleanup with both pending and future lease
     // registrations. Merely awaiting the current promise before joinPresence
@@ -481,6 +497,11 @@ export function attachRealtime(server, {
               throughSequence: latestSequence
             });
             requestOutboxDispatch();
+          }
+          // Recovery may begin while compaction is in flight. Never publish a
+          // replica loaded under the old event-stream generation afterwards.
+          if (isClosing || !documentEventsHealthy || !presenceEventsHealthy) {
+            throw new Error("Realtime event stream is unavailable.");
           }
 
           const entry = {
