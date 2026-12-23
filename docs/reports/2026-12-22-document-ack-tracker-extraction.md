@@ -216,3 +216,22 @@ Tightened the ACK/retry boundary to accept the canonical UUID v4 shape only. Add
 - Source and regression test committed to the working branch.
 - Tests are **written but not executed**.
 - This validation is input hardening; database lease ownership remains enforced by worker ID, exact token equality, and unexpired lease predicates.
+
+
+## Gateway maintenance-task shutdown fencing
+
+A lifecycle review found that clearing the gateway's heartbeat intervals did not join callbacks that had already started. The gateway awaited its outbox dispatch queue and presence-registration cleanup, but an in-flight presence heartbeat could still be executing repository operations and enqueue a dispatch while shutdown progressed toward transport and database teardown.
+
+Hardened the gateway lifecycle:
+
+- Track the active authorization-heartbeat promise and active presence-heartbeat promise.
+- Prevent new interval callbacks from starting once `isClosing` is set.
+- During close, clear both intervals and await both active maintenance promises before closing sockets or removing gateway presence leases.
+- Suppress a new periodic outbox-dispatch request from a presence heartbeat once shutdown has begun. The explicit gateway lease cleanup still requests its own dispatch and is drained by the existing queue barrier.
+
+Added regression test: `gateway shutdown drains an in-flight presence heartbeat before removing leases`. It holds a heartbeat inside the repository, starts shutdown, asserts shutdown remains pending, then releases the heartbeat and verifies shutdown completes only afterward.
+
+- Implementation and test committed and fetched back from the branch.
+- Test is **written, not executed**.
+- This test uses the in-memory presence repository and a controlled promise gate; it does not prove behavior under a real PostgreSQL network partition or a permanently hung database query.
+- No Actions, build, VSIX, migration, deployment, release, PR merge, or change to `main` was performed.
