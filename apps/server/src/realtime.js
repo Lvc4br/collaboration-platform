@@ -570,7 +570,7 @@ export function attachRealtime(server, {
           }));
         }
       }
-    }).catch((error) => {
+    }).catch(async (error) => {
       // Keep the failure reason in server logs without exposing storage details
       // to clients. A replica that cannot apply a committed event must stop
       // serving potentially divergent state.
