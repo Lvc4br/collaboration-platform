@@ -1566,7 +1566,7 @@ export function attachRealtime(server, {
       unsubscribeTransportEvents = await eventTransport.subscribe({
         consumerId: gatewayId,
         cursor,
-        onEvent: async (event) => {
+        onEvent: (event) => trackPersistenceTask((async () => {
           if (isClosing) return;
           if (event.type === "document.updated" ||
               event.type === "document.compacted" ||
@@ -1575,15 +1575,15 @@ export function attachRealtime(server, {
           } else if (event.type === "presence.changed") {
             await handlePresenceEvent({ ...event.payload, type: event.type });
           }
-        },
-        onError: async () => {
+        })()),
+        onError: () => trackPersistenceTask((async () => {
           documentEventsHealthy = false;
           presenceEventsHealthy = false;
           // Do not let a later successful poll reopen the gateway until stale
           // sockets, document replicas, and presence leases have been evicted.
           await closeRealtimeClientsForEventLoss();
-        },
-        onReady: async () => {
+        })()),
+        onReady: () => trackPersistenceTask((async () => {
           // The durable stream can recover before PostgreSQL cleanup does.
           // Do not reopen the gateway until stale leases are definitely gone.
           await gatewayCleanupPromise;
@@ -1591,8 +1591,8 @@ export function attachRealtime(server, {
             documentEventsHealthy = true;
             presenceEventsHealthy = true;
           }
-        },
-        onGap: async ({ captureCursor }) => {
+        })()),
+        onGap: ({ captureCursor }) => trackPersistenceTask((async () => {
           documentEventsHealthy = false;
           presenceEventsHealthy = false;
           // Take the new cursor before any reconciliation writes. Events
@@ -1602,7 +1602,7 @@ export function attachRealtime(server, {
           await presenceRepository.expireLeases();
           requestOutboxDispatch();
           return recoveredCursor;
-        }
+        })())
       });
       // Readiness is granted by onReady after a successful durable poll and
       // the gateway lease-cleanup barrier.
