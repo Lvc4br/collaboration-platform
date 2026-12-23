@@ -394,3 +394,49 @@ test("HTTP API uses the injected shared limiter and ignores untrusted forwarded 
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
+
+
+test("runtime closes its PostgreSQL pool when migration startup fails", async () => {
+  const migrationFailure = new Error("migration transaction could not start");
+  const calls = [];
+  class MigrationFailingPool {
+    constructor() {}
+    on() {}
+    async query(sql) {
+      calls.push("pool.query");
+      return { rows: [] };
+    }
+    async connect() {
+      calls.push("pool.connect");
+      return {
+        async query(sql) {
+          calls.push(String(sql).trim());
+          if (String(sql).trim() === "BEGIN") throw migrationFailure;
+          return { rows: [] };
+        },
+        release() { calls.push("client.release"); }
+      };
+    }
+    async end() { calls.push("pool.end"); }
+  }
+
+  await assert.rejects(
+    createRuntimeServer({
+      env: {
+        NODE_ENV: "test",
+        COLLABORATION_STORAGE: "postgres",
+        DATABASE_URL: "postgresql://localhost/collaboration"
+      },
+      PoolClass: MigrationFailingPool
+    }),
+    (error) => error === migrationFailure
+  );
+  assert.deepEqual(calls, [
+    "pool.query",
+    "pool.connect",
+    "BEGIN",
+    "ROLLBACK",
+    "client.release",
+    "pool.end"
+  ]);
+});
