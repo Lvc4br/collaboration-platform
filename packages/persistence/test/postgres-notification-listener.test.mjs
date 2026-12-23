@@ -107,3 +107,43 @@ test("listener shutdown waits for reconnect reconciliation before releasing its 
   assert.equal(secondClient.listenerCount("notification"), 0);
   assert.deepEqual(secondClient.queries, ["LISTEN collaboration_events"]);
 });
+
+
+test("listener shutdown drains asynchronous notification callbacks before releasing its client", { timeout: 10000 }, async () => {
+  const client = createClient();
+  const callbackGate = deferred();
+  const callbackStarted = deferred();
+  const pool = { async connect() { return client; } };
+
+  const unsubscribe = await subscribePostgresNotifications(pool, {
+    channels: ["collaboration_events"],
+    listener: async () => {
+      callbackStarted.resolve();
+      await callbackGate.promise;
+    }
+  });
+
+  client.emit("notification", {
+    channel: "collaboration_events",
+    payload: JSON.stringify({ type: "document.updated" })
+  });
+  await callbackStarted.promise;
+
+  let closeSettled = false;
+  const closing = unsubscribe().then(() => { closeSettled = true; });
+  await Promise.resolve();
+  assert.equal(closeSettled, false,
+    "unsubscribe must wait for a notification callback already using persistence");
+  assert.deepEqual(client.queries, ["LISTEN collaboration_events"]);
+  assert.equal(client.releaseCalls.length, 0,
+    "the dedicated listener client must remain checked out until callbacks drain");
+
+  callbackGate.resolve();
+  await closing;
+  assert.deepEqual(client.queries, [
+    "LISTEN collaboration_events",
+    "UNLISTEN collaboration_events"
+  ]);
+  assert.equal(client.releaseCalls.length, 1);
+  assert.equal(client.listenerCount("notification"), 0);
+});
