@@ -323,27 +323,33 @@ export async function createRuntimeServer({
             close: async () => {
               // Stop accepting new HTTP requests and drain active requests before
               // tearing down realtime subscriptions or the shared database pool.
+              let serverCloseFailure;
               if (server.listening) {
-                await new Promise((resolve, reject) => {
-                  let settled = false;
-                  let forceCloseTimer;
-                  const finish = (error) => {
-                    if (settled) return;
-                    settled = true;
-                    clearTimeout(forceCloseTimer);
-                    if (error) reject(error);
-                    else resolve();
-                  };
-                  forceCloseTimer = setTimeout(() => {
-                    // Do not let stalled HTTP sockets hold process shutdown forever.
-                    // The handler itself may still be completing asynchronous work;
-                    // drain that work separately before realtime and persistence close.
-                    server.closeAllConnections();
-                  }, config.httpShutdownTimeoutMs);
-                  server.close(finish);
-                });
+                try {
+                  await new Promise((resolve, reject) => {
+                    let settled = false;
+                    let forceCloseTimer;
+                    const finish = (error) => {
+                      if (settled) return;
+                      settled = true;
+                      clearTimeout(forceCloseTimer);
+                      if (error) reject(error);
+                      else resolve();
+                    };
+                    forceCloseTimer = setTimeout(() => {
+                      // Do not let stalled HTTP sockets hold process shutdown forever.
+                      // The handler itself may still be completing asynchronous work;
+                      // drain that work separately before realtime and persistence close.
+                      server.closeAllConnections();
+                    }, config.httpShutdownTimeoutMs);
+                    server.close(finish);
+                  });
+                } catch (error) {
+                  serverCloseFailure = error;
+                }
               }
               await drainCollaborationServerRequests(server);
+              if (serverCloseFailure) throw serverCloseFailure;
             }
           },
           { name: "realtime gateway", close: () => realtime.close() },
