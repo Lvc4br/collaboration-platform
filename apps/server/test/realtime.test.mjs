@@ -4344,6 +4344,91 @@ test("event-loss and stream-gap recovery serialize gateway lease cleanup", { tim
 });
 
 
+
+test("stale transport readiness waits for every queued recovery cleanup", { timeout: 10000 }, async () => {
+  let callbacks;
+  let signalFirst;
+  const firstStarted = new Promise((resolve) => { signalFirst = resolve; });
+  let releaseFirst;
+  const firstGate = new Promise((resolve) => { releaseFirst = resolve; });
+  let signalSecond;
+  const secondStarted = new Promise((resolve) => { signalSecond = resolve; });
+  let releaseSecond;
+  const secondGate = new Promise((resolve) => { releaseSecond = resolve; });
+  const presenceRepository = new InMemoryPresenceRepository();
+  const originalRemove = presenceRepository.removeGateway.bind(presenceRepository);
+  let removals = 0;
+  presenceRepository.removeGateway = async (input) => {
+    removals += 1;
+    if (removals === 1) {
+      signalFirst();
+      await firstGate;
+    } else if (removals === 2) {
+      signalSecond();
+      await secondGate;
+    }
+    return originalRemove(input);
+  };
+  const eventTransport = {
+    async captureCursor() { return "1733500000000-11"; },
+    async subscribe(input) {
+      callbacks = input;
+      await input.onReady?.();
+      return async () => {};
+    },
+    async close() {}
+  };
+  const env = await setup({ presenceRepository, eventTransport });
+  let socket;
+  try {
+    const host = await createSession(env.baseUrl);
+    const firstRecovery = callbacks.onError();
+    await firstStarted;
+
+    // This readiness callback observes the first cleanup and then becomes
+    // stale when a second recovery queues another gateway lease removal.
+    const staleReadiness = callbacks.onReady();
+    const secondRecovery = callbacks.onGap({
+      captureCursor: async () => "1733500000000-12"
+    });
+    releaseFirst();
+    await secondStarted;
+
+    let readinessSettled = false;
+    void staleReadiness.finally(() => { readinessSettled = true; });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(readinessSettled, false,
+      "an older onReady callback must remain blocked by the newer recovery cleanup");
+
+    socket = connect(env.wsUrl, host.accessToken);
+    const status = await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error("WebSocket upgrade did not respond")), 2000);
+      socket.once("unexpected-response", (_request, response) => {
+        clearTimeout(timeout);
+        resolve(response.statusCode);
+      });
+      socket.once("open", () => {
+        clearTimeout(timeout);
+        resolve(101);
+      });
+      socket.once("error", (error) => {
+        if (!socket.destroyed) reject(error);
+      });
+    });
+    assert.equal(status, 503,
+      "new connections must remain unavailable until the latest recovery cleanup settles");
+
+    releaseSecond();
+    await Promise.all([firstRecovery, secondRecovery, staleReadiness]);
+    assert.equal(removals, 2);
+  } finally {
+    releaseFirst();
+    releaseSecond();
+    socket?.terminate();
+    await env.close();
+  }
+});
+
 test("event-loss recovery defers document replica destruction until admitted fan-out settles", { timeout: 10000 }, async () => {
   const baseDocuments = new InMemoryDocumentRepository();
   let subscription;
