@@ -1,0 +1,52 @@
+# Realtime shutdown: drain upgraded sockets and asynchronous work
+
+Date: 2026-12-23
+
+## Finding
+
+The runtime closes the HTTP server before the realtime gateway and closes the PostgreSQL pool only after `realtime.close()` resolves. That ordering is necessary, but it did not by itself prove that realtime had stopped using the pool.
+
+Three lifecycle gaps were identified in `apps/server/src/realtime.js`:
+
+1. A WebSocket upgrade is detached from the HTTP server's ordinary connection accounting. The asynchronous upgrade handler can still be awaiting access-identity/session lookups after the raw upgrade socket has been destroyed.
+2. The post-upgrade `handleConnection()` path can still be registering presence or reconciling a session while shutdown is underway.
+3. Node's EventEmitter does not await an asynchronous `close` listener. The socket listener performed document-awareness removal and presence-lease removal, but the gateway could continue toward `pool.end()` without joining that asynchronous cleanup. A message already admitted to `socket.messageQueue` could also still be using persistence when the socket closed.
+
+## Change
+
+The realtime gateway now tracks three classes of work:
+
+- pending upgrade authorization handlers;
+- post-upgrade connection initialization tasks;
+- asynchronous per-socket close cleanup tasks.
+
+Shutdown now:
+
+1. marks the gateway as closing and stops maintenance timers;
+2. joins in-flight heartbeat and outbox-dispatch work;
+3. destroys pending raw upgrade sockets;
+4. terminates connected WebSockets and waits for their close events;
+5. waits for pending upgrade handlers, connection initialization, admitted socket message queues, and per-socket persistence cleanup;
+6. only then proceeds with gateway-presence removal, subscription teardown, event-transport closure, and WebSocket-server closure.
+
+Per-socket cleanup failures are retained and reported as realtime shutdown failures instead of being silently lost. Upgrade-task rejections are contained and destroy the associated raw socket.
+
+The runtime's existing shutdown ordering remains unchanged: the PostgreSQL pool is closed only after the realtime gateway's close promise settles.
+
+## Regression coverage
+
+Added a realtime regression test that blocks a database-backed `presence.update` operation, starts gateway shutdown, confirms shutdown remains pending after the socket closes, and then releases the operation. Shutdown must not resolve until the admitted message and its socket cleanup have drained.
+
+The existing pending-WebSocket-handshake shutdown test also exercises the upgrade-authorization path with a blocked repository lookup.
+
+## Validation status
+
+- Source and test changes were committed to `prep/marketplace-package-fixes`.
+- Tests were added but **not executed**.
+- No PostgreSQL integration test, build, GitHub Actions run, VSIX packaging, deployment, release, merge, or change to `main` was performed.
+- The regression test uses the in-memory presence repository and a deferred operation; it verifies lifecycle ordering, not real PostgreSQL cancellation or network-failure behavior.
+
+## Remaining review
+
+- Consider adding a configurable shutdown deadline for realtime database operations. A deadline must not be implemented by abandoning active persistence work and immediately closing the pool; the failure policy needs to preserve data consistency and make forced termination explicit.
+- Verify the behavior with a real PostgreSQL integration environment and Windows/Linux process-shutdown tests when CI resources are available.
