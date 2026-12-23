@@ -77,7 +77,7 @@ async function setup({
   const baseUrl = `http://127.0.0.1:${address.port}`;
   const wsUrl = `ws://127.0.0.1:${address.port}/v1/realtime`;
   return {
-    repository, server, realtime, baseUrl, wsUrl,
+    repository, presenceRepository: activePresenceRepository, server, realtime, baseUrl, wsUrl,
     async close() {
       await realtime.close();
       for (const client of realtimeClients) client.terminate();
@@ -4053,6 +4053,48 @@ test("gateway shutdown drains an in-flight presence heartbeat before removing le
       "the in-flight heartbeat must finish before gateway lease cleanup and transport teardown");
   } finally {
     releaseHeartbeat();
+    await env.close();
+  }
+});
+
+
+test("realtime shutdown drains in-flight websocket messages and async socket cleanup", { timeout: 10000 }, async () => {
+  const presenceRepository = new InMemoryPresenceRepository();
+  const env = await setup({ presenceRepository });
+  let releaseActivity;
+  let activityStarted;
+  let shutdownFinished = false;
+  try {
+    const host = await createSession(env.baseUrl);
+    const socket = connect(env.wsUrl, host.accessToken);
+    const messages = createMessageQueue(socket);
+    await once(socket, "open");
+    assert.equal((await messages.next("session.snapshot")).type, "session.snapshot");
+
+    const originalSetActivity = presenceRepository.setActivity.bind(presenceRepository);
+    const activityGate = new Promise((resolve) => { releaseActivity = resolve; });
+    const activityEntered = new Promise((resolve) => { activityStarted = resolve; });
+    presenceRepository.setActivity = async (...args) => {
+      activityStarted();
+      await activityGate;
+      return originalSetActivity(...args);
+    };
+
+    sendEnvelope(socket, "presence.update", { state: "active" }, host.sessionId);
+    await activityEntered;
+
+    const socketClosed = once(socket, "close");
+    const shutdown = env.realtime.close().then(() => { shutdownFinished = true; });
+    await socketClosed;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(shutdownFinished, false,
+      "shutdown must wait for the admitted message and its database-backed socket cleanup");
+
+    releaseActivity();
+    await shutdown;
+    assert.equal(shutdownFinished, true);
+  } finally {
+    releaseActivity?.();
     await env.close();
   }
 });
