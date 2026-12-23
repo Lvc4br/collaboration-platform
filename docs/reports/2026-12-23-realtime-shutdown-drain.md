@@ -47,6 +47,8 @@ The dedicated PostgreSQL notification listener also dispatched notification and 
 
 The listener now tracks notification and lifecycle callback promises. Unsubscribe marks the listener closed, waits for any reconnect attempt, detaches the active notification handlers, drains callbacks already admitted, and only then issues `UNLISTEN` and releases the dedicated client. This lets the realtime gateway's existing subscription shutdown step act as a real callback-drain barrier before the runtime closes the shared pool.
 
+Because those callbacks can request another outbox dispatch, the gateway now performs a second serialized-dispatch drain after both PostgreSQL notification subscriptions have detached and drained. This closes a queue-ordering gap where a callback could enqueue work after the earlier shutdown drain.
+
 ## Regression coverage
 
 Added a realtime regression test that blocks a database-backed `presence.update` operation, starts gateway shutdown, confirms shutdown remains pending after the socket closes, and then releases the operation. Shutdown must not resolve until the admitted message and its socket cleanup have drained.
