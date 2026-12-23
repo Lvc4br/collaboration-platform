@@ -33,6 +33,14 @@ Per-socket cleanup failures are retained and reported as realtime shutdown failu
 
 The runtime's existing shutdown ordering remains unchanged: the PostgreSQL pool is closed only after the realtime gateway's close promise settles.
 
+## Additional HTTP lifecycle finding
+
+A second shutdown gap existed at the HTTP layer. The runtime's grace timer can call `server.closeAllConnections()`, which closes client sockets but does not cancel an asynchronous request handler already awaiting repository work. Node's HTTP server close callback tracks connection closure, not completion of the application's async callback.
+
+The HTTP server now tracks its active request-handler promises in a per-server registry and exports `drainCollaborationServerRequests(server)`. The runtime calls this drain after the listener has stopped accepting requests and its connections have closed, but before realtime shutdown and PostgreSQL pool closure. This also ensures HTTP-triggered outbox dispatch requests have completed before the runtime tears down the shared dispatcher and persistence.
+
+A regression test blocks the readiness handler, forcibly closes its HTTP connection, and verifies that the request drain remains pending until the handler settles.
+
 ## Regression coverage
 
 Added a realtime regression test that blocks a database-backed `presence.update` operation, starts gateway shutdown, confirms shutdown remains pending after the socket closes, and then releases the operation. Shutdown must not resolve until the admitted message and its socket cleanup have drained.
