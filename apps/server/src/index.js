@@ -197,354 +197,355 @@ export function createCollaborationServer({
   }
 
   const pendingRequests = new Set();
-  const server = createServer((request, response) => {
-    const requestTask = (async () => {
-      try {
-        const url = new URL(request.url ?? "/", "http://127.0.0.1");
-        const path = url.pathname;
+  const handleRequest = async (request, response) => {
+    try {
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      const path = url.pathname;
 
-        if (request.method === "GET" && (path === "/health" || path === "/live")) {
-          return send(response, 200, { status: "ok", service: "collaboration-platform-server" });
+      if (request.method === "GET" && (path === "/health" || path === "/live")) {
+        return send(response, 200, { status: "ok", service: "collaboration-platform-server" });
+      }
+
+      if (request.method === "GET" && path === "/ready") {
+        let timeout;
+        try {
+          const ready = await Promise.race([
+            onReadinessCheck(),
+            new Promise((_, reject) => {
+              timeout = setTimeout(
+                () => reject(new Error("Readiness check timed out.")),
+                READINESS_CHECK_TIMEOUT_MS
+              );
+            })
+          ]);
+          if (ready === false) throw new Error("Readiness check failed.");
+          return send(response, 200, { status: "ready", service: "collaboration-platform-server" });
+        } catch {
+          return send(response, 503, {
+            status: "not_ready",
+            service: "collaboration-platform-server"
+          });
+        } finally {
+          clearTimeout(timeout);
         }
+      }
 
-        if (request.method === "GET" && path === "/ready") {
-          let timeout;
-          try {
-            const ready = await Promise.race([
-              onReadinessCheck(),
-              new Promise((_, reject) => {
-                timeout = setTimeout(
-                  () => reject(new Error("Readiness check timed out.")),
-                  READINESS_CHECK_TIMEOUT_MS
-                );
-              })
-            ]);
-            if (ready === false) throw new Error("Readiness check failed.");
-            return send(response, 200, { status: "ready", service: "collaboration-platform-server" });
-          } catch {
-            return send(response, 503, {
-              status: "not_ready",
-              service: "collaboration-platform-server"
-            });
-          } finally {
-            clearTimeout(timeout);
-          }
-        }
-
-        if ((request.method === "GET" || request.method === "POST") &&
-            path.startsWith("/internal/outbox/dead-letters")) {
-          if (!onOutboxListDeadLetters || !onOutboxReplayDeadLetter || !outboxDispatchSecret) {
-            throw new HttpError(404, "Route not found.");
-          }
-          const match = /^Bearer (.+)$/.exec(request.headers.authorization ?? "");
-          const supplied = match ? Buffer.from(match[1]) : Buffer.alloc(0);
-          const expected = Buffer.from(outboxDispatchSecret);
-          if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
-            throw new HttpError(401, "A valid outbox operator credential is required.");
-          }
-          if (request.method === "GET" && path === "/internal/outbox/dead-letters") {
-            const rawLimit = url.searchParams.get("limit");
-            const limit = rawLimit === null ? 50 : Number(rawLimit);
-            if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
-              throw new HttpError(400, "limit must be an integer between 1 and 100.");
-            }
-            const events = await onOutboxListDeadLetters({ limit });
-            return send(response, 200, { events });
-          }
-          const replayMatch = /^\/internal\/outbox\/dead-letters\/([^/]+)\/replay$/.exec(path);
-          if (request.method === "POST" && replayMatch) {
-            let eventId;
-            try { eventId = decodeURIComponent(replayMatch[1]); }
-            catch { throw new HttpError(400, "eventId is invalid."); }
-            const body = await readJson(request);
-            try {
-              const result = await onOutboxReplayDeadLetter({
-                eventId,
-                operatorLabel: body.operatorLabel,
-                reason: body.reason
-              });
-              if (!result.replayed) throw new HttpError(409, "Event is no longer dead-lettered.");
-              return send(response, 200, result);
-            } catch (error) {
-              if (error instanceof HttpError) throw error;
-              if (error instanceof TypeError) throw new HttpError(400, error.message);
-              throw error;
-            }
-          }
+      if ((request.method === "GET" || request.method === "POST") &&
+          path.startsWith("/internal/outbox/dead-letters")) {
+        if (!onOutboxListDeadLetters || !onOutboxReplayDeadLetter || !outboxDispatchSecret) {
           throw new HttpError(404, "Route not found.");
         }
-
-        if ((request.method === "GET" || request.method === "POST") &&
-            path === "/internal/outbox/dispatch") {
-          if (!onOutboxDispatch || !outboxDispatchSecret) {
-            throw new HttpError(404, "Route not found.");
-          }
-          const match = /^Bearer (.+)$/.exec(request.headers.authorization ?? "");
-          const supplied = match ? Buffer.from(match[1]) : Buffer.alloc(0);
-          const expected = Buffer.from(outboxDispatchSecret);
-          if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
-            throw new HttpError(401, "A valid outbox dispatch credential is required.");
-          }
-          const result = await onOutboxDispatch();
-          return send(response, 200, { status: "ok", ...result });
+        const match = /^Bearer (.+)$/.exec(request.headers.authorization ?? "");
+        const supplied = match ? Buffer.from(match[1]) : Buffer.alloc(0);
+        const expected = Buffer.from(outboxDispatchSecret);
+        if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+          throw new HttpError(401, "A valid outbox operator credential is required.");
         }
-
-        if (request.method === "POST" && path === "/v1/credentials/refresh") {
-          await enforceRateLimit(request, "refreshCredential");
+        if (request.method === "GET" && path === "/internal/outbox/dead-letters") {
+          const rawLimit = url.searchParams.get("limit");
+          const limit = rawLimit === null ? 50 : Number(rawLimit);
+          if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+            throw new HttpError(400, "limit must be an integer between 1 and 100.");
+          }
+          const events = await onOutboxListDeadLetters({ limit });
+          return send(response, 200, { events });
+        }
+        const replayMatch = /^\/internal\/outbox\/dead-letters\/([^/]+)\/replay$/.exec(path);
+        if (request.method === "POST" && replayMatch) {
+          let eventId;
+          try { eventId = decodeURIComponent(replayMatch[1]); }
+          catch { throw new HttpError(400, "eventId is invalid."); }
           const body = await readJson(request);
-          if (typeof body.refreshToken !== "string" || !/^[A-Za-z0-9_-]{40,100}$/.test(body.refreshToken) ||
-              typeof body.operationId !== "string" ||
-              !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.operationId)) {
-            throw new HttpError(400, "A valid refresh token and operation ID are required.");
-          }
-          const accessToken = newToken();
-          const refreshToken = newToken();
-          const result = await repository.rotateRefreshToken({
-            refreshTokenHash: tokenHash(body.refreshToken),
-            operationId: body.operationId,
-            accessTokenHash: tokenHash(accessToken),
-            nextRefreshTokenHash: tokenHash(refreshToken),
-            accessLifetimeMs: accessTokenLifetimeMs,
-            refreshIdleLifetimeMs
-          });
-          if (result.status === "already_rotated") {
-            throw new HttpError(409, "This refresh operation already completed. Rejoin the session if the new credentials were not saved.");
-          }
-          if (result.status !== "rotated") {
-            throw new HttpError(401, "Session credentials are invalid, expired, or revoked.");
-          }
-          return send(response, 200, {
-            accessToken,
-            refreshToken,
-            accessExpiresAt: result.credentials.accessExpiresAt,
-            refreshExpiresAt: result.credentials.refreshExpiresAt,
-            refreshAbsoluteExpiresAt: result.credentials.refreshAbsoluteExpiresAt
-          });
-        }
-
-        if (request.method === "POST" && path === "/v1/sessions") {
-          await enforceRateLimit(request, "createSession");
-          const body = await readJson(request);
-          const sessionId = randomUUID();
-          const ownerParticipantId = randomUUID();
-          const session = createSession({
-            id: sessionId,
-            ownerId: ownerParticipantId,
-            ownerDisplayName: body.displayName
-          });
-          const accessToken = newToken();
-          const refreshToken = newToken();
-          const credentialFamilyId = randomUUID();
-          const inviteToken = newToken();
-          const inviteExpiresAt = new Date(now() + invitationLifetimeMs).toISOString();
-
-          const credentials = await repository.createSession({
-            session,
-            accessTokenHash: tokenHash(accessToken),
-            refreshTokenHash: tokenHash(refreshToken),
-            familyId: credentialFamilyId,
-            accessLifetimeMs: accessTokenLifetimeMs,
-            refreshIdleLifetimeMs,
-            refreshAbsoluteLifetimeMs,
-            inviteTokenHash: tokenHash(inviteToken),
-            inviteExpiresAt
-          });
-
-          return send(response, 201, {
-            sessionId,
-            participantId: ownerParticipantId,
-            role: "owner",
-            accessToken,
-            refreshToken,
-            accessExpiresAt: credentials.accessExpiresAt,
-            refreshExpiresAt: credentials.refreshExpiresAt,
-            refreshAbsoluteExpiresAt: credentials.refreshAbsoluteExpiresAt,
-            inviteToken,
-            inviteExpiresAt,
-            session
-          });
-        }
-
-        const joinMatch = /^\/v1\/sessions\/([0-9a-f-]+)\/join$/.exec(path);
-        if (request.method === "POST" && joinMatch) {
-          await enforceRateLimit(request, "joinSession");
-          const sessionId = joinMatch[1];
-          const body = await readJson(request);
-          const accessToken = newToken();
-          const refreshToken = newToken();
-          const credentialFamilyId = randomUUID();
-          const joinedAt = new Date().toISOString();
-          const participantId = randomUUID();
-          const joined = await repository.joinSession({
-            sessionId,
-            inviteTokenHash: typeof body.inviteToken === "string" ? tokenHash(body.inviteToken) : "",
-            participant: {
-              id: participantId,
-              displayName: body.displayName,
-              joinedAt
-            },
-            accessTokenHash: tokenHash(accessToken),
-            refreshTokenHash: tokenHash(refreshToken),
-            familyId: credentialFamilyId,
-            accessLifetimeMs: accessTokenLifetimeMs,
-            refreshIdleLifetimeMs,
-            refreshAbsoluteLifetimeMs
-          });
-          if (!joined) throw new HttpError(404, "Session or invitation not found.");
-
-          return send(response, 201, {
-            sessionId,
-            participantId,
-            role: "viewer",
-            accessToken,
-            refreshToken,
-            accessExpiresAt: joined.credentials.accessExpiresAt,
-            refreshExpiresAt: joined.credentials.refreshExpiresAt,
-            refreshAbsoluteExpiresAt: joined.credentials.refreshAbsoluteExpiresAt
-          });
-        }
-
-        const invitationMatch = /^\/v1\/sessions\/([0-9a-f-]+)\/invitation(?:\/(rotate))?$/.exec(path);
-        if (invitationMatch && (request.method === "POST" || request.method === "DELETE")) {
-          const [, sessionId, rotatePath] = invitationMatch;
-          const rotate = request.method === "POST" && rotatePath === "rotate";
-          const revoke = request.method === "DELETE" && rotatePath === undefined;
-          if (!rotate && !revoke) throw new HttpError(404, "Route not found.");
-          await enforceRateLimit(request, rotate ? "rotateInvitation" : "revokeInvitation");
-
-          const identity = await repository.getAccessIdentity(tokenHash(bearerToken(request)));
-          if (!identity || identity.sessionId !== sessionId) {
-            throw new HttpError(401, "Invalid session credentials.");
-          }
-
           try {
-            if (rotate) {
-              const inviteToken = newToken();
-              const inviteExpiresAt = new Date(now() + invitationLifetimeMs).toISOString();
-              const rotated = await repository.rotateInvitation({
-                sessionId,
-                actorId: identity.participantId,
-                inviteTokenHash: tokenHash(inviteToken),
-                inviteExpiresAt
-              });
-              if (!rotated) throw new HttpError(404, "Session invitation not found.");
-              return send(response, 200, { inviteToken, inviteExpiresAt });
-            }
-
-            const revoked = await repository.revokeInvitation({
-              sessionId,
-              actorId: identity.participantId
+            const result = await onOutboxReplayDeadLetter({
+              eventId,
+              operatorLabel: body.operatorLabel,
+              reason: body.reason
             });
-            return send(response, 200, { revoked });
+            if (!result.replayed) throw new HttpError(409, "Event is no longer dead-lettered.");
+            return send(response, 200, result);
           } catch (error) {
             if (error instanceof HttpError) throw error;
-            if (/Only the session owner/.test(error.message)) {
-              throw new HttpError(403, "Only the session owner can manage its invitation.");
-            }
+            if (error instanceof TypeError) throw new HttpError(400, error.message);
             throw error;
           }
         }
+        throw new HttpError(404, "Route not found.");
+      }
 
-        const sessionMatch = /^\/v1\/sessions\/([0-9a-f-]+)$/.exec(path);
-        if (request.method === "GET" && sessionMatch) {
-          await enforceRateLimit(request, "readSession");
-          const sessionId = sessionMatch[1];
-          const identity = await repository.getAccessIdentity(tokenHash(bearerToken(request)));
-          if (!identity || identity.sessionId !== sessionId) {
-            throw new HttpError(401, "Invalid session credentials.");
-          }
-          const session = await repository.getSession(sessionId);
-          if (!session) throw new HttpError(404, "Session not found.");
-          return send(response, 200, { session });
+      if ((request.method === "GET" || request.method === "POST") &&
+          path === "/internal/outbox/dispatch") {
+        if (!onOutboxDispatch || !outboxDispatchSecret) {
+          throw new HttpError(404, "Route not found.");
+        }
+        const match = /^Bearer (.+)$/.exec(request.headers.authorization ?? "");
+        const supplied = match ? Buffer.from(match[1]) : Buffer.alloc(0);
+        const expected = Buffer.from(outboxDispatchSecret);
+        if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+          throw new HttpError(401, "A valid outbox dispatch credential is required.");
+        }
+        const result = await onOutboxDispatch();
+        return send(response, 200, { status: "ok", ...result });
+      }
+
+      if (request.method === "POST" && path === "/v1/credentials/refresh") {
+        await enforceRateLimit(request, "refreshCredential");
+        const body = await readJson(request);
+        if (typeof body.refreshToken !== "string" || !/^[A-Za-z0-9_-]{40,100}$/.test(body.refreshToken) ||
+            typeof body.operationId !== "string" ||
+            !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.operationId)) {
+          throw new HttpError(400, "A valid refresh token and operation ID are required.");
+        }
+        const accessToken = newToken();
+        const refreshToken = newToken();
+        const result = await repository.rotateRefreshToken({
+          refreshTokenHash: tokenHash(body.refreshToken),
+          operationId: body.operationId,
+          accessTokenHash: tokenHash(accessToken),
+          nextRefreshTokenHash: tokenHash(refreshToken),
+          accessLifetimeMs: accessTokenLifetimeMs,
+          refreshIdleLifetimeMs
+        });
+        if (result.status === "already_rotated") {
+          throw new HttpError(409, "This refresh operation already completed. Rejoin the session if the new credentials were not saved.");
+        }
+        if (result.status !== "rotated") {
+          throw new HttpError(401, "Session credentials are invalid, expired, or revoked.");
+        }
+        return send(response, 200, {
+          accessToken,
+          refreshToken,
+          accessExpiresAt: result.credentials.accessExpiresAt,
+          refreshExpiresAt: result.credentials.refreshExpiresAt,
+          refreshAbsoluteExpiresAt: result.credentials.refreshAbsoluteExpiresAt
+        });
+      }
+
+      if (request.method === "POST" && path === "/v1/sessions") {
+        await enforceRateLimit(request, "createSession");
+        const body = await readJson(request);
+        const sessionId = randomUUID();
+        const ownerParticipantId = randomUUID();
+        const session = createSession({
+          id: sessionId,
+          ownerId: ownerParticipantId,
+          ownerDisplayName: body.displayName
+        });
+        const accessToken = newToken();
+        const refreshToken = newToken();
+        const credentialFamilyId = randomUUID();
+        const inviteToken = newToken();
+        const inviteExpiresAt = new Date(now() + invitationLifetimeMs).toISOString();
+
+        const credentials = await repository.createSession({
+          session,
+          accessTokenHash: tokenHash(accessToken),
+          refreshTokenHash: tokenHash(refreshToken),
+          familyId: credentialFamilyId,
+          accessLifetimeMs: accessTokenLifetimeMs,
+          refreshIdleLifetimeMs,
+          refreshAbsoluteLifetimeMs,
+          inviteTokenHash: tokenHash(inviteToken),
+          inviteExpiresAt
+        });
+
+        return send(response, 201, {
+          sessionId,
+          participantId: ownerParticipantId,
+          role: "owner",
+          accessToken,
+          refreshToken,
+          accessExpiresAt: credentials.accessExpiresAt,
+          refreshExpiresAt: credentials.refreshExpiresAt,
+          refreshAbsoluteExpiresAt: credentials.refreshAbsoluteExpiresAt,
+          inviteToken,
+          inviteExpiresAt,
+          session
+        });
+      }
+
+      const joinMatch = /^\/v1\/sessions\/([0-9a-f-]+)\/join$/.exec(path);
+      if (request.method === "POST" && joinMatch) {
+        await enforceRateLimit(request, "joinSession");
+        const sessionId = joinMatch[1];
+        const body = await readJson(request);
+        const accessToken = newToken();
+        const refreshToken = newToken();
+        const credentialFamilyId = randomUUID();
+        const joinedAt = new Date().toISOString();
+        const participantId = randomUUID();
+        const joined = await repository.joinSession({
+          sessionId,
+          inviteTokenHash: typeof body.inviteToken === "string" ? tokenHash(body.inviteToken) : "",
+          participant: {
+            id: participantId,
+            displayName: body.displayName,
+            joinedAt
+          },
+          accessTokenHash: tokenHash(accessToken),
+          refreshTokenHash: tokenHash(refreshToken),
+          familyId: credentialFamilyId,
+          accessLifetimeMs: accessTokenLifetimeMs,
+          refreshIdleLifetimeMs,
+          refreshAbsoluteLifetimeMs
+        });
+        if (!joined) throw new HttpError(404, "Session or invitation not found.");
+
+        return send(response, 201, {
+          sessionId,
+          participantId,
+          role: "viewer",
+          accessToken,
+          refreshToken,
+          accessExpiresAt: joined.credentials.accessExpiresAt,
+          refreshExpiresAt: joined.credentials.refreshExpiresAt,
+          refreshAbsoluteExpiresAt: joined.credentials.refreshAbsoluteExpiresAt
+        });
+      }
+
+      const invitationMatch = /^\/v1\/sessions\/([0-9a-f-]+)\/invitation(?:\/(rotate))?$/.exec(path);
+      if (invitationMatch && (request.method === "POST" || request.method === "DELETE")) {
+        const [, sessionId, rotatePath] = invitationMatch;
+        const rotate = request.method === "POST" && rotatePath === "rotate";
+        const revoke = request.method === "DELETE" && rotatePath === undefined;
+        if (!rotate && !revoke) throw new HttpError(404, "Route not found.");
+        await enforceRateLimit(request, rotate ? "rotateInvitation" : "revokeInvitation");
+
+        const identity = await repository.getAccessIdentity(tokenHash(bearerToken(request)));
+        if (!identity || identity.sessionId !== sessionId) {
+          throw new HttpError(401, "Invalid session credentials.");
         }
 
-        const roleMatch = /^\/v1\/sessions\/([0-9a-f-]+)\/participants\/([0-9a-f-]+)$/.exec(path);
-        if (request.method === "PATCH" && roleMatch) {
-          await enforceRateLimit(request, "changeRole");
-          const [, sessionId, targetId] = roleMatch;
-          const identity = await repository.getAccessIdentity(tokenHash(bearerToken(request)));
-          if (!identity || identity.sessionId !== sessionId) {
-            throw new HttpError(401, "Invalid session credentials.");
-          }
-          const body = await readJson(request);
-          let session;
-          try {
-            session = await repository.changeParticipantRole({
+        try {
+          if (rotate) {
+            const inviteToken = newToken();
+            const inviteExpiresAt = new Date(now() + invitationLifetimeMs).toISOString();
+            const rotated = await repository.rotateInvitation({
               sessionId,
               actorId: identity.participantId,
-              targetId,
-              role: body.role
+              inviteTokenHash: tokenHash(inviteToken),
+              inviteExpiresAt
             });
-          } catch (error) {
-            const message = error instanceof Error ? error.message : "";
-            if (message === "Only the session owner can change participant roles.") {
-              throw new HttpError(403, message);
-            }
-            if ([
-              "Cannot change permissions in a closed session.",
-              "Role must be editor or viewer.",
-              "Target participant is not in this session.",
-              "The owner role cannot be reassigned."
-            ].includes(message)) {
-              throw new HttpError(400, message);
-            }
-            // Unknown failures (for example, database/network errors) must reach
-            // the generic handler instead of being exposed as client validation.
-            throw error;
-          }
-          if (!session) throw new HttpError(404, "Session not found.");
-          try {
-            await onParticipantRoleChanged?.({ sessionId, participantId: targetId, role: body.role });
-            if (onOutboxDispatch) await onOutboxDispatch();
-          } catch {
-            // The role is already committed. Notifications are best-effort; clients
-            // also reconcile permissions from the authoritative session API.
-          }
-          return send(response, 200, { session });
-        }
-
-        const leaveMatch = /^\/v1\/sessions\/([0-9a-f-]+)\/participants\/me$/.exec(path);
-        if (request.method === "DELETE" && leaveMatch) {
-          await enforceRateLimit(request, "leaveSession");
-          const sessionId = leaveMatch[1];
-          const accessToken = bearerToken(request);
-          const accessTokenHash = tokenHash(accessToken);
-          const identity = await repository.getAccessIdentity(accessTokenHash);
-          if (!identity || identity.sessionId !== sessionId) {
-            throw new HttpError(401, "Invalid session credentials.");
+            if (!rotated) throw new HttpError(404, "Session invitation not found.");
+            return send(response, 200, { inviteToken, inviteExpiresAt });
           }
 
-          const status = await repository.leaveSession({
+          const revoked = await repository.revokeInvitation({
             sessionId,
-            participantId: identity.participantId,
-            accessTokenHash
+            actorId: identity.participantId
           });
-          if (!status) throw new HttpError(404, "Session or participant not found.");
-          try {
-            if (status === "closed") await onSessionClosed?.({ sessionId });
-            else await onParticipantLeft?.({ sessionId, participantId: identity.participantId });
-          } catch {
-            // Credential/session state is already committed. Realtime gateways
-            // also revalidate access on every message and heartbeat; notification
-            // delivery is an additional prompt revocation path.
+          return send(response, 200, { revoked });
+        } catch (error) {
+          if (error instanceof HttpError) throw error;
+          if (/Only the session owner/.test(error.message)) {
+            throw new HttpError(403, "Only the session owner can manage its invitation.");
           }
-          return send(response, 200, { status });
+          throw error;
+        }
+      }
+
+      const sessionMatch = /^\/v1\/sessions\/([0-9a-f-]+)$/.exec(path);
+      if (request.method === "GET" && sessionMatch) {
+        await enforceRateLimit(request, "readSession");
+        const sessionId = sessionMatch[1];
+        const identity = await repository.getAccessIdentity(tokenHash(bearerToken(request)));
+        if (!identity || identity.sessionId !== sessionId) {
+          throw new HttpError(401, "Invalid session credentials.");
+        }
+        const session = await repository.getSession(sessionId);
+        if (!session) throw new HttpError(404, "Session not found.");
+        return send(response, 200, { session });
+      }
+
+      const roleMatch = /^\/v1\/sessions\/([0-9a-f-]+)\/participants\/([0-9a-f-]+)$/.exec(path);
+      if (request.method === "PATCH" && roleMatch) {
+        await enforceRateLimit(request, "changeRole");
+        const [, sessionId, targetId] = roleMatch;
+        const identity = await repository.getAccessIdentity(tokenHash(bearerToken(request)));
+        if (!identity || identity.sessionId !== sessionId) {
+          throw new HttpError(401, "Invalid session credentials.");
+        }
+        const body = await readJson(request);
+        let session;
+        try {
+          session = await repository.changeParticipantRole({
+            sessionId,
+            actorId: identity.participantId,
+            targetId,
+            role: body.role
+          });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "";
+          if (message === "Only the session owner can change participant roles.") {
+            throw new HttpError(403, message);
+          }
+          if ([
+            "Cannot change permissions in a closed session.",
+            "Role must be editor or viewer.",
+            "Target participant is not in this session.",
+            "The owner role cannot be reassigned."
+          ].includes(message)) {
+            throw new HttpError(400, message);
+          }
+          // Unknown failures (for example, database/network errors) must reach
+          // the generic handler instead of being exposed as client validation.
+          throw error;
+        }
+        if (!session) throw new HttpError(404, "Session not found.");
+        try {
+          await onParticipantRoleChanged?.({ sessionId, participantId: targetId, role: body.role });
+          if (onOutboxDispatch) await onOutboxDispatch();
+        } catch {
+          // The role is already committed. Notifications are best-effort; clients
+          // also reconcile permissions from the authoritative session API.
+        }
+        return send(response, 200, { session });
+      }
+
+      const leaveMatch = /^\/v1\/sessions\/([0-9a-f-]+)\/participants\/me$/.exec(path);
+      if (request.method === "DELETE" && leaveMatch) {
+        await enforceRateLimit(request, "leaveSession");
+        const sessionId = leaveMatch[1];
+        const accessToken = bearerToken(request);
+        const accessTokenHash = tokenHash(accessToken);
+        const identity = await repository.getAccessIdentity(accessTokenHash);
+        if (!identity || identity.sessionId !== sessionId) {
+          throw new HttpError(401, "Invalid session credentials.");
         }
 
-        throw new HttpError(404, "Route not found.");
-      } catch (error) {
-        if (response.headersSent) {
-          response.destroy();
-          return;
+        const status = await repository.leaveSession({
+          sessionId,
+          participantId: identity.participantId,
+          accessTokenHash
+        });
+        if (!status) throw new HttpError(404, "Session or participant not found.");
+        try {
+          if (status === "closed") await onSessionClosed?.({ sessionId });
+          else await onParticipantLeft?.({ sessionId, participantId: identity.participantId });
+        } catch {
+          // Credential/session state is already committed. Realtime gateways
+          // also revalidate access on every message and heartbeat; notification
+          // delivery is an additional prompt revocation path.
         }
-        const knownClientError = error instanceof HttpError;
-        const status = knownClientError ? error.status : 500;
-        const message = knownClientError
-          ? error.message
-          : "Internal server error.";
-        send(response, status, { error: message }, knownClientError ? error.headers : {});
+        return send(response, 200, { status });
       }
-    })();
+
+      throw new HttpError(404, "Route not found.");
+    } catch (error) {
+      if (response.headersSent) {
+        response.destroy();
+        return;
+      }
+      const knownClientError = error instanceof HttpError;
+      const status = knownClientError ? error.status : 500;
+      const message = knownClientError
+        ? error.message
+        : "Internal server error.";
+      send(response, status, { error: message }, knownClientError ? error.headers : {});
+    }
+  };
+  const server = createServer((request, response) => {
+    const requestTask = handleRequest(request, response);
     pendingRequests.add(requestTask);
     void requestTask.catch(() => {}).finally(() => pendingRequests.delete(requestTask));
   });
