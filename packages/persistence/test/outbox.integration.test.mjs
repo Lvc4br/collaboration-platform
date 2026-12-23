@@ -116,13 +116,13 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     const blockedLater = await outbox.claim({ workerId: "gateway-order-b", limit: 10 });
     assert.equal(blockedLater.length, 0, "a second worker must not overtake a leased earlier event");
     assert.equal(await outbox.acknowledge({
-      workerId: "gateway-order-a", eventId: orderedFirst[0].eventId
+      workerId: "gateway-order-a", eventId: orderedFirst[0].eventId, leaseToken: orderedFirst[0].leaseToken
     }), true);
     const orderedSecond = await outbox.claim({ workerId: "gateway-order-b", limit: 10 });
     assert.equal(orderedSecond.length, 1);
     assert.equal(orderedSecond[0].sequence, 3);
     assert.equal(await outbox.acknowledge({
-      workerId: "gateway-order-b", eventId: orderedSecond[0].eventId
+      workerId: "gateway-order-b", eventId: orderedSecond[0].eventId, leaseToken: orderedSecond[0].leaseToken
     }), true);
 
     await documents.appendUpdate({
