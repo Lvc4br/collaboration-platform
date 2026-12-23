@@ -1,7 +1,7 @@
 import { Pool } from "pg";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { createCollaborationServer } from "./index.js";
+import { createCollaborationServer, drainCollaborationServerRequests } from "./index.js";
 import { attachRealtime } from "./realtime.js";
 import {
   InMemorySessionRepository,
@@ -323,23 +323,27 @@ export async function createRuntimeServer({
             close: async () => {
               // Stop accepting new HTTP requests and drain active requests before
               // tearing down realtime subscriptions or the shared database pool.
-              if (!server.listening) return;
-              await new Promise((resolve, reject) => {
-                let settled = false;
-                let forceCloseTimer;
-                const finish = (error) => {
-                  if (settled) return;
-                  settled = true;
-                  clearTimeout(forceCloseTimer);
-                  if (error) reject(error);
-                  else resolve();
-                };
-                forceCloseTimer = setTimeout(() => {
-                  // Do not let stalled HTTP requests hold process shutdown forever.
-                  server.closeAllConnections();
-                }, config.httpShutdownTimeoutMs);
-                server.close(finish);
-              });
+              if (server.listening) {
+                await new Promise((resolve, reject) => {
+                  let settled = false;
+                  let forceCloseTimer;
+                  const finish = (error) => {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(forceCloseTimer);
+                    if (error) reject(error);
+                    else resolve();
+                  };
+                  forceCloseTimer = setTimeout(() => {
+                    // Do not let stalled HTTP sockets hold process shutdown forever.
+                    // The handler itself may still be completing asynchronous work;
+                    // drain that work separately before realtime and persistence close.
+                    server.closeAllConnections();
+                  }, config.httpShutdownTimeoutMs);
+                  server.close(finish);
+                });
+              }
+              await drainCollaborationServerRequests(server);
             }
           },
           { name: "realtime gateway", close: () => realtime.close() },
