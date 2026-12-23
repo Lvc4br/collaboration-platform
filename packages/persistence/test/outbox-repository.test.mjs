@@ -403,3 +403,29 @@ test("dead-letter replay rolls back when audit insertion fails", async () => {
   assert.ok(calls.includes("ROLLBACK"));
   assert.equal(calls.some((sql) => sql.includes("UPDATE collaboration_event_outbox")), false);
 });
+
+test("outbox finalization rejects malformed lease tokens before querying PostgreSQL", async () => {
+  let queryCount = 0;
+  const repository = new PostgresOutboxRepository({
+    async query() {
+      queryCount += 1;
+      return { rows: [], rowCount: 0 };
+    }
+  });
+  const malformedTokens = [
+    "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+    "aaaaaaaa-aaaa-4aaa-7aaa-aaaaaaaaaaaa",
+    "not-a-uuid",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ];
+  for (const leaseToken of malformedTokens) {
+    await assert.rejects(repository.acknowledge({
+      workerId: "gateway-a", eventId: "event-1", leaseToken
+    }), /leaseToken/);
+    await assert.rejects(repository.retry({
+      workerId: "gateway-a", eventId: "event-1", leaseToken,
+      delayMs: 100, error: "temporary"
+    }), /leaseToken/);
+  }
+  assert.equal(queryCount, 0, "invalid fencing tokens must be rejected before database access");
+});
