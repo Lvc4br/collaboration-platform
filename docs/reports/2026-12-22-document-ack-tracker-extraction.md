@@ -235,3 +235,5 @@ Added regression test: `gateway shutdown drains an in-flight presence heartbeat 
 - Test is **written, not executed**.
 - This test uses the in-memory presence repository and a controlled promise gate; it does not prove behavior under a real PostgreSQL network partition or a permanently hung database query.
 - No Actions, build, VSIX, migration, deployment, release, PR merge, or change to `main` was performed.
+
+- Follow-up hardening: the presence-heartbeat error path now awaits the serialized gateway lease-cleanup promise instead of launching cleanup fire-and-forget. This keeps the tracked heartbeat task alive until its failure cleanup has settled, so the shutdown join also covers that path.
