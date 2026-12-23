@@ -184,3 +184,9 @@ Assessment:
 
 No consumer implementation change was made in this pass: the inspected code already implements the startup cursor barrier, per-process replay cursor, authoritative PostgreSQL rebuild, and explicit stream-gap recovery. Adding a persistent cursor without changing that architecture would create a second recovery authority and could make stale offsets less safe than the current rebuild model.
 
+## Outbox lease-fencing test-fixture correction
+
+A source-only review of the lease-fencing test file found that the dispatcher success fixture did not include the newly required `leaseToken` and returned the same claimed event on every claim. With the dispatcher's bounded multi-batch loop, that fixture would have exercised repeated claims rather than the intended single-event assertion. Corrected it to return one event with a deterministic lease token and then an empty batch.
+
+Also aligned the sibling-failure fixture with the current lease-token contract and clarified the stale-attempt case: an old attempt must not finalize a renewed lease even when the worker identity is unchanged. The test source was fetched back after the commits. These are fixture corrections only; the tests remain **not executed**.
+
