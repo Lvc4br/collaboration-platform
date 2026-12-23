@@ -4380,6 +4380,12 @@ test("event-loss recovery defers document replica destruction until admitted fan
   };
   const env = await setup({ documentRepository, eventTransport });
   const committed = createSharedDocument();
+  const originalStderrWrite = process.stderr.write;
+  let fanoutFailureLogged = false;
+  process.stderr.write = function (chunk, ...args) {
+    if (String(chunk).includes("Realtime document fan-out failed")) fanoutFailureLogged = true;
+    return originalStderrWrite.call(this, chunk, ...args);
+  };
   let socket;
   try {
     const host = await createSession(env.baseUrl);
@@ -4416,11 +4422,14 @@ test("event-loss recovery defers document replica destruction until admitted fan
     await new Promise((resolve) => setImmediate(resolve));
     releaseRead();
     await Promise.all([fanout, recovery]);
+    assert.equal(fanoutFailureLogged, false,
+      "the in-flight fan-out must finish against its replica before recovery destroys it");
     assert.equal((await baseDocuments.getDocumentState({
       sessionId: host.sessionId, documentId: "recovery-retirement"
     })).updates.length, 1);
   } finally {
     releaseRead();
+    process.stderr.write = originalStderrWrite;
     committed.destroy();
     socket?.terminate();
     await env.close();
