@@ -18,6 +18,15 @@ const DEFAULT_RATE_LIMITS = Object.freeze({
 });
 const tokenHash = (token) => createHash("sha256").update(token).digest("hex");
 const newToken = () => randomBytes(32).toString("base64url");
+const pendingRequestsByServer = new WeakMap();
+
+export async function drainCollaborationServerRequests(server) {
+  const pendingRequests = pendingRequestsByServer.get(server);
+  if (!pendingRequests) return;
+  while (pendingRequests.size > 0) {
+    await Promise.allSettled([...pendingRequests]);
+  }
+}
 
 class HttpError extends Error {
   constructor(status, message, headers = {}) {
@@ -187,7 +196,9 @@ export function createCollaborationServer({
     }
   }
 
-  const server = createServer(async (request, response) => {
+  const pendingRequests = new Set();
+  const server = createServer((request, response) => {
+    const requestTask = (async () => {
     try {
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
       const path = url.pathname;
@@ -533,7 +544,11 @@ export function createCollaborationServer({
         : "Internal server error.";
       send(response, status, { error: message }, knownClientError ? error.headers : {});
     }
+    })();
+    pendingRequests.add(requestTask);
+    void requestTask.catch(() => {}).finally(() => pendingRequests.delete(requestTask));
   });
+  pendingRequestsByServer.set(server, pendingRequests);
 
   return server;
 }
