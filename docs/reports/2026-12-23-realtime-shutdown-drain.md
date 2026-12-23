@@ -77,6 +77,9 @@ The existing pending-WebSocket-handshake shutdown test also exercises the upgrad
 - Added a realtime regression test with an event transport whose unsubscribe does not drain callbacks; a blocked durable document fan-out must still prevent shutdown from resolving.
 - Added a regression test proving a late event-loss callback can enqueue and complete its final Outbox dispatch before the event transport is closed.
 
+
+- Added a realtime regression test that blocks `joinPresence`, begins shutdown after registration has been admitted, then releases the registration and verifies shutdown waits and leaves no active lease for the gateway.
+
 ## Validation status
 
 - Source and test changes were committed to `prep/marketplace-package-fixes`.
