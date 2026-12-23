@@ -92,3 +92,5 @@ The existing pending-WebSocket-handshake shutdown test also exercises the upgrad
 - The HTTP, PostgreSQL LISTEN and gateway-wide persistence drains intentionally wait for admitted application work. A handler or callback that never settles can delay graceful shutdown; add bounded cancellation/query-timeout semantics before considering a forced drain deadline. Do not abandon active persistence work and immediately close the pool.
 - Consider a configurable shutdown deadline for realtime database operations, with an explicit policy that preserves data consistency and makes forced termination visible.
 - Verify the behavior with a real PostgreSQL integration environment and Windows/Linux process-shutdown tests when CI resources are available.
+
+- Added a presence-repository regression test for partial lease expiry: when one connection expires, only its activity and awareness become unavailable; another live connection belonging to the same participant remains visible and writable state from the expired connection is rejected.
