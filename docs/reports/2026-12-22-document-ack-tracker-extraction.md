@@ -268,3 +268,15 @@ Added regression test: `PostgreSQL listener disconnect callbacks expose and awai
 - Source and regression test committed to `prep/marketplace-package-fixes` and fetched back for verification.
 - Test is **written, not executed**. It uses in-memory repositories and does not simulate a real PostgreSQL client disconnect or a database outage during lease deletion.
 - No Actions, build, VSIX, migration, deployment, release, PR merge, or change to `main` was performed.
+
+
+## PostgreSQL notification listener shutdown during reconnect
+
+Reviewed the dedicated LISTEN client lifecycle against runtime shutdown ordering. The listener implementation tracks an in-flight reconnect promise; its unsubscribe operation marks the listener closed, clears the retry timer, waits for the reconnect attempt, and only then detaches handlers/releases the active client. This is important because the runtime deliberately closes realtime subscriptions before ending the shared PostgreSQL pool.
+
+Added a dedicated regression test file, `packages/persistence/test/postgres-notification-listener.test.mjs`, with two controlled concurrency cases:
+
+- Shutdown while `pool.connect()` for a reconnect is still pending: shutdown must wait, and a client acquired after shutdown starts must be released without issuing LISTEN.
+- Shutdown while `onReconnect` reconciliation is still pending: shutdown must wait for reconciliation to settle, then release the dedicated LISTEN client and detach its notification handler.
+
+These tests lock down existing lifecycle guarantees; this review did not identify a source defect in the listener's reconnect-close join, so no production source change was made in this slice. Tests are **written, not executed**. They use EventEmitter-based PostgreSQL client doubles, not a live PostgreSQL server or injected network failures. GitHub Actions/build/VSIX remain unrun; no migration, deployment, release, PR merge, or `main` change was made.
