@@ -577,7 +577,7 @@ export function attachRealtime(server, {
       // to receive stale state. Evict all gateway replicas and force clients to
       // rebuild from the authoritative repository on their next connection.
       await closeRealtimeClientsForEventLoss();
-    }));
+    });
     entry.writeQueue = trackPersistenceTask(entry.writeQueue);
     await entry.writeQueue;
   }
