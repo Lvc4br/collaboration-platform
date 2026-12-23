@@ -382,6 +382,14 @@ export function attachRealtime(server, {
     }
   }
 
+  function removeGatewayPresence() {
+    const cleanup = gatewayCleanupPromise.catch(() => {}).then(() =>
+      presenceRepository.removeGateway({ gatewayId })
+    );
+    gatewayCleanupPromise = cleanup;
+    return cleanup;
+  }
+
   function closeRealtimeClientsForEventLoss() {
     for (const socket of wss.clients) socket.terminate();
     rooms.clear();
@@ -396,12 +404,11 @@ export function attachRealtime(server, {
     // Keep failures observable to readiness checks. A later recovery attempt
     // starts after the failed attempt settles instead of inheriting a rejected
     // queue or silently reopening the gateway.
-    gatewayCleanupPromise = gatewayCleanupPromise.catch(() => {}).then(() =>
-      presenceRepository.removeGateway({ gatewayId })
-    ).then(() => {
+    const cleanup = removeGatewayPresence().then(() => {
       requestOutboxDispatch();
     });
-    return gatewayCleanupPromise;
+    gatewayCleanupPromise = cleanup;
+    return cleanup;
   }
 
   async function getDocument(sessionId, documentId, create = false) {
@@ -1566,8 +1573,7 @@ export function attachRealtime(server, {
           // PostgreSQL notifications emitted during the LISTEN outage were
           // lost. Do not reopen document admission until gateway cleanup and
           // authoritative lease reconciliation have completed.
-          await gatewayCleanupPromise.catch(() => {});
-          await presenceRepository.removeGateway({ gatewayId });
+          await removeGatewayPresence();
           requestOutboxDispatch();
           await presenceRepository.expireLeases();
           if (!isClosing) documentEventsHealthy = true;
@@ -1589,8 +1595,7 @@ export function attachRealtime(server, {
           // Notifications emitted during the LISTEN outage were lost. Finish
           // the disconnect cleanup before reconciling leases and reopening
           // upgrades; retry gateway removal here if the prior cleanup failed.
-          await gatewayCleanupPromise.catch(() => {});
-          await presenceRepository.removeGateway({ gatewayId });
+          await removeGatewayPresence();
           requestOutboxDispatch();
           await presenceRepository.expireLeases();
           if (!isClosing) presenceEventsHealthy = true;
