@@ -57,6 +57,7 @@ The existing pending-WebSocket-handshake shutdown test also exercises the upgrad
 
 - Added an HTTP regression test that blocks a readiness handler, closes its client connection, and verifies the server's request drain waits for the handler to settle.
 - Added a persistence regression test that blocks a notification callback and verifies unsubscribe does not issue `UNLISTEN` or release its client until the callback settles.
+- Added a realtime regression test that makes a subscription cleanup callback enqueue a delayed outbox dispatch after the first queue drain, then verifies gateway shutdown waits for the final dispatch drain.
 
 ## Validation status
 
