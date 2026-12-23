@@ -61,7 +61,7 @@ The gateway now tracks:
 - gateway lease cleanup;
 - durable event-transport event, error, readiness and gap callbacks.
 
-After socket teardown and all event subscriptions/transports have detached, shutdown drains this task registry to quiescence, joins the final gateway lease cleanup, and drains any Outbox dispatch requested by those tasks. This barrier is deliberately placed before cached document replicas are destroyed and before the runtime can close PostgreSQL.
+After socket teardown and all event subscriptions have detached, shutdown drains this task registry to quiescence while the event transport is still open, joins the final gateway lease cleanup, and drains any Outbox dispatch requested by those tasks. Only then does it close the transport and perform a final task/dispatch drain before cached document replicas are destroyed and before the runtime can close PostgreSQL. This ordering matters for adapters whose unsubscribe detaches future callbacks without waiting for callbacks already admitted: an event-loss callback may request a final outbox dispatch as part of presence cleanup, and that dispatch must not race a closed transport.
 
 A related recovery race was corrected: event-loss recovery normally evicts cached document replicas immediately, but when shutdown is already underway it now preserves them until the final drain completes. This prevents an error callback from destroying a shared document while an admitted persistence operation is still using it.
 
@@ -75,6 +75,7 @@ The existing pending-WebSocket-handshake shutdown test also exercises the upgrad
 - Added a persistence regression test that blocks a notification callback and verifies unsubscribe does not issue `UNLISTEN` or release its client until the callback settles.
 - Added a realtime regression test that makes a subscription cleanup callback enqueue a delayed outbox dispatch after the first queue drain, then verifies gateway shutdown waits for the final dispatch drain.
 - Added a realtime regression test with an event transport whose unsubscribe does not drain callbacks; a blocked durable document fan-out must still prevent shutdown from resolving.
+- Added a regression test proving a late event-loss callback can enqueue and complete its final Outbox dispatch before the event transport is closed.
 
 ## Validation status
 
