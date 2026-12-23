@@ -9,6 +9,8 @@ This review covers gateway-scoped presence leases, heartbeat renewal, expiry, ac
 - PostgreSQL `joinPresence` revalidates that the session is active and the participant still exists with the expected display name and role inside the admission transaction.
 - Admission and gateway removal use the exclusive transaction advisory lock `741923612`. Heartbeat uses the matching shared advisory lock, so gateway removal cannot race a lease admission or heartbeat renewal.
 - Heartbeat updates only leases that are still unexpired; it cannot resurrect an expired lease.
+- Lease duration validation is bounded to 10 seconds–10 minutes. The realtime heartbeat cadence is `min(HEARTBEAT_INTERVAL_MS, max(1 second, floor(leaseMs / 3)))`, leaving renewal margin rather than waiting until lease expiry.
+- Each presence heartbeat also runs one bounded `expireLeases` batch (default 500); repeated heartbeat cycles continue cleanup if the backlog exceeds one batch.
 - Expiry deletes a bounded batch ordered by expiry and stable identifiers, using `FOR UPDATE SKIP LOCKED` to avoid waiting on rows another transaction already owns.
 - Presence reads filter out expired leases even if bounded cleanup has not removed every expired row yet.
 - Activity and document awareness are tied to the gateway/connection lease. In-memory gateway removal explicitly deletes that connection's activity and awareness and publishes awareness changes; PostgreSQL lease removal relies on the schema's dependent-row cleanup and transactional notification behavior.
