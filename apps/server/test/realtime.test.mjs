@@ -4429,6 +4429,102 @@ test("stale transport readiness waits for every queued recovery cleanup", { time
   }
 });
 
+
+test("stale document loads cannot publish or evict a newer recovery-generation load", { timeout: 10000 }, async () => {
+  const baseDocuments = new InMemoryDocumentRepository();
+  let callbacks;
+  let stateReads = 0;
+  let signalFirst;
+  const firstStarted = new Promise((resolve) => { signalFirst = resolve; });
+  let releaseFirst;
+  const firstGate = new Promise((resolve) => { releaseFirst = resolve; });
+  let signalSecond;
+  const secondStarted = new Promise((resolve) => { signalSecond = resolve; });
+  let releaseSecond;
+  const secondGate = new Promise((resolve) => { releaseSecond = resolve; });
+  const documentRepository = {
+    ensureDocument: (input) => baseDocuments.ensureDocument(input),
+    async getDocumentState(input) {
+      stateReads += 1;
+      if (stateReads === 1) {
+        signalFirst();
+        await firstGate;
+      } else if (stateReads === 2) {
+        signalSecond();
+        await secondGate;
+      }
+      return baseDocuments.getDocumentState(input);
+    },
+    getDocumentSnapshot: (input) => baseDocuments.getDocumentSnapshot(input),
+    getUpdates: (input) => baseDocuments.getUpdates(input),
+    appendUpdate: (input) => baseDocuments.appendUpdate(input),
+    compactDocument: (input) => baseDocuments.compactDocument(input),
+    storeSnapshot: (input) => baseDocuments.storeSnapshot(input),
+    async subscribe() { return async () => {}; }
+  };
+  const eventTransport = {
+    async captureCursor() { return "1733500000000-13"; },
+    async subscribe(input) {
+      callbacks = input;
+      await input.onReady?.();
+      return async () => {};
+    },
+    async close() {}
+  };
+  const env = await setup({ documentRepository, eventTransport });
+  let firstSocket;
+  let secondSocket;
+  let thirdSocket;
+  try {
+    const host = await createSession(env.baseUrl);
+    firstSocket = connect(env.wsUrl, host.accessToken);
+    const firstQueue = createMessageQueue(firstSocket);
+    await once(firstSocket, "open");
+    await firstQueue.next("session.snapshot");
+    sendEnvelope(firstSocket, "document.open", { documentId: "recovery-generation-load" }, host.sessionId);
+    await firstStarted;
+
+    await callbacks.onError();
+    await callbacks.onReady();
+
+    secondSocket = connect(env.wsUrl, host.accessToken);
+    const secondQueue = createMessageQueue(secondSocket);
+    await once(secondSocket, "open");
+    await secondQueue.next("session.snapshot");
+    sendEnvelope(secondSocket, "document.open", { documentId: "recovery-generation-load" }, host.sessionId);
+    await secondStarted;
+    assert.equal(stateReads, 2, "the new recovery generation must start a fresh document load");
+
+    // The old load now observes a changed generation and rejects. Its finally
+    // must not delete the newer load currently stored under the same key.
+    releaseFirst();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(stateReads, 2);
+
+    thirdSocket = connect(env.wsUrl, host.accessToken);
+    const thirdQueue = createMessageQueue(thirdSocket);
+    await once(thirdSocket, "open");
+    await thirdQueue.next("session.snapshot");
+    sendEnvelope(thirdSocket, "document.open", { documentId: "recovery-generation-load" }, host.sessionId);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(stateReads, 2,
+      "a third client must join the current load instead of starting a duplicate after the old load settles");
+
+    releaseSecond();
+    await secondQueue.next("document.sync.response");
+    await thirdQueue.next("document.sync.response");
+    assert.equal(stateReads, 3,
+      "only the new load and its authoritative reconciliation read should reach the repository");
+  } finally {
+    releaseFirst();
+    releaseSecond();
+    firstSocket?.terminate();
+    secondSocket?.terminate();
+    thirdSocket?.terminate();
+    await env.close();
+  }
+});
+
 test("event-loss recovery defers document replica destruction until admitted fan-out settles", { timeout: 10000 }, async () => {
   const baseDocuments = new InMemoryDocumentRepository();
   let subscription;
