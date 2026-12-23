@@ -3928,3 +3928,40 @@ test("HTTP API hides unexpected repository exception details", async () => {
   }
 });
 
+
+
+test("gateway shutdown drains an in-flight presence heartbeat before removing leases", { timeout: 15000 }, async () => {
+  const presenceRepository = new InMemoryPresenceRepository();
+  let signalHeartbeat;
+  const heartbeatStarted = new Promise((resolve) => { signalHeartbeat = resolve; });
+  let releaseHeartbeat;
+  const heartbeatGate = new Promise((resolve) => { releaseHeartbeat = resolve; });
+  let heartbeatFinished = false;
+  const originalHeartbeat = presenceRepository.heartbeat.bind(presenceRepository);
+  presenceRepository.heartbeat = async (input) => {
+    signalHeartbeat();
+    await heartbeatGate;
+    const result = await originalHeartbeat(input);
+    heartbeatFinished = true;
+    return result;
+  };
+
+  const env = await setup({ presenceRepository, presenceLeaseMs: 10_000 });
+  try {
+    await heartbeatStarted;
+    let shutdownSettled = false;
+    const shutdown = env.realtime.close().then(() => { shutdownSettled = true; });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(shutdownSettled, false,
+      "shutdown must wait for a heartbeat that already entered the repository");
+    assert.equal(heartbeatFinished, false);
+
+    releaseHeartbeat();
+    await shutdown;
+    assert.equal(heartbeatFinished, true,
+      "the in-flight heartbeat must finish before gateway lease cleanup and transport teardown");
+  } finally {
+    releaseHeartbeat();
+    await env.close();
+  }
+});
