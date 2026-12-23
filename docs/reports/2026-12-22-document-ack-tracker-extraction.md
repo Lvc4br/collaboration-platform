@@ -190,3 +190,7 @@ A source-only review of the lease-fencing test file found that the dispatcher su
 
 Also aligned the sibling-failure fixture with the current lease-token contract and clarified the stale-attempt case: an old attempt must not finalize a renewed lease even when the worker identity is unchanged. The test source was fetched back after the commits. These are fixture corrections only; the tests remain **not executed**.
 
+## Fresh lease-token regression coverage
+
+Added a focused regression test that performs two claims using the same worker identity and asserts that each claim request receives a valid, distinct UUID fencing token. This guards against accidentally reusing a worker-scoped token when a worker reclaims a lease. The test source was fetched back from GitHub; it has **not been executed**.
+
