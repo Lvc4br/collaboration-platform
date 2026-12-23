@@ -90,11 +90,15 @@ test("outbox marks an event dead-lettered after its final failed attempt", async
 test("dispatcher publishes and acknowledges claimed events", async () => {
   const published = [];
   const acknowledgements = [];
+  let claimCount = 0;
   const repository = {
     async claim() {
+      claimCount += 1;
+      if (claimCount > 1) return [];
       return [{
         eventId: "event-1", type: "document.updated", aggregateId: "s:d",
-        sequence: 2, payload: { documentId: "d" }, attempts: 1
+        sequence: 2, payload: { documentId: "d" }, attempts: 1,
+        leaseToken: "33333333-3333-4333-8333-333333333333"
       }];
     },
     async acknowledge(input) { acknowledgements.push(input); return true; },
