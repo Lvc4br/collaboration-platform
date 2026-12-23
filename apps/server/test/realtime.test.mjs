@@ -4292,3 +4292,53 @@ test("gateway shutdown waits for an in-flight presence registration before remov
     await env.close();
   }
 });
+
+
+test("event-loss and stream-gap recovery serialize gateway lease cleanup", { timeout: 10000 }, async () => {
+  const presenceRepository = new InMemoryPresenceRepository();
+  let callbacks;
+  let signalFirst;
+  const firstStarted = new Promise((resolve) => { signalFirst = resolve; });
+  let releaseFirst;
+  const firstGate = new Promise((resolve) => { releaseFirst = resolve; });
+  const originalRemove = presenceRepository.removeGateway.bind(presenceRepository);
+  let active = 0;
+  let maximumActive = 0;
+  let calls = 0;
+  presenceRepository.removeGateway = async (input) => {
+    calls += 1;
+    active += 1;
+    maximumActive = Math.max(maximumActive, active);
+    if (calls === 1) {
+      signalFirst();
+      await firstGate;
+    }
+    try { return await originalRemove(input); }
+    finally { active -= 1; }
+  };
+  const eventTransport = {
+    async captureCursor() { return "1733500000000-8"; },
+    async subscribe(input) {
+      callbacks = input;
+      await input.onReady?.();
+      return async () => {};
+    },
+    async close() {}
+  };
+  const env = await setup({ presenceRepository, eventTransport });
+  try {
+    const eventLoss = callbacks.onError();
+    await firstStarted;
+    const streamGap = callbacks.onGap({ captureCursor: async () => "1733500000000-9" });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(calls, 1, "stream-gap cleanup must queue behind event-loss cleanup");
+    assert.equal(maximumActive, 1);
+    releaseFirst();
+    await Promise.all([eventLoss, streamGap]);
+    assert.equal(calls, 2);
+    assert.equal(maximumActive, 1, "gateway lease removals must not overlap");
+  } finally {
+    releaseFirst();
+    await env.close();
+  }
+});
