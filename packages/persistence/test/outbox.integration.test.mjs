@@ -30,6 +30,7 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     assert.ok(migrations.includes("011_event_outbox.sql"));
     assert.ok(migrations.includes("012_event_aggregate_sequences.sql"));
     assert.ok(migrations.includes("014_outbox_dead_letter_audit.sql"));
+    assert.ok(migrations.includes("016_outbox_lease_fencing.sql"));
     assert.deepEqual(await runMigrations(pool), []);
 
     const sessionId = randomUUID();
@@ -97,9 +98,9 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     const claimed = claimedA[0] ?? claimedB[0];
     const owner = claimedA.length ? "gateway-a" : "gateway-b";
     const other = owner === "gateway-a" ? "gateway-b" : "gateway-a";
-    assert.equal(await outbox.acknowledge({ workerId: other, eventId: claimed.eventId }), false);
-    assert.equal(await outbox.acknowledge({ workerId: owner, eventId: claimed.eventId }), true);
-    assert.equal(await outbox.acknowledge({ workerId: owner, eventId: claimed.eventId }), false);
+    assert.equal(await outbox.acknowledge({ workerId: other, eventId: claimed.eventId, leaseToken: claimed.leaseToken }), false);
+    assert.equal(await outbox.acknowledge({ workerId: owner, eventId: claimed.eventId, leaseToken: claimed.leaseToken }), true);
+    assert.equal(await outbox.acknowledge({ workerId: owner, eventId: claimed.eventId, leaseToken: claimed.leaseToken }), false);
 
     await documents.appendUpdate({
       sessionId, documentId: "outbox-document", updateId: "ordered-update-2",
@@ -137,7 +138,7 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
       [expiredLease[0].eventId]
     );
     assert.equal(await outbox.acknowledge({
-      workerId: "gateway-stale", eventId: expiredLease[0].eventId
+      workerId: "gateway-stale", eventId: expiredLease[0].eventId, leaseToken: expiredLease[0].leaseToken
     }), false, "an expired lease must not acknowledge an event");
     const reclaimed = await outbox.claim({
       workerId: "gateway-reclaimed", limit: 10, leaseMs: 30_000
@@ -146,10 +147,10 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     assert.equal(reclaimed[0].eventId, expiredLease[0].eventId);
     assert.equal(await outbox.retry({
       workerId: "gateway-stale", eventId: expiredLease[0].eventId,
-      delayMs: 10, error: "stale worker"
+      leaseToken: expiredLease[0].leaseToken, delayMs: 10, error: "stale worker"
     }), false, "an expired former owner must not reschedule an event");
     assert.equal(await outbox.acknowledge({
-      workerId: "gateway-reclaimed", eventId: reclaimed[0].eventId
+      workerId: "gateway-reclaimed", eventId: reclaimed[0].eventId, leaseToken: reclaimed[0].leaseToken
     }), true);
 
     await documents.appendUpdate({
@@ -160,7 +161,7 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     assert.equal(retryBatch.length, 1);
     assert.deepEqual(await outbox.retry({
       workerId: "gateway-retry", eventId: retryBatch[0].eventId,
-      delayMs: 1, error: new Error("temporary failure"), maxAttempts: 2
+      leaseToken: retryBatch[0].leaseToken, delayMs: 1, error: new Error("temporary failure"), maxAttempts: 2
     }), { scheduled: true, deadLettered: false });
     await new Promise((resolve) => setTimeout(resolve, 10));
     const deadLetterBatch = await outbox.claim({ workerId: "gateway-dead", limit: 10 });
@@ -168,7 +169,7 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     assert.equal(deadLetterBatch[0].attempts, 2);
     assert.deepEqual(await outbox.retry({
       workerId: "gateway-dead", eventId: deadLetterBatch[0].eventId,
-      delayMs: 100, error: new Error("permanent failure"), maxAttempts: 2
+      leaseToken: deadLetterBatch[0].leaseToken, delayMs: 100, error: new Error("permanent failure"), maxAttempts: 2
     }), { scheduled: false, deadLettered: true });
     const deadLetter = await pool.query(
       "SELECT dead_lettered_at, last_error FROM collaboration_event_outbox WHERE event_id = $1",
@@ -228,7 +229,7 @@ test("PostgreSQL outbox migration, atomic writes, concurrent claims, retries and
     assert.equal(replayedHead.length, 1, "replayed aggregate head becomes eligible again");
     assert.equal(replayedHead[0].eventId, deadLetterBatch[0].eventId);
     assert.equal(replayedHead[0].attempts, 1);
-    assert.equal(await outbox.acknowledge({ workerId: "gateway-replay", eventId: replayedHead[0].eventId }), true);
+    assert.equal(await outbox.acknowledge({ workerId: "gateway-replay", eventId: replayedHead[0].eventId, leaseToken: replayedHead[0].leaseToken }), true);
 
 
     assert.deepEqual(await documents.compactDocument({
