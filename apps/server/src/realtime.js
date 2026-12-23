@@ -1419,10 +1419,11 @@ export function attachRealtime(server, {
   });
 
   let heartbeatRunning = false;
+  let heartbeatTask = Promise.resolve();
   const heartbeat = setInterval(() => {
-    if (heartbeatRunning) return;
+    if (heartbeatRunning || isClosing) return;
     heartbeatRunning = true;
-    void (async () => {
+    heartbeatTask = (async () => {
       // Bound database concurrency while avoiding a serial authorization
       // round-trip for every socket; slow queries must not starve later pings.
       const sockets = [...wss.clients];
@@ -1456,18 +1457,20 @@ export function attachRealtime(server, {
         }
       }
     }).finally(() => { heartbeatRunning = false; });
+    void heartbeatTask;
   }, authorizationHeartbeatIntervalMs);
 
   let presenceHeartbeatRunning = false;
+  let presenceHeartbeatTask = Promise.resolve();
   let rateLimitPruneCounter = 0;
   const presenceHeartbeatIntervalMs = Math.min(
     HEARTBEAT_INTERVAL_MS,
     Math.max(1_000, Math.floor(presenceLeaseMs / 3))
   );
   const presenceHeartbeat = setInterval(() => {
-    if (presenceHeartbeatRunning) return;
+    if (presenceHeartbeatRunning || isClosing) return;
     presenceHeartbeatRunning = true;
-    void (async () => {
+    presenceHeartbeatTask = (async () => {
       const socketsWithPresence = [...wss.clients].filter((socket) => socket.presenceConnectionId);
       const renewedConnections = new Set(await presenceRepository.heartbeat({
         gatewayId,
@@ -1478,7 +1481,7 @@ export function attachRealtime(server, {
         if (!renewedConnections.has(socket.presenceConnectionId)) socket.terminate();
       }
       await presenceRepository.expireLeases();
-      requestOutboxDispatch();
+      if (!isClosing) requestOutboxDispatch();
       rateLimitPruneCounter += 1;
       if (rateLimitPruneCounter % 4 === 0) {
         await presenceRepository.pruneRateLimitBuckets({ limit: 500 }).catch((error) => {
@@ -1489,6 +1492,7 @@ export function attachRealtime(server, {
     })().catch(() => {
       closeRealtimeClientsForEventLoss();
     }).finally(() => { presenceHeartbeatRunning = false; });
+    void presenceHeartbeatTask;
   }, presenceHeartbeatIntervalMs);
 
   let unsubscribeDocumentEvents;
@@ -1642,6 +1646,10 @@ export function attachRealtime(server, {
         presenceEventsHealthy = false;
         clearInterval(heartbeat);
         clearInterval(presenceHeartbeat);
+        // Join maintenance already in flight before draining dispatch work or
+        // removing this gateway's leases. A heartbeat can touch PostgreSQL and
+        // enqueue outbox work, so closing only the interval is not sufficient.
+        await Promise.allSettled([heartbeatTask, presenceHeartbeatTask]);
         for (const socket of pendingUpgradeSockets) socket.destroy();
         pendingUpgradeSockets.clear();
         for (const socket of wss.clients) socket.terminate();
