@@ -1442,7 +1442,10 @@ export function attachRealtime(server, {
     }
     })();
     pendingUpgradeTasks.add(upgradeTask);
-    void upgradeTask.finally(() => pendingUpgradeTasks.delete(upgradeTask));
+    void upgradeTask.catch(() => {
+      // Never leave an unhandled upgrade-task rejection during shutdown.
+      socket.destroy();
+    }).finally(() => pendingUpgradeTasks.delete(upgradeTask));
   });
 
   let heartbeatRunning = false;
