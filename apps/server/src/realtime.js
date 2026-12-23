@@ -1567,7 +1567,7 @@ export function attachRealtime(server, {
       ? documentRepository.subscribe(handleCommittedDocumentEvent, {
         onDisconnect: () => {
           documentEventsHealthy = false;
-          closeRealtimeClientsForEventLoss();
+          return closeRealtimeClientsForEventLoss();
         },
         onReconnect: async () => {
           // PostgreSQL notifications emitted during the LISTEN outage were
@@ -1589,7 +1589,7 @@ export function attachRealtime(server, {
       ? presenceRepository.subscribe(handlePresenceEvent, {
         onDisconnect: () => {
           presenceEventsHealthy = false;
-          closeRealtimeClientsForEventLoss();
+          return closeRealtimeClientsForEventLoss();
         },
         onReconnect: async () => {
           // Notifications emitted during the LISTEN outage were lost. Finish
