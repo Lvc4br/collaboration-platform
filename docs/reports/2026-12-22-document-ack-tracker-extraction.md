@@ -255,3 +255,16 @@ Added regression test: `presence listener recovery serializes lease cleanup befo
 - Source, regression test and this report were committed to `prep/marketplace-package-fixes` and fetched back for verification.
 - The regression test is **written, not executed**. It uses an in-memory repository and a controlled promise gate; PostgreSQL concurrency behavior still requires integration testing.
 - No Actions, build, VSIX, migration, deployment, release, PR merge, or change to `main` was performed.
+
+
+## PostgreSQL listener disconnect cleanup observability
+
+A lifecycle review found that the PostgreSQL notification listener intentionally observes rejected asynchronous lifecycle callbacks, but the gateway's document- and presence-listener `onDisconnect` callbacks did not return the cleanup promise. The cleanup was therefore started without being joined by the listener's callback handling, weakening failure observability and making the callback contract inconsistent with the reconnect path.
+
+Updated both disconnect callbacks to return `closeRealtimeClientsForEventLoss()`. The notification listener's existing callback wrapper now observes completion and rejection, while the gateway lifecycle promise remains available for a later reconnect attempt to serialize and retry cleanup.
+
+Added regression test: `PostgreSQL listener disconnect callbacks expose and await gateway cleanup`. It captures both listener lifecycle callbacks, verifies that each returns a promise, awaits both, and checks that their gateway-wide cleanups are serialized and completed.
+
+- Source and regression test committed to `prep/marketplace-package-fixes` and fetched back for verification.
+- Test is **written, not executed**. It uses in-memory repositories and does not simulate a real PostgreSQL client disconnect or a database outage during lease deletion.
+- No Actions, build, VSIX, migration, deployment, release, PR merge, or change to `main` was performed.
