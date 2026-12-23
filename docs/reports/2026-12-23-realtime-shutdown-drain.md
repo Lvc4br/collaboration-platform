@@ -111,3 +111,12 @@ A regression test blocks an admitted durable document fan-out, triggers event-lo
 - Implementation commit: `e13235d389669c43459a0e0319f1d4a3df584e29`.
 - Regression test commits: `4061cc0aed3158e443a211f2c2426a5949687da0`, `bcfb648d17cb33b75a6bcbd10ffc788eed16b3e9`.
 - Tests remain unexecuted; no build or CI run was attempted.
+
+## Repeated recovery readiness barrier
+
+A further lifecycle race was identified in durable-transport readiness. An `onReady` callback could await one gateway-presence cleanup, then mark the gateway healthy even though a later event-loss or stream-gap callback had already queued another cleanup. That could admit new WebSocket upgrades before all stale gateway leases were removed.
+
+The recovery path now increments a generation whenever normal (non-shutdown) recovery starts. The transport `onReady` callback repeatedly snapshots both the generation and the serialized cleanup promise, awaits that barrier, and rechecks both before reopening document and presence admission. If another recovery starts or replaces the cleanup promise during the wait, readiness follows the newer barrier instead.
+
+- Added regression coverage that blocks two consecutive gateway lease removals, starts an older readiness callback between them, and asserts that the callback remains pending and a new WebSocket upgrade receives HTTP 503 until the second cleanup settles.
+- Tests remain unexecuted because CI resources are unavailable.
