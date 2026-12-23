@@ -9,7 +9,7 @@ function validateWorkerId(workerId) {
 }
 
 function validateLeaseToken(token) {
-  if (typeof token !== "string" || !/^[0-9a-f-]{36}$/i.test(token)) {
+  if (typeof token !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(token)) {
     throw new TypeError("leaseToken must be a UUID lease fence.");
   }
 }
