@@ -1489,8 +1489,8 @@ export function attachRealtime(server, {
           process.stderr.write("Realtime rate-limit cleanup failed." + String.fromCharCode(10));
         });
       }
-    })().catch(() => {
-      closeRealtimeClientsForEventLoss();
+    })().catch(async () => {
+      await closeRealtimeClientsForEventLoss();
     }).finally(() => { presenceHeartbeatRunning = false; });
     void presenceHeartbeatTask;
   }, presenceHeartbeatIntervalMs);
