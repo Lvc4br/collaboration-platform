@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { request as httpRequest } from "node:http";
 import { closeRuntimeResources, createRuntimeServer, createSerializedDispatcher } from "../src/runtime.js";
-import { createCollaborationServer } from "../src/index.js";
+import { createCollaborationServer, drainCollaborationServerRequests } from "../src/index.js";
 import { InMemorySessionRepository, PostgresHttpRateLimiter } from "../../../packages/persistence/src/index.js";
 
 test("runtime serializes every outbox dispatch caller and recovers after a failed dispatch", async () => {
@@ -439,4 +439,57 @@ test("runtime closes its PostgreSQL pool when migration startup fails", async ()
     "client.release",
     "pool.end"
   ]);
+});
+
+
+test("HTTP shutdown drain waits for handlers that outlive forcibly closed sockets", { timeout: 10000 }, async () => {
+  let releaseReadiness;
+  let readinessStarted;
+  const readinessGate = new Promise((resolve) => { releaseReadiness = resolve; });
+  const readinessEntered = new Promise((resolve) => { readinessStarted = resolve; });
+  const server = createCollaborationServer({
+    onReadinessCheck: async () => {
+      readinessStarted();
+      await readinessGate;
+      return true;
+    }
+  });
+
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+
+  try {
+    const request = httpRequest({
+      host: "127.0.0.1",
+      port: server.address().port,
+      method: "GET",
+      path: "/ready"
+    });
+    request.on("error", () => {});
+    request.end();
+    await readinessEntered;
+
+    const serverClosed = new Promise((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+    });
+    server.closeAllConnections();
+    await serverClosed;
+
+    let drained = false;
+    const drain = drainCollaborationServerRequests(server).then(() => { drained = true; });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(drained, false,
+      "closing the HTTP socket must not be mistaken for completion of its async handler");
+
+    releaseReadiness();
+    await drain;
+    assert.equal(drained, true);
+  } finally {
+    releaseReadiness?.();
+    if (server.listening) {
+      await new Promise((resolve) => server.close(() => resolve()));
+    }
+  }
 });
