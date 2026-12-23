@@ -2236,6 +2236,64 @@ test("presence listener recovery waits for gateway lease cleanup before reopenin
 });
 
 
+test("presence listener recovery serializes lease cleanup before admitting new connections", { timeout: 10000 }, async () => {
+  const presenceRepository = new InMemoryPresenceRepository();
+  const removeGateway = presenceRepository.removeGateway.bind(presenceRepository);
+  const joinPresence = presenceRepository.joinPresence.bind(presenceRepository);
+  let removeCalls = 0;
+  let joinCalls = 0;
+  let releaseRecoveryCleanup;
+  const recoveryCleanupGate = new Promise((resolve) => { releaseRecoveryCleanup = resolve; });
+  let signalRecoveryCleanupStarted;
+  const recoveryCleanupStarted = new Promise((resolve) => { signalRecoveryCleanupStarted = resolve; });
+  presenceRepository.removeGateway = async (input) => {
+    removeCalls += 1;
+    if (removeCalls === 2) {
+      signalRecoveryCleanupStarted();
+      await recoveryCleanupGate;
+    }
+    return removeGateway(input);
+  };
+  presenceRepository.joinPresence = async (input) => {
+    joinCalls += 1;
+    return joinPresence(input);
+  };
+  let lifecycle;
+  presenceRepository.subscribe = async (_listener, callbacks) => {
+    lifecycle = callbacks;
+    return async () => {};
+  };
+  const env = await setup({ presenceRepository });
+  try {
+    const host = await createSession(env.baseUrl);
+    const first = connect(env.wsUrl, host.accessToken);
+    const firstSnapshot = nextMessage(first, "initial snapshot before serialized recovery");
+    await once(first, "open");
+    assert.equal((await firstSnapshot).type, "session.snapshot");
+
+    lifecycle.onDisconnect(new Error("presence listener temporarily unavailable"));
+    await once(first, "close");
+    const reconnecting = lifecycle.onReconnect();
+    await recoveryCleanupStarted;
+
+    const second = connect(env.wsUrl, host.accessToken);
+    const secondSnapshot = nextMessage(second, "snapshot after serialized recovery");
+    await once(second, "open");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(joinCalls, 1, "new presence registration must wait behind gateway lease cleanup");
+
+    releaseRecoveryCleanup();
+    await reconnecting;
+    assert.equal((await secondSnapshot).type, "session.snapshot");
+    assert.equal(joinCalls, 2);
+    second.close();
+  } finally {
+    releaseRecoveryCleanup();
+    await env.close();
+  }
+});
+
+
 test("presence snapshots and participant transitions synchronize across gateways", { timeout: 15000 }, async () => {
   const repository = new InMemorySessionRepository();
   const presenceRepository = new InMemoryPresenceRepository();
