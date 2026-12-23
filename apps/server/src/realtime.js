@@ -414,11 +414,17 @@ export function attachRealtime(server, {
   function closeRealtimeClientsForEventLoss() {
     for (const socket of wss.clients) socket.terminate();
     rooms.clear();
-    for (const entry of documents.values()) entry.shared.destroy();
-    documents.clear();
-    documentLoads.clear();
-    knownPresenceBySession.clear();
-    presenceSyncQueues.clear();
+    // A failure callback can run while a document write or durable fan-out
+    // task is still using a cached replica. During normal recovery, evict it
+    // immediately; during shutdown, preserve it until the persistence-task
+    // drain completes and the final close path destroys every replica.
+    if (!isClosing) {
+      for (const entry of documents.values()) entry.shared.destroy();
+      documents.clear();
+      documentLoads.clear();
+      knownPresenceBySession.clear();
+      presenceSyncQueues.clear();
+    }
     // Serialize gateway-wide cleanup with both pending and future lease
     // registrations. Merely awaiting the current promise before joinPresence
     // leaves a race if cleanup is enqueued while joinPresence is in flight.
