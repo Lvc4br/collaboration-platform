@@ -36,9 +36,22 @@ export async function subscribePostgresNotifications(pool, {
   let reconnectAttempt = 0;
   let disconnectNotified = false;
   let connectPromise = null;
+  const pendingCallbacks = new Set();
+
+  const trackCallback = (callback) => {
+    const task = Promise.resolve().then(callback);
+    pendingCallbacks.add(task);
+    void task.catch(() => {}).finally(() => pendingCallbacks.delete(task));
+  };
+
+  const drainCallbacks = async () => {
+    while (pendingCallbacks.size > 0) {
+      await Promise.allSettled([...pendingCallbacks]);
+    }
+  };
 
   const notify = (callback, error) => {
-    try { Promise.resolve(callback(error)).catch(() => {}); } catch { /* isolate lifecycle callbacks */ }
+    trackCallback(() => callback(error));
   };
 
   const detach = (client, handlers) => {
@@ -61,8 +74,7 @@ export async function subscribePostgresNotifications(pool, {
         if (!channels.includes(message.channel)) return;
         let payload;
         try { payload = JSON.parse(message.payload); } catch { return; }
-        try { Promise.resolve(listener(message.channel, payload)).catch(() => {}); }
-        catch { /* isolate notification consumers */ }
+        trackCallback(() => listener(message.channel, payload));
       },
       error: (error) => {
         connectionLost = true;
@@ -167,8 +179,12 @@ export async function subscribePostgresNotifications(pool, {
     const handlers = activeHandlers;
     activeClient = null;
     activeHandlers = null;
-    if (!client) return;
     if (handlers) detach(client, handlers);
+    // EventEmitter notification callbacks are not awaited by node-postgres.
+    // Detach first to prevent new work, then join callbacks already admitted
+    // before releasing the dedicated listener connection or its shared pool.
+    await drainCallbacks();
+    if (!client) return;
     try {
       for (const channel of channels) await client.query(`UNLISTEN ${channel}`);
     } finally {
