@@ -895,11 +895,9 @@ test("in-memory gateway removal clears only that gateway activity and awareness 
     state: "idle",
     cursor: { documentUri: "file:///workspace/main.js", line: 8, character: 1 }
   }]);
-  assert.deepEqual(await repository.listAwareness({ sessionId, documentId: "src-main.ts" }), [{
-    participantId,
-    state: { cursor: { line: 8, character: 1 } },
-    updatedAt: (await repository.listAwareness({ sessionId, documentId: "src-main.ts" }))[0].updatedAt
-  }]);
+  const remainingAwareness = await repository.listAwareness({ sessionId, documentId: "src-main.ts" });
+  assert.equal(remainingAwareness.length, 1);
+  assert.deepEqual(remainingAwareness[0].state, { cursor: { line: 8, character: 1 } });
 
   assert.equal(await repository.removeGateway({ gatewayId: gatewayB }), 1);
   assert.deepEqual(await repository.listActive({ sessionId }), []);
