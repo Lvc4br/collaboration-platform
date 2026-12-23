@@ -194,3 +194,14 @@ Also aligned the sibling-failure fixture with the current lease-token contract a
 
 Added a focused regression test that performs two claims using the same worker identity and asserts that each claim request receives a valid, distinct UUID fencing token. This guards against accidentally reusing a worker-scoped token when a worker reclaims a lease. The test source was fetched back from GitHub; it has **not been executed**.
 
+
+
+## Lease-fencing integration fixture compatibility
+
+A persistence integration-test review found that the PostgreSQL outbox integration fixture still called `acknowledge()` and `retry()` using the pre-fencing argument contract. The repository now requires the exact `leaseToken` returned by each claim, so those legacy calls would fail validation before exercising PostgreSQL behavior once the integration test is enabled.
+
+Updated `packages/persistence/test/outbox.integration.test.mjs` to pass the claim's token through ordered ACKs, wrong-owner and duplicate ACK checks, expired-lease ACK/retry checks, reclaimed-lease ACK, retry/dead-letter transitions, and replay ACK. The integration test now also asserts that migration `016_outbox_lease_fencing.sql` is included in the applied migration set.
+
+- This was a test-fixture compatibility defect, not a production repository defect.
+- The integration test remains **not executed**; it is gated by `COLLABORATION_TEST_DATABASE_URL` and requires a real PostgreSQL test database.
+- No migration was applied to a live database; no Actions, build, VSIX, deployment, or release was run.
