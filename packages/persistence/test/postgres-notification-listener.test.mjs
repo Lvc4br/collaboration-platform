@@ -22,7 +22,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-test("listener shutdown waits for a reconnect whose pool acquisition is still pending", async () => {
+test("listener shutdown waits for a reconnect whose pool acquisition is still pending", { timeout: 10000 }, async () => {
   const firstClient = createClient();
   const secondClient = createClient();
   const secondAcquire = deferred();
@@ -66,7 +66,7 @@ test("listener shutdown waits for a reconnect whose pool acquisition is still pe
   assert.equal(firstClient.listenerCount("notification"), 0);
 });
 
-test("listener shutdown waits for reconnect reconciliation before releasing its client", async () => {
+test("listener shutdown waits for reconnect reconciliation before releasing its client", { timeout: 10000 }, async () => {
   const firstClient = createClient();
   const secondClient = createClient();
   const reconnectGate = deferred();
