@@ -28,6 +28,23 @@ test("Postgres outbox claims with SKIP LOCKED and returns normalized events", as
   }]);
 });
 
+test("each outbox claim request receives a fresh lease fencing token", async () => {
+  const claimTokens = [];
+  const repository = new PostgresOutboxRepository({
+    async query(_sql, values) {
+      claimTokens.push(values[3]);
+      return { rows: [] };
+    }
+  });
+  await repository.claim({ workerId: "gateway-a", limit: 5, leaseMs: 5_000 });
+  await repository.claim({ workerId: "gateway-a", limit: 5, leaseMs: 5_000 });
+  assert.equal(claimTokens.length, 2);
+  assert.match(claimTokens[0], /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+  assert.match(claimTokens[1], /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+  assert.notEqual(claimTokens[0], claimTokens[1],
+    "a reclaimed lease must not reuse the previous claim's fencing token");
+});
+
 test("outbox acknowledge and retry require current lease ownership", async () => {
   const calls = [];
   const repository = new PostgresOutboxRepository({
