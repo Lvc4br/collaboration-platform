@@ -4342,3 +4342,87 @@ test("event-loss and stream-gap recovery serialize gateway lease cleanup", { tim
     await env.close();
   }
 });
+
+
+test("event-loss recovery defers document replica destruction until admitted fan-out settles", { timeout: 10000 }, async () => {
+  const baseDocuments = new InMemoryDocumentRepository();
+  let subscription;
+  let stateReads = 0;
+  let signalRead;
+  const blockedReadStarted = new Promise((resolve) => { signalRead = resolve; });
+  let releaseRead;
+  const blockedReadGate = new Promise((resolve) => { releaseRead = resolve; });
+  const documentRepository = {
+    ensureDocument: (input) => baseDocuments.ensureDocument(input),
+    async getDocumentState(input) {
+      stateReads += 1;
+      if (stateReads === 3) {
+        signalRead();
+        await blockedReadGate;
+      }
+      return baseDocuments.getDocumentState(input);
+    },
+    getDocumentSnapshot: (input) => baseDocuments.getDocumentSnapshot(input),
+    getUpdates: (input) => baseDocuments.getUpdates(input),
+    appendUpdate: (input) => baseDocuments.appendUpdate(input),
+    compactDocument: (input) => baseDocuments.compactDocument(input),
+    storeSnapshot: (input) => baseDocuments.storeSnapshot(input),
+    async subscribe() { return async () => {}; }
+  };
+  const eventTransport = {
+    async captureCursor() { return "1733500000000-10"; },
+    async subscribe(input) {
+      subscription = input;
+      await input.onReady?.();
+      return async () => {};
+    },
+    async close() {}
+  };
+  const env = await setup({ documentRepository, eventTransport });
+  const committed = createSharedDocument();
+  let socket;
+  try {
+    const host = await createSession(env.baseUrl);
+    socket = connect(env.wsUrl, host.accessToken);
+    const queue = createMessageQueue(socket);
+    await once(socket, "open");
+    await queue.next("session.snapshot");
+    sendEnvelope(socket, "document.open", { documentId: "recovery-retirement" }, host.sessionId);
+    await queue.next("document.sync.response");
+
+    committed.getText().insert(0, "durable update during recovery");
+    await baseDocuments.appendUpdate({
+      sessionId: host.sessionId,
+      documentId: "recovery-retirement",
+      updateId: "recovery-retirement-update",
+      update: committed.encodeState(),
+      expectedSequence: 0
+    });
+
+    const fanout = subscription.onEvent({
+      eventId: "document.updated:recovery-retirement",
+      type: "document.updated",
+      aggregateId: "document:recovery-retirement",
+      sequence: 1,
+      payload: {
+        sessionId: host.sessionId,
+        documentId: "recovery-retirement",
+        sequence: 1
+      }
+    });
+    await blockedReadStarted;
+
+    const recovery = subscription.onError();
+    await new Promise((resolve) => setImmediate(resolve));
+    releaseRead();
+    await Promise.all([fanout, recovery]);
+    assert.equal((await baseDocuments.getDocumentState({
+      sessionId: host.sessionId, documentId: "recovery-retirement"
+    })).updates.length, 1);
+  } finally {
+    releaseRead();
+    committed.destroy();
+    socket?.terminate();
+    await env.close();
+  }
+});
