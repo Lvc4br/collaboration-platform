@@ -2294,6 +2294,39 @@ test("presence listener recovery serializes lease cleanup before admitting new c
 });
 
 
+test("PostgreSQL listener disconnect callbacks expose and await gateway cleanup", { timeout: 10000 }, async () => {
+  const documentRepository = new InMemoryDocumentRepository();
+  const presenceRepository = new InMemoryPresenceRepository();
+  let documentLifecycle;
+  let presenceLifecycle;
+  let removeCalls = 0;
+  const removeGateway = presenceRepository.removeGateway.bind(presenceRepository);
+  presenceRepository.removeGateway = async (input) => {
+    removeCalls += 1;
+    return removeGateway(input);
+  };
+  documentRepository.subscribe = async (_listener, callbacks) => {
+    documentLifecycle = callbacks;
+    return async () => {};
+  };
+  presenceRepository.subscribe = async (_listener, callbacks) => {
+    presenceLifecycle = callbacks;
+    return async () => {};
+  };
+  const env = await setup({ documentRepository, presenceRepository });
+  try {
+    const documentCleanup = documentLifecycle.onDisconnect(new Error("document LISTEN disconnected"));
+    const presenceCleanup = presenceLifecycle.onDisconnect(new Error("presence LISTEN disconnected"));
+    assert.equal(typeof documentCleanup?.then, "function");
+    assert.equal(typeof presenceCleanup?.then, "function");
+    await Promise.all([documentCleanup, presenceCleanup]);
+    assert.equal(removeCalls, 2, "both listener losses must complete their serialized cleanup");
+  } finally {
+    await env.close();
+  }
+});
+
+
 test("presence snapshots and participant transitions synchronize across gateways", { timeout: 15000 }, async () => {
   const repository = new InMemorySessionRepository();
   const presenceRepository = new InMemoryPresenceRepository();
