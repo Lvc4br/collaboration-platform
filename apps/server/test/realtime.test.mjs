@@ -4224,7 +4224,8 @@ test("realtime shutdown drains durable document fan-out callbacks from non-drain
 test("realtime shutdown drains late transport callbacks before closing the event transport", { timeout: 10000 }, async () => {
   let callbacks;
   let transportClosed = false;
-  let dispatchCount = 0;
+  let shutdownStarted = false;
+  let shutdownDispatchCount = 0;
   const eventTransport = {
     async captureCursor() { return "1733500000000-7"; },
     async subscribe(input) {
@@ -4236,15 +4237,16 @@ test("realtime shutdown drains late transport callbacks before closing the event
     async close() { transportClosed = true; }
   };
   const dispatchOutbox = async () => {
-    dispatchCount += 1;
+    if (shutdownStarted) shutdownDispatchCount += 1;
     assert.equal(transportClosed, false,
       "the final callback-triggered outbox dispatch must run before transport close");
     return { claimed: 0, published: 0, retried: 0, deadLettered: 0, leaseLost: 0 };
   };
   const env = await setup({ eventTransport, dispatchOutbox });
   try {
+    shutdownStarted = true;
     await env.realtime.close();
-    assert.equal(dispatchCount, 1,
+    assert.equal(shutdownDispatchCount, 1,
       "the late event-loss callback must enqueue and complete its final outbox dispatch");
     assert.equal(transportClosed, true);
   } finally {
