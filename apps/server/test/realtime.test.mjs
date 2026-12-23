@@ -4253,3 +4253,42 @@ test("realtime shutdown drains late transport callbacks before closing the event
     await env.close();
   }
 });
+
+test("gateway shutdown waits for an in-flight presence registration before removing gateway leases", { timeout: 15000 }, async () => {
+  const presenceRepository = new InMemoryPresenceRepository();
+  let signalJoin;
+  let releaseJoin;
+  const joinStarted = new Promise((resolve) => { signalJoin = resolve; });
+  const joinGate = new Promise((resolve) => { releaseJoin = resolve; });
+  const originalJoinPresence = presenceRepository.joinPresence.bind(presenceRepository);
+  presenceRepository.joinPresence = async (input) => {
+    signalJoin();
+    await joinGate;
+    return originalJoinPresence(input);
+  };
+
+  const env = await setup({ presenceRepository, presenceLeaseMs: 10_000 });
+  let socket;
+  try {
+    const host = await createSession(env.baseUrl);
+    socket = connect(env.wsUrl, host.accessToken);
+    await once(socket, "open");
+    await joinStarted;
+
+    let shutdownFinished = false;
+    const shutdown = env.realtime.close().then(() => { shutdownFinished = true; });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(shutdownFinished, false,
+      "shutdown must wait for a registration already admitted to the gateway lifecycle queue");
+
+    releaseJoin();
+    await shutdown;
+    assert.equal(shutdownFinished, true);
+    assert.deepEqual(await presenceRepository.listActive({ sessionId: host.sessionId }), [],
+      "a registration completing during shutdown must not leave an active presence lease");
+  } finally {
+    releaseJoin();
+    socket?.terminate();
+    await env.close();
+  }
+});
