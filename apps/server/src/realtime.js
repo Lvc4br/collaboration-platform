@@ -470,6 +470,7 @@ export function attachRealtime(server, {
 
     let loading = documentLoads.get(key);
     if (!loading) {
+      const loadGeneration = recoveryGeneration;
       const sessionPrefix = `[${JSON.stringify(sessionId)},`;
       const loadedDocumentCount = [...documents.keys(), ...documentLoads.keys()]
         .filter((item) => item.startsWith(sessionPrefix)).length;
@@ -484,7 +485,8 @@ export function attachRealtime(server, {
           if (state?.snapshot) shared.applySnapshot(state.snapshot);
           const updates = state?.updates ?? [];
           for (const record of updates) shared.applyUpdate(record.update);
-          if (isClosing || !documentEventsHealthy || !presenceEventsHealthy) {
+          if (isClosing || !documentEventsHealthy || !presenceEventsHealthy ||
+              loadGeneration !== recoveryGeneration) {
             throw new Error("Realtime event stream is unavailable.");
           }
 
@@ -502,7 +504,8 @@ export function attachRealtime(server, {
           }
           // Recovery may begin while compaction is in flight. Never publish a
           // replica loaded under the old event-stream generation afterwards.
-          if (isClosing || !documentEventsHealthy || !presenceEventsHealthy) {
+          if (isClosing || !documentEventsHealthy || !presenceEventsHealthy ||
+              loadGeneration !== recoveryGeneration) {
             throw new Error("Realtime event stream is unavailable.");
           }
 
@@ -542,7 +545,9 @@ export function attachRealtime(server, {
           shared.destroy();
           throw error;
         }
-      })().finally(() => documentLoads.delete(key)));
+      })().finally(() => {
+        if (documentLoads.get(key) === loading) documentLoads.delete(key);
+      }));
       documentLoads.set(key, loading);
     }
     return loading;
