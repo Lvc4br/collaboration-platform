@@ -1729,6 +1729,10 @@ export function attachRealtime(server, {
         await outboxDispatchQueue;
         await attemptShutdownStep("document subscription", () => unsubscribeDocumentEvents?.());
         await attemptShutdownStep("presence subscription", () => unsubscribePresenceEvents?.());
+        // Notification callbacks can enqueue outbox dispatch after the first
+        // drain above. Join the queue again after both subscriptions have
+        // detached and drained their admitted callbacks.
+        await outboxDispatchQueue;
         if (eventTransport) {
           await attemptShutdownStep("event transport", () => eventTransport.close());
         }
