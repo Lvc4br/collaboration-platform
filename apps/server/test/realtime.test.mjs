@@ -4098,3 +4098,46 @@ test("realtime shutdown drains in-flight websocket messages and async socket cle
     await env.close();
   }
 });
+
+
+test("realtime shutdown drains outbox work enqueued by subscription cleanup callbacks", { timeout: 10000 }, async () => {
+  let dispatchCount = 0;
+  let signalThirdDispatch;
+  let releaseThirdDispatch;
+  const thirdDispatchStarted = new Promise((resolve) => { signalThirdDispatch = resolve; });
+  const thirdDispatchGate = new Promise((resolve) => { releaseThirdDispatch = resolve; });
+  const documentRepository = {
+    async subscribe(_listener, lifecycle) {
+      return async () => {
+        await lifecycle.onDisconnect();
+      };
+    }
+  };
+  const env = await setup({
+    documentRepository,
+    dispatchOutbox: async () => {
+      dispatchCount += 1;
+      if (dispatchCount === 3) {
+        signalThirdDispatch();
+        await thirdDispatchGate;
+      }
+      return { dispatched: 0 };
+    }
+  });
+  let shutdownFinished = false;
+  try {
+    const shutdown = env.realtime.close().then(() => { shutdownFinished = true; });
+    await thirdDispatchStarted;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(shutdownFinished, false,
+      "shutdown must drain dispatch work enqueued by a subscription callback after the first queue drain");
+
+    releaseThirdDispatch();
+    await shutdown;
+    assert.equal(dispatchCount, 3);
+    assert.equal(shutdownFinished, true);
+  } finally {
+    releaseThirdDispatch();
+    await env.close();
+  }
+});
