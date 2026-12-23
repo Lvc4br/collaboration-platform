@@ -41,6 +41,12 @@ The HTTP server now tracks its active request-handler promises in a per-server r
 
 A regression test blocks the readiness handler, forcibly closes its HTTP connection, and verifies that the request drain remains pending until the handler settles.
 
+## PostgreSQL LISTEN callback drain
+
+The dedicated PostgreSQL notification listener also dispatched notification and disconnect callbacks as fire-and-forget promises. Unsubscribing detached the EventEmitter handlers and released the dedicated client, but did not join callback promises already started. Those callbacks can perform additional repository queries through the shared pool.
+
+The listener now tracks notification and lifecycle callback promises. Unsubscribe marks the listener closed, waits for any reconnect attempt, detaches the active notification handlers, drains callbacks already admitted, and only then issues `UNLISTEN` and releases the dedicated client. This lets the realtime gateway's existing subscription shutdown step act as a real callback-drain barrier before the runtime closes the shared pool.
+
 ## Regression coverage
 
 Added a realtime regression test that blocks a database-backed `presence.update` operation, starts gateway shutdown, confirms shutdown remains pending after the socket closes, and then releases the operation. Shutdown must not resolve until the admitted message and its socket cleanup have drained.
