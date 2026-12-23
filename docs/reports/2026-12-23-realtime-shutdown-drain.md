@@ -49,6 +49,22 @@ The listener now tracks notification and lifecycle callback promises. Unsubscrib
 
 Because those callbacks can request another outbox dispatch, the gateway now performs a second serialized-dispatch drain after both PostgreSQL notification subscriptions have detached and drained. This closes a queue-ordering gap where a callback could enqueue work after the earlier shutdown drain.
 
+## Gateway-wide persistence-task drain
+
+The gateway previously waited for socket message queues, heartbeats and PostgreSQL notification callbacks, but did not have one registry for all gateway-owned persistence operations. In particular, an event transport implementation may detach its callback on unsubscribe without waiting for an already-running callback to finish.
+
+The gateway now tracks:
+- document-load and reconciliation promises;
+- serialized document write and durable fan-out queues;
+- session presence synchronization;
+- document-awareness synchronization;
+- gateway lease cleanup;
+- durable event-transport event, error, readiness and gap callbacks.
+
+After socket teardown and all event subscriptions/transports have detached, shutdown drains this task registry to quiescence, joins the final gateway lease cleanup, and drains any Outbox dispatch requested by those tasks. This barrier is deliberately placed before cached document replicas are destroyed and before the runtime can close PostgreSQL.
+
+A related recovery race was corrected: event-loss recovery normally evicts cached document replicas immediately, but when shutdown is already underway it now preserves them until the final drain completes. This prevents an error callback from destroying a shared document while an admitted persistence operation is still using it.
+
 ## Regression coverage
 
 Added a realtime regression test that blocks a database-backed `presence.update` operation, starts gateway shutdown, confirms shutdown remains pending after the socket closes, and then releases the operation. Shutdown must not resolve until the admitted message and its socket cleanup have drained.
@@ -58,6 +74,7 @@ The existing pending-WebSocket-handshake shutdown test also exercises the upgrad
 - Added an HTTP regression test that blocks a readiness handler, closes its client connection, and verifies the server's request drain waits for the handler to settle.
 - Added a persistence regression test that blocks a notification callback and verifies unsubscribe does not issue `UNLISTEN` or release its client until the callback settles.
 - Added a realtime regression test that makes a subscription cleanup callback enqueue a delayed outbox dispatch after the first queue drain, then verifies gateway shutdown waits for the final dispatch drain.
+- Added a realtime regression test with an event transport whose unsubscribe does not drain callbacks; a blocked durable document fan-out must still prevent shutdown from resolving.
 
 ## Validation status
 
@@ -68,6 +85,6 @@ The existing pending-WebSocket-handshake shutdown test also exercises the upgrad
 
 ## Remaining review
 
-- The HTTP and PostgreSQL LISTEN callback drains intentionally wait for admitted application work. A handler or callback that never settles can delay graceful shutdown; add bounded cancellation/query-timeout semantics before considering a forced drain deadline. Do not abandon active persistence work and immediately close the pool.
+- The HTTP, PostgreSQL LISTEN and gateway-wide persistence drains intentionally wait for admitted application work. A handler or callback that never settles can delay graceful shutdown; add bounded cancellation/query-timeout semantics before considering a forced drain deadline. Do not abandon active persistence work and immediately close the pool.
 - Consider a configurable shutdown deadline for realtime database operations, with an explicit policy that preserves data consistency and makes forced termination visible.
 - Verify the behavior with a real PostgreSQL integration environment and Windows/Linux process-shutdown tests when CI resources are available.
