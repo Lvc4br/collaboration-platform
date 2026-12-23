@@ -205,3 +205,14 @@ Updated `packages/persistence/test/outbox.integration.test.mjs` to pass the clai
 - This was a test-fixture compatibility defect, not a production repository defect.
 - The integration test remains **not executed**; it is gated by `COLLABORATION_TEST_DATABASE_URL` and requires a real PostgreSQL test database.
 - No migration was applied to a live database; no Actions, build, VSIX, deployment, or release was run.
+
+
+## Lease-token input validation hardening
+
+A final source review found that lease-token validation checked only for 36 hexadecimal/hyphen characters. That accepted malformed UUID strings (including invalid version/variant positions) even though claim generates RFC 4122 UUID v4 tokens with `randomUUID()`.
+
+Tightened the ACK/retry boundary to accept the canonical UUID v4 shape only. Added a regression test covering malformed version, variant, non-UUID and compact values; it asserts both `acknowledge()` and `retry()` reject them before issuing any database query.
+
+- Source and regression test committed to the working branch.
+- Tests are **written but not executed**.
+- This validation is input hardening; database lease ownership remains enforced by worker ID, exact token equality, and unexpired lease predicates.
