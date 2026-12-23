@@ -378,7 +378,7 @@ export function attachRealtime(server, {
     } catch {
       // A failed authoritative read means the gateway cannot safely publish
       // participant state; force clients to reconnect and rebuild snapshots.
-      closeRealtimeClientsForEventLoss();
+      await closeRealtimeClientsForEventLoss();
     }
   }
 
