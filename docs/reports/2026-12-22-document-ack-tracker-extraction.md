@@ -237,3 +237,21 @@ Added regression test: `gateway shutdown drains an in-flight presence heartbeat 
 - No Actions, build, VSIX, migration, deployment, release, PR merge, or change to `main` was performed.
 
 - Follow-up hardening: the presence-heartbeat error path now awaits the serialized gateway lease-cleanup promise instead of launching cleanup fire-and-forget. This keeps the tracked heartbeat task alive until its failure cleanup has settled, so the shutdown join also covers that path.
+
+
+## Gateway listener-recovery admission serialization
+
+A further lifecycle review found that PostgreSQL listener `onReconnect` callbacks called `presenceRepository.removeGateway()` directly after awaiting the current cleanup promise. That wait alone was insufficient: the direct removal was not installed as the next gateway lifecycle barrier, so a new WebSocket registration could run `joinPresence()` concurrently with recovery cleanup. Depending on transaction ordering, recovery could remove the newly admitted lease while its socket remained connected.
+
+Corrected the recovery path:
+
+- Added one `removeGatewayPresence()` helper that appends gateway lease removal to the same lifecycle promise used by presence registration and event-loss cleanup.
+- Routed both document-listener and presence-listener reconnect callbacks through that helper before expiring stale leases and reopening admission.
+- Kept cleanup failures observable through the lifecycle promise so a failed recovery cleanup cannot silently mark the gateway healthy.
+- Changed the presence-event authoritative-read failure handler to await gateway cleanup rather than leave a rejected cleanup promise unobserved.
+
+Added regression test: `presence listener recovery serializes lease cleanup before admitting new connections`. It blocks the reconnect cleanup, attempts a new connection, and asserts that the new presence registration cannot begin until cleanup is released.
+
+- Source, regression test and this report were committed to `prep/marketplace-package-fixes` and fetched back for verification.
+- The regression test is **written, not executed**. It uses an in-memory repository and a controlled promise gate; PostgreSQL concurrency behavior still requires integration testing.
+- No Actions, build, VSIX, migration, deployment, release, PR merge, or change to `main` was performed.
