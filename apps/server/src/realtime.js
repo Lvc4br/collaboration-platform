@@ -341,9 +341,14 @@ export function attachRealtime(server, {
     // Notifications are wake-up signals and can be delivered concurrently.
     // Serialize authoritative snapshots per document so an older read cannot
     // overwrite a newer awareness state after completing out of order.
+    const key = documentKey(sessionId, documentId);
     const operation = trackPersistenceTask((entry.awarenessQueue ?? Promise.resolve()).then(async () => {
-      if (isClosing || !documents.has(documentKey(sessionId, documentId))) return;
+      if (isClosing || documents.get(key) !== entry) return;
       const online = await presenceRepository.listAwareness({ sessionId, documentId });
+      // Recovery can detach this replica while the authoritative read is in
+      // flight. Never apply or broadcast a snapshot into a retired entry after
+      // a new document generation has been admitted.
+      if (isClosing || documents.get(key) !== entry) return;
       const active = new Map(online.map((item) => [item.participantId, item.state]));
 
       for (const [participantId] of entry.awareness) {
