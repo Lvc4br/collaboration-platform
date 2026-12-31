@@ -129,3 +129,9 @@ Document loading now captures the current recovery generation and validates it a
 
 - Added regression coverage that holds an old load across event-loss recovery, starts a new-generation load, releases the old load, and verifies a third client joins the new load rather than starting a duplicate.
 - Tests remain unexecuted; the test is committed as source coverage only.
+
+## Awareness snapshot fencing after recovery
+
+The awareness synchronization queue already serialized authoritative reads, but its cache-membership check was only performed before awaiting `listAwareness`. Recovery can detach that document entry during the database read. The completion path now verifies that the map still points to the same entry after the await, before mutating the awareness cache or broadcasting a snapshot. This prevents a late read from applying to a retired replica.
+
+This is a defensive lifecycle fence; the stale entry is already excluded from new document admission and is retired after its queue settles. Test execution remains blocked by unavailable CI resources.
